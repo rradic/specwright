@@ -60,6 +60,10 @@ _Avoid_: log line, message
 One batch inside a run: up to the parallel limit of frontier tickets with disjoint Touches, built side by side.
 _Avoid_: wave, iteration, batch
 
+**Round plan**:
+What the next round would do, from the frontier in priority order and the parallel limit: the tickets that go now (each with its priority reason), why each other frontier ticket waits (touches a taken ticket's key, runs alone, parallel limit reached), and the free slots with why each stays empty. One output for the dry-run, the Build dialog and the round view.
+_Avoid_: schedule, batch plan
+
 **Worker**:
 One ticket being built inside a round, in its own sandbox and branch `issue-<n>`.
 _Avoid_: job, agent (a worker uses several agents)

@@ -13,5 +13,15 @@ export {
 } from "./events.js"
 export { type Frontier, type FrontierInput, frontier, READY_FOR_AGENT, type Waiting, type WaitReason } from "./frontier.js"
 export { comparePriority, type Priority, prioritize } from "./priority.js"
+export {
+  type EmptySlotReason,
+  type Going,
+  planRound,
+  type RoundInput,
+  type RoundPlan,
+  type RoundWaiting,
+  type RoundWaitReason,
+  type TouchesClash
+} from "./round.js"
 export { parseTouches, runsAlone, SHARED, type Ticket, type Touches } from "./ticket.js"
 export { checkTouches, type TouchesProject, type TouchesWarning, type TouchesWarningKind } from "./touches-check.js"
