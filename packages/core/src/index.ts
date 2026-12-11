@@ -23,5 +23,6 @@ export {
   type RoundWaitReason,
   type TouchesClash
 } from "./round.js"
+export { TICKET_STATES, type TicketState, type TicketStateInput, ticketState } from "./state.js"
 export { parseTouches, runsAlone, SHARED, type Ticket, type Touches } from "./ticket.js"
 export { checkTouches, type TouchesProject, type TouchesWarning, type TouchesWarningKind } from "./touches-check.js"
