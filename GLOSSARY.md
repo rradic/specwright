@@ -23,7 +23,7 @@ One vertical slice of a spec, buildable and testable on its own.
 _Avoid_: task, issue, story
 
 **Touches**:
-The keys naming the slices a ticket edits; two tickets sharing a key never run in the same round. A ticket with no Touches, or with `shared`, runs alone.
+The keys naming the slices a ticket edits; two tickets sharing a key never run in the same round. A ticket with no Touches, or with `shared`, runs alone. Touches are checked when a ticket is written or edited, as warnings only: no Touches or `shared` (runs alone), a key new to the project (with the nearest known one), a key on `touches.ignore`.
 _Avoid_: scope, area, lock
 
 **Blocker**:
