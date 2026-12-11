@@ -1,0 +1,110 @@
+/**
+ * The one schema for a run's events (CODING_STANDARDS, Boundaries 5): the IPC stream,
+ * `events.jsonl` and the screens all read `RunEvent`. One event is one JSON line.
+ */
+import { Result, Schema } from "effect"
+
+const TicketNumber = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
+const RoundNumber = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
+
+/** An ISO 8601 UTC instant, as `Date.prototype.toISOString` writes it. */
+const Timestamp = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/, {
+    expected: "an ISO 8601 UTC timestamp"
+  })
+)
+
+/** Every event names its run, its lane (`spec-<n>-<slug>`) and when it happened. */
+const common = {
+  run: Schema.NonEmptyString,
+  lane: Schema.NonEmptyString,
+  at: Timestamp
+}
+
+/** Worker events also name the ticket the worker builds. */
+const worker = { ...common, ticket: TicketNumber }
+
+export const Step = Schema.Literals(["implement", "review", "fix", "merge"])
+export type Step = typeof Step.Type
+
+const event = <const K extends string, const F extends Schema.Struct.Fields>(kind: K, fields: F) =>
+  Schema.Struct({ kind: Schema.Literal(kind), ...fields })
+
+export const RoundStart = event("round.start", {
+  ...common,
+  round: RoundNumber,
+  tickets: Schema.Array(TicketNumber)
+})
+export const WorkerStart = event("worker.start", worker)
+export const StepStart = event("step.start", { ...worker, step: Step })
+export const StepFinish = event("step.finish", { ...worker, step: Step })
+export const TestResult = event("test.result", { ...worker, passed: Schema.Boolean })
+export const WorkerFailed = event("worker.failed", { ...worker, reason: Schema.NonEmptyString })
+export const WorkerMerged = event("worker.merged", { ...worker, commit: Schema.NonEmptyString })
+export const DecisionRaised = event("decision.raised", { ...worker, text: Schema.NonEmptyString })
+export const RoundFinish = event("round.finish", { ...common, round: RoundNumber })
+
+export const RunEvent = Schema.Union([
+  RoundStart,
+  WorkerStart,
+  StepStart,
+  StepFinish,
+  TestResult,
+  WorkerFailed,
+  WorkerMerged,
+  DecisionRaised,
+  RoundFinish
+])
+export type RunEvent = typeof RunEvent.Type
+export type RunEventKind = RunEvent["kind"]
+
+/** Every kind, read off the schema so the list is never written twice. */
+export const RUN_EVENT_KINDS: ReadonlyArray<RunEventKind> = RunEvent.members.map((member) => member.fields.kind.literal)
+
+/** Why a line is not an event: not JSON, an unknown kind, or a field that does not fit its kind. */
+export type EventLineError =
+  | { readonly reason: "malformed"; readonly message: string }
+  | { readonly reason: "unknown-kind"; readonly kind: unknown; readonly message: string }
+  | { readonly reason: "invalid"; readonly kind: RunEventKind; readonly message: string }
+
+export type DecodedEventLine = { readonly ok: true; readonly event: RunEvent } | { readonly ok: false; readonly error: EventLineError }
+
+const decodeEvent = Schema.decodeUnknownResult(RunEvent, { errors: "all" })
+const isKind = (kind: unknown): kind is RunEventKind => RUN_EVENT_KINDS.includes(kind as RunEventKind)
+
+/** Decodes one `events.jsonl` line. Never throws: a bad line gives an error value naming the problem. */
+export function decodeEventLine(line: string): DecodedEventLine {
+  let json: unknown
+  try {
+    json = JSON.parse(line)
+  } catch (e) {
+    return fail({ reason: "malformed", message: `Not JSON: ${(e as Error).message}` })
+  }
+  if (typeof json !== "object" || json === null || Array.isArray(json)) {
+    return fail({ reason: "malformed", message: "Not a JSON object" })
+  }
+  const kind = (json as { kind?: unknown }).kind
+  if (!isKind(kind)) {
+    return fail({
+      reason: "unknown-kind",
+      kind,
+      message: `Unknown event kind: ${JSON.stringify(kind) ?? "missing"}`
+    })
+  }
+  const decoded = decodeEvent(json)
+  if (Result.isFailure(decoded)) {
+    return fail({
+      reason: "invalid",
+      kind,
+      message: `Invalid ${kind} event: ${decoded.failure.message}`
+    })
+  }
+  return { ok: true, event: decoded.success }
+}
+
+/** Encodes one event as an `events.jsonl` line (no trailing newline). */
+export function encodeEventLine(event: RunEvent): string {
+  return JSON.stringify(Schema.encodeSync(RunEvent)(event))
+}
+
+const fail = (error: EventLineError): DecodedEventLine => ({ ok: false, error })
