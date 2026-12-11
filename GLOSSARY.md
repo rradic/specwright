@@ -23,7 +23,7 @@ One vertical slice of a spec, buildable and testable on its own.
 _Avoid_: task, issue, story
 
 **Touches**:
-The keys naming the slices a ticket edits; two tickets sharing a key never run in the same round. A ticket with no Touches, or with `shared`, runs alone.
+The keys naming the slices a ticket edits; two tickets sharing a key never run in the same round. A ticket with no Touches, or with `shared`, runs alone. Touches are checked when a ticket is written or edited, as warnings only: no Touches or `shared` (runs alone), a key new to the project (with the nearest known one), a key on `touches.ignore`.
 _Avoid_: scope, area, lock
 
 **Blocker**:
@@ -31,8 +31,12 @@ A ticket (or spec) that must be done before another can start.
 _Avoid_: dependency, prerequisite
 
 **Frontier**:
-The tickets that could start now: open, `ready-for-agent`, and every blocker done.
+The tickets that could start now: open, `ready-for-agent`, owned by me or nobody, and every blocker done. Every other open ticket waits, with each reason it waits (not `ready-for-agent`, owned by someone else, blocked by which blockers).
 _Avoid_: ready queue, backlog
+
+**Priority**:
+The order frontier tickets go in, from the dependency graph (ADR 0005): longest **chain** (the longest run of open tickets waiting behind it) first, then most **unblocks** (every open ticket waiting behind it, transitively, counted once), then the lower number. Never set by hand.
+_Avoid_: rank, importance, manual priority
 
 ### Building
 
@@ -48,9 +52,17 @@ _Avoid_: sandcastle, AFK loop
 One start of the build on one lane; it plays rounds until nothing is ready or the round cap is hit. At most one run per lane at a time.
 _Avoid_: job, session
 
+**Run event**:
+One thing that happened in a run (`round.start`, `worker.start`, `step.start`, `step.finish`, `test.result`, `worker.failed`, `worker.merged`, `decision.raised`, `round.finish`), naming its run, lane and time; one schema in core, sent over IPC and written as one line of `events.jsonl`.
+_Avoid_: log line, message
+
 **Round**:
 One batch inside a run: up to the parallel limit of frontier tickets with disjoint Touches, built side by side.
 _Avoid_: wave, iteration, batch
+
+**Round plan**:
+What the next round would do, from the frontier in priority order and the parallel limit: the tickets that go now (each with its priority reason), why each other frontier ticket waits (touches a taken ticket's key, runs alone, parallel limit reached), and the free slots with why each stays empty. One output for the dry-run, the Build dialog and the round view.
+_Avoid_: schedule, batch plan
 
 **Worker**:
 One ticket being built inside a round, in its own sandbox and branch `issue-<n>`.

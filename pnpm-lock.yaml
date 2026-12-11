@@ -187,7 +187,11 @@ importers:
 
   apps/desktop: {}
 
-  packages/core: {}
+  packages/core:
+    dependencies:
+      effect:
+        specifier: 4.0.3
+        version: 4.0.3
 
   packages/engine: {}
 
