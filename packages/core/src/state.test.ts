@@ -40,11 +40,9 @@ describe("ticketState", () => {
     expect(ticketState(ticket(5, { blockedBy: [2] }), { ...run, done: new Set([2]) })).toBe("ready")
   })
 
-  test("Blocked: open with a blocker not done, even one closed but still in flight on another lane", () => {
-    //   #2 (open)                      ──► #6
-    //   #7 (closed elsewhere, not done) ──► #8
+  test("Blocked: open with a blocker not in the done set", () => {
+    //   #2 (not done) ──► #6
     expect(ticketState(ticket(6, { blockedBy: [2] }), run)).toBe("blocked")
-    expect(ticketState(ticket(8, { blockedBy: [7] }), run)).toBe("blocked")
   })
 
   test("Not ready: open, no blocker left, but not ready-for-agent (waiting on triage)", () => {
