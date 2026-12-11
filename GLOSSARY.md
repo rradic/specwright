@@ -34,6 +34,10 @@ _Avoid_: dependency, prerequisite
 The tickets that could start now: open, `ready-for-agent`, owned by me or nobody, and every blocker done. Every other open ticket waits, with each reason it waits (not `ready-for-agent`, owned by someone else, blocked by which blockers).
 _Avoid_: ready queue, backlog
 
+**Priority**:
+The order frontier tickets go in, from the dependency graph (ADR 0005): longest **chain** (the longest run of open tickets waiting behind it) first, then most **unblocks** (every open ticket waiting behind it, transitively, counted once), then the lower number. Never set by hand.
+_Avoid_: rank, importance, manual priority
+
 ### Building
 
 **Lane**:
