@@ -48,6 +48,10 @@ _Avoid_: sandcastle, AFK loop
 One start of the build on one lane; it plays rounds until nothing is ready or the round cap is hit. At most one run per lane at a time.
 _Avoid_: job, session
 
+**Run event**:
+One thing that happened in a run (`round.start`, `worker.start`, `step.start`, `step.finish`, `test.result`, `worker.failed`, `worker.merged`, `decision.raised`, `round.finish`), naming its run, lane and time; one schema in core, sent over IPC and written as one line of `events.jsonl`.
+_Avoid_: log line, message
+
 **Round**:
 One batch inside a run: up to the parallel limit of frontier tickets with disjoint Touches, built side by side.
 _Avoid_: wave, iteration, batch
