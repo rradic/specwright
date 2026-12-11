@@ -31,7 +31,7 @@ A ticket (or spec) that must be done before another can start.
 _Avoid_: dependency, prerequisite
 
 **Frontier**:
-The tickets that could start now: open, `ready-for-agent`, and every blocker done.
+The tickets that could start now: open, `ready-for-agent`, owned by me or nobody, and every blocker done. Every other open ticket waits, with each reason it waits (not `ready-for-agent`, owned by someone else, blocked by which blockers).
 _Avoid_: ready queue, backlog
 
 ### Building
