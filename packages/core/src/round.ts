@@ -24,7 +24,8 @@ export type RoundWaitReason =
 /** Why a round has a free slot. */
 export type EmptySlotReason =
   | { readonly kind: "exhausted"; readonly sentence: string }
-  | { readonly kind: "alone"; readonly ticket: number; readonly sentence: string }
+  | { readonly kind: "alone-going"; readonly ticket: number; readonly sentence: string }
+  | { readonly kind: "alone-waiting"; readonly ticket: number; readonly sentence: string }
   | { readonly kind: "touches"; readonly tickets: readonly number[]; readonly sentence: string }
 
 export interface Going {
@@ -40,7 +41,7 @@ export interface RoundWaiting {
 export interface RoundInput {
   /** The frontier's ready tickets (`frontier(...).ready`), in any order. */
   readonly ready: readonly Ticket[]
-  /** The spec's priorities (`prioritize(...)`); a ready ticket missing here ranks as "unblocks nothing". */
+  /** The spec's priorities (`prioritize(...)`); every ready ticket must have an entry (`planRound` throws otherwise). */
   readonly priorities: readonly Priority[]
   /** At most this many tickets go in one round. */
   readonly maxParallel: number
@@ -66,7 +67,11 @@ const EXHAUSTED: EmptySlotReason = { kind: "exhausted", sentence: "frontier exha
 export function planRound({ ready, priorities, maxParallel }: RoundInput): RoundPlan {
   const byNumber = new Map(priorities.map((p) => [p.number, p]))
   const ranked = ready
-    .map((ticket) => ({ ticket, priority: byNumber.get(ticket.number) ?? unranked(ticket.number) }))
+    .map((ticket) => {
+      const priority = byNumber.get(ticket.number)
+      if (!priority) throw new Error(`planRound: no priority for ready ticket #${ticket.number}`)
+      return { ticket, priority }
+    })
     .sort((a, b) => comparePriority(a.priority, b.priority))
 
   const goes: Going[] = []
@@ -74,15 +79,7 @@ export function planRound({ ready, priorities, maxParallel }: RoundInput): Round
   const held = new Map<string, number>()
   for (const going of ranked) {
     const { ticket } = going
-    const first = goes[0]
-    const reason =
-      first && runsAlone(first.ticket)
-        ? afterAlone(first.ticket.number)
-        : goes.length >= maxParallel
-          ? LIMIT
-          : first && runsAlone(ticket)
-            ? RUNS_ALONE
-            : clashWith(ticket, held)
+    const reason = waitReason(ticket, goes, held, maxParallel)
     if (reason) {
       waits.push({ ticket, reason })
       continue
@@ -95,7 +92,19 @@ export function planRound({ ready, priorities, maxParallel }: RoundInput): Round
   return { goes, waits, slots: { free, empty: free > 0 ? emptyReasons(waits) : [] } }
 }
 
-const unranked = (number: number): Priority => ({ number, chain: 0, unblocks: 0, reason: "unblocks nothing" })
+/** Why `ticket` waits given who goes so far, in brief §4's order; `undefined` when it goes. */
+function waitReason(
+  ticket: Ticket,
+  goes: readonly Going[],
+  held: ReadonlyMap<string, number>,
+  maxParallel: number
+): RoundWaitReason | undefined {
+  const first = goes[0]
+  if (first && runsAlone(first.ticket)) return afterAlone(first.ticket.number)
+  if (goes.length >= maxParallel) return LIMIT
+  if (first && runsAlone(ticket)) return RUNS_ALONE
+  return clashWith(ticket, held)
+}
 
 const afterAlone = (ticket: number): RoundWaitReason => ({ kind: "after-alone", ticket, sentence: `#${ticket} runs alone` })
 
@@ -112,9 +121,10 @@ function clashWith(ticket: Ticket, held: ReadonlyMap<string, number>): RoundWait
 function emptyReasons(waits: readonly RoundWaiting[]): EmptySlotReason[] {
   const reasons: EmptySlotReason[] = []
   const after = waits.find((w) => w.reason.kind === "after-alone")?.reason
-  if (after?.kind === "after-alone") reasons.push({ kind: "alone", ticket: after.ticket, sentence: `#${after.ticket} runs alone` })
+  if (after?.kind === "after-alone") reasons.push({ kind: "alone-going", ticket: after.ticket, sentence: `#${after.ticket} runs alone` })
   for (const w of waits) {
-    if (w.reason.kind === "runs-alone") reasons.push({ kind: "alone", ticket: w.ticket.number, sentence: `#${w.ticket.number} runs alone` })
+    if (w.reason.kind === "runs-alone")
+      reasons.push({ kind: "alone-waiting", ticket: w.ticket.number, sentence: `#${w.ticket.number} waits to run alone` })
   }
   const clashed = waits.filter((w) => w.reason.kind === "touches").map((w) => w.ticket.number)
   if (clashed.length)

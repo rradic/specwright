@@ -62,7 +62,7 @@ describe("planRound", () => {
       [3, { kind: "after-alone", ticket: 2, sentence: "#2 runs alone" }],
       [4, { kind: "after-alone", ticket: 2, sentence: "#2 runs alone" }]
     ])
-    expect(round.slots).toEqual({ free: 3, empty: [{ kind: "alone", ticket: 2, sentence: "#2 runs alone" }] })
+    expect(round.slots).toEqual({ free: 3, empty: [{ kind: "alone-going", ticket: 2, sentence: "#2 runs alone" }] })
   })
 
   test("a `shared` ticket that is not first waits", () => {
@@ -77,10 +77,26 @@ describe("planRound", () => {
     expect(round.slots).toEqual({
       free: 3,
       empty: [
-        { kind: "alone", ticket: 3, sentence: "#3 runs alone" },
-        { kind: "alone", ticket: 4, sentence: "#4 runs alone" }
+        { kind: "alone-waiting", ticket: 3, sentence: "#3 waits to run alone" },
+        { kind: "alone-waiting", ticket: 4, sentence: "#4 waits to run alone" }
       ]
     })
+  })
+
+  test("a `shared` ticket first in priority goes alone and blocks the rest", () => {
+    //   #2 ──► #5       #2 is `shared` and goes first; #3 and #4 are disjoint but wait
+    const ready = [ticket(2, ["shared"]), ticket(3, ["core:a"]), ticket(4, ["core:b"])]
+    const round = plan(ready, 4, [...ready, ticket(5, ["core:c"], [2])])
+    expect(numbers(round.goes)).toEqual([2])
+    expect(round.waits.map((w) => [w.ticket.number, w.reason.kind])).toEqual([
+      [3, "after-alone"],
+      [4, "after-alone"]
+    ])
+    expect(round.slots.empty).toEqual([{ kind: "alone-going", ticket: 2, sentence: "#2 runs alone" }])
+  })
+
+  test("a ready ticket with no priority is an error", () => {
+    expect(() => planRound({ ready: [ticket(2, ["a"])], priorities: [], maxParallel: 2 })).toThrow("#2")
   })
 
   test("past the parallel limit the rest wait, and no slot is free", () => {
