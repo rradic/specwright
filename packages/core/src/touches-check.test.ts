@@ -79,6 +79,18 @@ describe("checkTouches", () => {
     ])
   })
 
+  test("an ignored key used by another ticket is never suggested", () => {
+    const used = { tickets: [{ number: 3, touches: keys("glossary.md") }], ignore: ["glossary.md"] }
+    expect(checkTouches({ number: 6, touches: keys("glossary.mdx") }, used)).toEqual([
+      {
+        kind: "new-key",
+        key: "glossary.mdx",
+        suggestion: undefined,
+        message: "`glossary.mdx` is new in this project."
+      }
+    ])
+  })
+
   test("several warnings come together; a ticket still being written has no number", () => {
     expect(
       checkTouches({ number: undefined, touches: keys("shared", "core:tiket") }, project).map((w) => [w.kind, w.key, w.suggestion])

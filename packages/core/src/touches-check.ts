@@ -44,6 +44,7 @@ export function checkTouches(
   const ignored = new Set(project.ignore.map((k) => k.toLowerCase()))
   const known = new Set(project.tickets.filter((t) => t.number !== ticket.number).flatMap((t) => [...(t.touches ?? [])]))
   known.delete(SHARED)
+  for (const key of ignored) known.delete(key)
   const warnings: TouchesWarning[] = ticket.touches.has(SHARED) ? [alone(SHARED, "`shared`")] : []
   for (const key of ticket.touches) {
     if (key === SHARED) continue
