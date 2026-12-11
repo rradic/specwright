@@ -1,0 +1,87 @@
+# Specwright
+
+A desktop IDE for spec-driven development: it takes a feature from grilling through spec and tickets to an agent-built branch a human merges.
+
+## Language
+
+### Planning
+
+**Project**:
+A repository on disk that Specwright works on; every spec, ticket, session and run belongs to one.
+_Avoid_: workspace, repo (when meaning the Specwright concept)
+
+**Source**:
+Where a project's specs and tickets live: `local` (files in the repo) or `github` (issues). Chosen once per project.
+_Avoid_: backend, provider, tracker (when meaning the user-facing choice)
+
+**Spec**:
+The problem, solution and decisions for one feature; the parent of its tickets.
+_Avoid_: epic, PRD, feature request
+
+**Ticket**:
+One vertical slice of a spec, buildable and testable on its own.
+_Avoid_: task, issue, story
+
+**Touches**:
+The keys naming the slices a ticket edits; two tickets sharing a key never run in the same round. A ticket with no Touches, or with `shared`, runs alone.
+_Avoid_: scope, area, lock
+
+**Blocker**:
+A ticket (or spec) that must be done before another can start.
+_Avoid_: dependency, prerequisite
+
+**Frontier**:
+The tickets that could start now: open, `ready-for-agent`, and every blocker done.
+_Avoid_: ready queue, backlog
+
+### Building
+
+**Lane**:
+The branch one spec's tickets are merged into before it goes to the main branch, named `spec-<n>-<slug>`. One spec, one lane.
+_Avoid_: feature branch, integration branch
+
+**Build**:
+Agents turning a spec's ready tickets into merged work on its lane, run by run.
+_Avoid_: sandcastle, AFK loop
+
+**Run**:
+One start of the build on one lane; it plays rounds until nothing is ready or the round cap is hit. At most one run per lane at a time.
+_Avoid_: job, session
+
+**Round**:
+One batch inside a run: up to the parallel limit of frontier tickets with disjoint Touches, built side by side.
+_Avoid_: wave, iteration, batch
+
+**Worker**:
+One ticket being built inside a round, in its own sandbox and branch `issue-<n>`.
+_Avoid_: job, agent (a worker uses several agents)
+
+**Role**:
+The part an agent plays in a run: implementer, reviewer, fixer, resolver, rechecker or writer. Each role has its own agent and model.
+_Avoid_: step (a step is what a worker is doing), persona
+
+**Gate**:
+The checks a merge must pass: the merge gate after each ticket merges into the lane, the lane-end gate once before the PR.
+_Avoid_: CI, pipeline
+
+**Not ready**:
+An open ticket with no open blocker that is not yet `ready-for-agent`: it waits on triage, not on other work.
+_Avoid_: draft, backlog
+
+**Failed**:
+A ticket that is still open and whose last run did not land it; its branch is kept as the resume point.
+_Avoid_: blocked (that is a ticket with open blockers), error
+
+### Human attention
+
+**Decision**:
+A review finding no fix pass may settle, because two sources disagree or an earlier pass declined it on purpose; it waits for a human until a later ticket settles it.
+_Avoid_: question, open issue
+
+**Unverified note**:
+An assumption about an outside fact an agent could not check against a source, recorded in its commit for a human to confirm before merging.
+_Avoid_: TODO, warning
+
+**Session**:
+A chat with an agent, belonging to a project (or to no project). A worker is not a session.
+_Avoid_: conversation, thread, chat (as a noun for the record)

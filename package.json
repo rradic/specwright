@@ -1,0 +1,24 @@
+{
+  "name": "specwright",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.11.2",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "check": "biome check . && pnpm -r typecheck && tsc -p .sandcastle --noEmit",
+    "fix": "biome check --write .",
+    "build": "pnpm -r build",
+    "test": "vitest run",
+    "sandcastle": "node .sandcastle/main.ts"
+  },
+  "devDependencies": {
+    "@ai-hero/sandcastle": "^0.12.0",
+    "@biomejs/biome": "^2.6.10",
+    "@types/node": "^22.20.8",
+    "effect": "4.0.3",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

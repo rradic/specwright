@@ -1,0 +1,3 @@
+# Ticket priority is computed from the dependency graph
+
+A round takes frontier tickets by computed priority, not by ticket number (SchInternal's sandcastle) and not by a hand-set priority field (the original brief). Priority is the length of the longest chain of tickets waiting behind a ticket, then how many tickets it blocks directly or transitively, then its number. Building the critical path first widens later frontiers, so more tickets run in parallel per round. There is no manual priority: to push a ticket forward, change its blockers or narrow its Touches. The dry-run and round view state the reason ("before #12: unblocks 4, chain of 3").
