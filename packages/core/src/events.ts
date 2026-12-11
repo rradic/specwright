@@ -4,8 +4,9 @@
  */
 import { Result, Schema } from "effect"
 
-const TicketNumber = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
-const RoundNumber = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
+const PositiveInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
+const TicketNumber = PositiveInt
+const RoundNumber = PositiveInt
 
 /** An ISO 8601 UTC instant, as `Date.prototype.toISOString` writes it. */
 const Timestamp = Schema.String.check(
