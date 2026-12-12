@@ -15,7 +15,9 @@
  * (https://docs.github.com/en/rest/issues/issues#update-an-issue), assignees
  * (https://docs.github.com/en/rest/issues/assignees), the token's user
  * (https://docs.github.com/en/rest/users/users#get-the-authenticated-user) and pull requests by
- * head (https://docs.github.com/en/rest/pulls/pulls#list-pull-requests); conditional requests
+ * head (https://docs.github.com/en/rest/pulls/pulls#list-pull-requests), creating one
+ * (https://docs.github.com/en/rest/pulls/pulls#create-a-pull-request) and updating its body
+ * (https://docs.github.com/en/rest/pulls/pulls#update-a-pull-request); conditional requests
  * (https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests-if-appropriate)
  * and rate-limit answers
  * (https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#exceeding-the-rate-limit).
@@ -48,6 +50,12 @@ export interface FakePull {
   /** The head branch, in the repo itself. */
   readonly head: string
   merged: boolean
+  /** Set by a create; a pull a test pushes gets the next free number when listed. */
+  number?: number
+  title?: string
+  base?: string
+  body?: string | null
+  draft?: boolean
 }
 
 export interface FakeBranch {
@@ -218,7 +226,16 @@ export async function fakeGitHub(repo = "acme/widgets"): Promise<FakeGitHub> {
       return page(
         pulls
           .filter((p) => `${repo.split("/")[0]}:${p.head}` === head && (all || !p.merged))
-          .map((p) => ({ head: { ref: p.head }, state: p.merged ? "closed" : "open", merged_at: p.merged ? "2026-12-01T12:00:00Z" : null }))
+          .map((p) => ({
+            number: pullNumber(p),
+            title: p.title ?? "",
+            body: p.body ?? null,
+            draft: p.draft ?? false,
+            base: { ref: p.base ?? "main" },
+            head: { ref: p.head },
+            state: p.merged ? "closed" : "open",
+            merged_at: p.merged ? "2026-12-01T12:00:00Z" : null
+          }))
       )
     }
     m = /^compare\/(.+)\.\.\.(.+)$/.exec(rest)
@@ -230,8 +247,39 @@ export async function fakeGitHub(repo = "acme/widgets"): Promise<FakeGitHub> {
     return notFound(res)
   }
 
-  /** A write to an issue; any change moves its `updated_at`. */
+  /** A pull's number, shared with the issues' numbering as on GitHub. */
+  function pullNumber(p: FakePull): number {
+    if (p.number === undefined) p.number = Math.max(0, ...[...issues.values()].map((i) => i.number), ...pulls.map((q) => q.number ?? 0)) + 1
+    return p.number
+  }
+
+  /** A write to an issue, or a pull's create and update; any change to an issue moves its `updated_at`. */
   function write(method: string, rest: string, body: Record<string, unknown>, res: ServerResponse): number {
+    if (method === "POST" && rest === "pulls") {
+      const str = (v: unknown) => (typeof v === "string" ? v : undefined)
+      const head = str(body.head)
+      if (!head || !str(body.title) || !str(body.base)) return send(res, 422, JSON.stringify({ message: "Validation Failed" }))
+      if (pulls.some((p) => p.head === head && !p.merged)) {
+        return send(res, 422, JSON.stringify({ message: `A pull request already exists for ${head}.` }))
+      }
+      const pull: FakePull = {
+        head,
+        merged: false,
+        title: str(body.title),
+        base: str(body.base),
+        body: str(body.body) ?? null,
+        draft: body.draft === true
+      }
+      pulls.push(pull)
+      return send(res, 201, JSON.stringify({ number: pullNumber(pull), body: pull.body, draft: pull.draft }))
+    }
+    const pr = /^pulls\/(\d+)$/.exec(rest)
+    if (method === "PATCH" && pr) {
+      const pull = pulls.find((p) => pullNumber(p) === Number(pr[1]))
+      if (!pull) return notFound(res)
+      if (typeof body.body === "string") pull.body = body.body
+      return send(res, 200, JSON.stringify({ number: pullNumber(pull), body: pull.body }))
+    }
     const m = /^issues\/(\d+)(?:\/(comments|labels|assignees))?$/.exec(rest)
     const found = m ? issues.get(key(repo, Number(m[1]))) : undefined
     if (!m || !found) return notFound(res)

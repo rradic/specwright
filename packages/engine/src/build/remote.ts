@@ -66,3 +66,8 @@ export async function pushWithLease(cwd: string, remote: Remote, branch: string,
   const ref = `refs/heads/${branch}`
   await remoteGit(cwd, remote, ["push", "--quiet", `--force-with-lease=${ref}:${expected}`, remote.url, `${branch}:${ref}`])
 }
+
+/** Pushes `branch` without force: a remote branch with commits this one lacks refuses, and that throws. */
+export async function push(cwd: string, remote: Remote, branch: string): Promise<void> {
+  await remoteGit(cwd, remote, ["push", "--quiet", remote.url, `${branch}:refs/heads/${branch}`])
+}
