@@ -386,6 +386,7 @@ export function localTracker(options: LocalTrackerOptions): Tracker {
       await save(options.root, item.path, ours)
     },
     // The local source has no owner: every item is unowned, so there is nothing to claim.
+    me: async () => undefined,
     claim: async () => {},
     release: async () => {},
     async renumber(number, file) {

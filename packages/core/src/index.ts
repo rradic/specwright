@@ -14,7 +14,7 @@ export {
   type RunEventKind,
   Step
 } from "./events.js"
-export { type Frontier, type FrontierInput, frontier, READY_FOR_AGENT, type Waiting, type WaitReason } from "./frontier.js"
+export { type Frontier, type FrontierInput, frontier, ownedByOther, READY_FOR_AGENT, type Waiting, type WaitReason } from "./frontier.js"
 export { idleFinish } from "./idle-finish.js"
 export { type LaneDoneInput, laneDone } from "./lane-done.js"
 export { comparePriority, type Priority, prioritize } from "./priority.js"

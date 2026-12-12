@@ -340,6 +340,7 @@ export function githubTracker(options: GitHubTrackerOptions): GitHubTracker {
       if (found.updatedAt !== hash) throw new Conflict(`#${number} changed since it was read.`, body, found.body)
       await written(number, api.send("PATCH", `${path}/issues/${number}`, { body }))
     },
+    me: login,
     async claim(number) {
       const user = await login()
       const got = await written(number, api.send("POST", `${path}/issues/${number}/assignees`, { assignees: [user] }))
