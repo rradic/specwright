@@ -14,6 +14,8 @@ export interface ExecResult {
 export interface OpenSandbox {
   /** The host path of the worktree the sandbox works in. */
   readonly worktree: string
+  /** The image tag the sandbox runs (`specwright-<repo-slug>:<hash>`), checked as built before the run started. */
+  readonly image: string
   /** Extra environment for every command and agent: the host's git identity. */
   readonly env: Readonly<Record<string, string>>
   /** The Claude credential, the one secret that enters a sandbox. The GitHub token never does. */

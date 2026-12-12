@@ -10,10 +10,11 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node -e \"require('node:fs').cpSync('src/prompts/defaults', 'dist/prompts/defaults', { recursive: true })\"",
+    "build": "tsc -p tsconfig.build.json && node -e \"const fs = require('node:fs'); fs.cpSync('src/prompts/defaults', 'dist/prompts/defaults', { recursive: true }); fs.cpSync('src/build/defaults', 'dist/build/defaults', { recursive: true })\"",
     "typecheck": "tsc -p . --noEmit"
   },
   "dependencies": {
+    "@ai-hero/sandcastle": "^0.12.0",
     "@specwright/core": "workspace:*",
     "effect": "4.0.3",
     "simple-git": "^4.3.0",

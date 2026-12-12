@@ -31,6 +31,7 @@ import { findLane } from "../local/lane.js"
 import { renderPrompt } from "../prompts/render.js"
 import type { Tracker } from "../tracker.js"
 import { addWorktree, conflictBranch, Git, gitIdentity, isAncestor, laneName, removeWorktree, unmergedFiles } from "./git.js"
+import { effectiveImage, type Images } from "./image.js"
 import { implementPrompt } from "./prompts.js"
 import { fetchBranch, githubRemote, pushWithLease, type Remote, remoteHead } from "./remote.js"
 import { acquireLock, ignoreRunFiles, liveLock, type RunLock, RunLog, releaseLock, runIdOf, specLogDir } from "./run-log.js"
@@ -51,6 +52,8 @@ export interface WorkerOutput {
   readonly chunk: string
 }
 
+export type ImageBuilt = { readonly ok: true; readonly image: string } | { readonly ok: false; readonly reason: string }
+
 export type Started = { readonly ok: true; readonly run: string } | { readonly ok: false; readonly reason: string }
 
 export interface Engine {
@@ -62,6 +65,8 @@ export interface Engine {
   retry(ticket: number): Promise<void>
   /** Deletes the ticket's `issue-<n>`, so the next build cuts it fresh from the lane tip; refuses while a worker builds it. */
   startOver(ticket: number): Promise<void>
+  /** Builds the sandbox image from the effective Dockerfile (the project's, else the default), streaming the build's output. */
+  buildImage(onOutput: (chunk: string) => void): Promise<ImageBuilt>
   subscribe(onEvent: (event: RunEvent) => void): () => void
   subscribeOutput(onOutput: (output: WorkerOutput) => void): () => void
 }
@@ -72,6 +77,8 @@ export interface EngineOptions {
   readonly config: ProjectConfig
   readonly tracker: Tracker
   readonly sandbox: Sandbox
+  /** Where the sandbox image is checked and built: `containerImages(config.sandbox)` in the app. */
+  readonly images: Images
   readonly clock?: () => Date
   /** With `pr: github`, the URL the lane syncs from and pushes to; `https://github.com/<github.repo>.git` when absent. */
   readonly remote?: string
@@ -95,7 +102,7 @@ interface GateRun {
 }
 
 export function createEngine(options: EngineOptions): Engine {
-  const { root, config, tracker, sandbox } = options
+  const { root, config, tracker, sandbox, images } = options
   const clock = options.clock ?? (() => new Date())
   const eventListeners = new Set<(event: RunEvent) => void>()
   const outputListeners = new Set<(output: WorkerOutput) => void>()
@@ -113,11 +120,15 @@ export function createEngine(options: EngineOptions): Engine {
 
   const running = (spec: number, lock: RunLock) => `A run is already running on spec #${spec}'s lane (run ${lock.runId}, pid ${lock.pid}).`
 
-  /** Why `start` must refuse, before anything is written, or the claude credential and git identity it needs. */
-  const refusal = async (
-    spec: number,
-    credentials: Credentials
-  ): Promise<{ refused: string } | { claude: string; env: Readonly<Record<string, string>>; title: string }> => {
+  interface Go {
+    readonly claude: string
+    readonly env: Readonly<Record<string, string>>
+    readonly title: string
+    readonly image: string
+  }
+
+  /** Why `start` must refuse, before anything is written, or the claude credential, git identity and image it needs. */
+  const refusal = async (spec: number, credentials: Credentials): Promise<{ refused: string } | Go> => {
     const lock = await liveLock(root, spec)
     if (lock) return { refused: running(spec, lock) }
     const [{ value: specItem }, me] = await Promise.all([tracker.spec(spec), tracker.me()])
@@ -125,14 +136,16 @@ export function createEngine(options: EngineOptions): Engine {
     if (ownedByOther(owner, me)) return { refused: `Spec #${spec} is owned by ${owner}: only they can build its lane.` }
     if (!credentials.claude) return { refused: "No Claude credential: add one in Settings → Accounts." }
     if (config.build.gates === NO_GATES) return { refused: `${NO_GATES}: set build.gates in .specwright/project.yaml.` }
+    const { tag } = await effectiveImage(root, config)
+    if (!(await images.exists(tag))) return { refused: `Sandbox image not built: ${tag}. Build the image, then start again.` }
     const identity = await gitIdentity(root)
     if (!identity.name) return { refused: "No git user.name: set it so the engine's and the agents' commits are signed." }
-    return { claude: credentials.claude, env: identity.env, title: specItem.ticket.title }
+    return { claude: credentials.claude, env: identity.env, title: specItem.ticket.title, image: tag }
   }
 
   const start: Engine["start"] = async (spec, { credentials }) => {
     let lane: string
-    let go: { claude: string; env: Readonly<Record<string, string>>; title: string }
+    let go: Go
     try {
       const checked = await refusal(spec, credentials)
       if ("refused" in checked) return { ok: false, reason: checked.refused }
@@ -182,7 +195,9 @@ export function createEngine(options: EngineOptions): Engine {
       config.pr === "github" && config.github
         ? { url: options.remote ?? githubRemote(config.github.repo), token: credentials.github }
         : undefined
-    void play({ spec, lane, run, emit, output, env: go.env, claude: go.claude, failed, building, onLane, remote }).catch(() => undefined)
+    void play({ spec, lane, run, emit, output, env: go.env, claude: go.claude, image: go.image, failed, building, onLane, remote }).catch(
+      () => undefined
+    )
     return { ok: true, run }
   }
 
@@ -201,6 +216,7 @@ export function createEngine(options: EngineOptions): Engine {
     readonly onLane: <A>(body: () => Promise<A>) => Promise<A>
     /** Where the lane syncs from and pushes to with `pr: github`; `undefined` syncs with the local base branch. */
     readonly remote: Remote | undefined
+    readonly image: string
   }
 
   const play = async (r: Run) => {
@@ -223,7 +239,7 @@ export function createEngine(options: EngineOptions): Engine {
         }
         return
       }
-      laneBox = await sandbox.open({ worktree: laneTree, env: r.env, claude: r.claude })
+      laneBox = await sandbox.open({ worktree: laneTree, image: r.image, env: r.env, claude: r.claude })
       const box = laneBox
       const laneStart = (await git.raw(["rev-parse", lane])).trim()
       const preflight = await runGate(box, gateCommands("merge", laneStart), r.output(undefined, "gate"))
@@ -311,7 +327,7 @@ export function createEngine(options: EngineOptions): Engine {
       await tracker.claim(n)
       await onLane(() => addWorktree(root, tree, branch, lane))
       treeAdded = true
-      const opened = await sandbox.open({ worktree: tree, env: r.env, claude: r.claude })
+      const opened = await sandbox.open({ worktree: tree, image: r.image, env: r.env, claude: r.claude })
       box = opened
       const [{ value: item }, { value: specItem }] = await Promise.all([tracker.item(n), tracker.spec(r.spec)])
       const work = { n, branch, issue: item.body, spec: specItem.body }
@@ -571,6 +587,15 @@ export function createEngine(options: EngineOptions): Engine {
       const git = new Git(root)
       if (await git.hasBranch(`issue-${ticket}`)) await git.raw(["branch", "-D", `issue-${ticket}`])
       for (const run of live.values()) run.failed.delete(ticket)
+    },
+    async buildImage(onOutput) {
+      try {
+        const image = await effectiveImage(root, config)
+        await images.build(image, onOutput)
+        return { ok: true, image: image.tag }
+      } catch (e) {
+        return { ok: false, reason: why(e) }
+      }
     },
     subscribe(onEvent) {
       eventListeners.add(onEvent)
