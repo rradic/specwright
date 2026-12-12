@@ -18,9 +18,14 @@
  * worker's uncommitted work as WIP on `issue-<n>` and fail its ticket ("stopped by user");
  * `instruct` queues an instruction for a worker's next step boundary. A start that finds a dead
  * run's lock takes it over, closes that run's log and discards its worktrees, their work kept as WIP.
+ *
+ * #30 publishes the lane: with `pr: github`, each gated merge is pushed before its issue is commented
+ * on and closed (a failed push ends the run as `error`, and the next start pushes and closes what it
+ * left), and a draft PR's loop-written part is refreshed after each round and at the end. With
+ * `pr: none`, that body goes to the run's `pr-body.md` instead.
  */
 
-import { access } from "node:fs/promises"
+import { access, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
   closeDecision,
@@ -31,6 +36,8 @@ import {
   type Gate,
   idleFinish,
   isOpen,
+  type LaneCommit,
+  loopPart,
   needsFix,
   ownedByOther,
   parseReview,
@@ -39,9 +46,12 @@ import {
   type RoundPlan,
   type RunEvent,
   raiseDecisions,
-  type Ticket
+  type Ticket,
+  unverifiedNotes,
+  withLoopPart
 } from "@specwright/core"
 import { type AgentRole, NO_GATES, type ProjectConfig } from "../config.js"
+import { githubPulls, type PullRequests } from "../github/pulls.js"
 import { findLane } from "../local/lane.js"
 import { renderPrompt } from "../prompts/render.js"
 import { Invalid, NotFound, type Tracker } from "../tracker.js"
@@ -49,11 +59,12 @@ import { readDecisions, updateDecisions } from "./decisions.js"
 import { addWorktree, commitWip, conflictBranch, Git, gitIdentity, isAncestor, laneName, removeWorktree, unmergedFiles } from "./git.js"
 import { effectiveImage, type Images } from "./image.js"
 import { implementPrompt, instructionPrompt, instructionsFinding } from "./prompts.js"
-import { fetchBranch, githubRemote, pushWithLease, type Remote, remoteHead } from "./remote.js"
+import { fetchBranch, githubRemote, push, pushWithLease, type Remote, remoteHead } from "./remote.js"
 import {
   acquireLock,
   closeDeadLog,
   ignoreRunFiles,
+  lastMerges,
   liveLock,
   mergedCommits,
   type RunLock,
@@ -126,6 +137,8 @@ export interface EngineOptions {
   readonly clock?: () => Date
   /** With `pr: github`, the URL the lane syncs from and pushes to; `https://github.com/<github.repo>.git` when absent. */
   readonly remote?: string
+  /** With `pr: github`, the REST API root the lane's draft PR is opened through; GitHub.com's when absent. */
+  readonly githubApi?: string
 }
 
 export const COMPLETE = "<promise>COMPLETE</promise>"
@@ -146,6 +159,9 @@ const tail = (text: string, max = 4000) => (text.length > max ? `…${text.slice
 
 /** `{{ISSUE}}` for a fixer that makes the lane-end gate green, not a ticket. */
 const NO_TICKET = "(none: this pass makes a failing gate green, not a ticket)"
+
+/** The lane's push failed: the run ends as `error`, its gated merges kept on the local lane for the next run to push. */
+class PushFailed extends Error {}
 
 interface GateRun {
   readonly passed: boolean
@@ -187,6 +203,9 @@ export function createEngine(options: EngineOptions): Engine {
     const owner = specItem.ticket.owner
     if (ownedByOther(owner, me)) return { refused: `Spec #${spec} is owned by ${owner}: only they can build its lane.` }
     if (!credentials.claude) return { refused: "No Claude credential: add one in Settings → Accounts." }
+    if (config.pr === "github" && !credentials.github) {
+      return { refused: "No GitHub account: add one in Settings → Accounts, or set pr: none." }
+    }
     if (config.build.gates === NO_GATES) return { refused: `${NO_GATES}: set build.gates in .specwright/project.yaml.` }
     const { tag } = await effectiveImage(root, config)
     if (!(await images.exists(tag))) return { refused: `Sandbox image not built: ${tag}. Build the image, then start again.` }
@@ -246,8 +265,19 @@ export function createEngine(options: EngineOptions): Engine {
       config.pr === "github" && config.github
         ? { url: options.remote ?? githubRemote(config.github.repo), token: credentials.github }
         : undefined
+    const pulls =
+      config.pr === "github" && config.github && credentials.github
+        ? githubPulls({
+            repo: config.github.repo,
+            token: credentials.github,
+            ...(options.githubApi === undefined ? {} : { apiUrl: options.githubApi }),
+            onWait: (until) => emit({ kind: "tracker.waiting", run, lane, at: clock().toISOString(), until })
+          })
+        : undefined
     const r: Run = {
       spec,
+      logDir: log.dir,
+      pulls,
       lane,
       run,
       emit,
@@ -269,6 +299,10 @@ export function createEngine(options: EngineOptions): Engine {
 
   interface Run {
     readonly spec: number
+    /** The run's log folder, where `pr-body.md` goes with `pr: none`. */
+    readonly logDir: string
+    /** The lane's draft PR on GitHub, with `pr: github`. */
+    readonly pulls: PullRequests | undefined
     readonly lane: string
     readonly run: string
     readonly emit: (event: RunEvent) => void
@@ -367,7 +401,7 @@ export function createEngine(options: EngineOptions): Engine {
   }
 
   const play = async (r: Run) => {
-    const { spec, lane, run, emit } = r
+    const { spec, lane, run, emit, onLane } = r
     const at = () => clock().toISOString()
     const common = () => ({ run, lane, at: at() })
     const git = new Git(root)
@@ -384,13 +418,15 @@ export function createEngine(options: EngineOptions): Engine {
       await addWorktree(root, laneTree, lane)
       if (r.took) await revertUngated(r, r.took, laneTree)
       const synced = await syncLane(r, laneTree)
-      if (synced) {
+      if (synced.conflicted) {
         finish = {
           reason: "lane-conflict",
-          message: `${config.base} conflicts with ${lane} in ${synced.join(", ")}; the lane was left as it was. Resolve it, then start again.`
+          message: `${config.base} conflicts with ${lane} in ${synced.conflicted.join(", ")}; the lane was left as it was. Resolve it, then start again.`
         }
         return
       }
+      const published = { base: synced.base, laneEndRed: false }
+      await closeUnpublished(r, laneTree)
       laneBox = await sandbox.open({ worktree: laneTree, image: r.image, env: r.env, claude: r.claude })
       const box = laneBox
       const laneStart = (await git.raw(["rev-parse", lane])).trim()
@@ -425,18 +461,20 @@ export function createEngine(options: EngineOptions): Engine {
         if (thrown) throw thrown.reason
         merges += settled.filter((s) => s.status === "fulfilled" && s.value).length
         emit({ kind: "round.finish", ...common(), round })
+        await onLane(() => publish(r, laneTree, published))
       }
       if (merges > 0) {
         r.stop.signal.throwIfAborted()
         const { value: specItem } = await tracker.spec(spec)
-        await gateWithFix(r, "lane-end", box, laneTree, r.stop.signal, {
+        published.laneEndRed = !(await gateWithFix(r, "lane-end", box, laneTree, r.stop.signal, {
           base: laneStart,
           ticket: undefined,
           issue: NO_TICKET,
           spec: specItem.body,
           fixedWhat: "lane-end"
-        })
+        }))
       }
+      await publish(r, laneTree, published)
     } catch (e) {
       finish = r.stop.signal.aborted ? { reason: "stopped" } : { reason: "error", message: why(e) || "error" }
     } finally {
@@ -480,6 +518,7 @@ export function createEngine(options: EngineOptions): Engine {
     let box: SandboxSession | undefined
     let treeAdded = false
     let merged = false
+    let landedLocally = false
     try {
       const previous = (await new Git(root).hasBranch(branch)) ? undefined : await conflictBranch(root, n)
       await tracker.claim(n)
@@ -507,7 +546,9 @@ export function createEngine(options: EngineOptions): Engine {
       }
       if (failure !== undefined) await fail(failure)
     } catch (e) {
-      if (merged) throw e
+      // Gated and merged, but not on the remote: the run ends, and the next start pushes and closes it.
+      if (e instanceof PushFailed) landedLocally = true
+      if (merged || landedLocally) throw e
       if (w.signal.aborted) {
         // Stopped (GLOSSARY: Failed): the killed agent's work survives as WIP, and the ticket is let go.
         let saved = true
@@ -529,7 +570,7 @@ export function createEngine(options: EngineOptions): Engine {
       for (const text of w.instructions.splice(0)) emit({ kind: "instruction.dropped", ...common(), text })
       await box?.close().catch(() => undefined)
       if (treeAdded) await removeWorktree(tree).catch(() => undefined)
-      if (merged) await onLane(() => new Git(root).raw(["branch", "-D", branch])).catch(() => undefined)
+      if (merged || landedLocally) await onLane(() => new Git(root).raw(["branch", "-D", branch])).catch(() => undefined)
     }
     return merged
   }
@@ -696,9 +737,79 @@ export function createEngine(options: EngineOptions): Engine {
       return { merged: false, failure: "The merge gate failed, and stayed red after a fix pass." }
     }
     const commit = (await laneGit.raw(["rev-parse", "HEAD"])).trim()
-    await tracker.close(n, { worktree: laneTree, run })
     emit({ kind: "worker.merged", run, lane, at: clock().toISOString(), ticket: n, commit })
+    await pushLane(r, laneTree)
+    await closeMerged(r, n, laneTree, commit)
     return { merged: true }
+  }
+
+  /** With `pr: github`, pushes the lane to the remote (no force: a lane that moved there refuses). A failure is `PushFailed`. */
+  const pushLane = async (r: Run, laneTree: string) => {
+    if (!r.remote) return
+    await push(laneTree, r.remote, r.lane).catch((e: unknown) => {
+      throw new PushFailed(`Pushing ${r.lane} failed; its commits stay on the local lane and the next run pushes them. ${why(e)}`)
+    })
+  }
+
+  /** Closes a ticket whose merge is on the lane; with `pr: github` the merge is pushed by now, and the issue says where it went first. */
+  const closeMerged = async (r: Run, n: number, laneTree: string, commit: string) => {
+    const target = { worktree: laneTree, run: r.run }
+    if (r.remote)
+      await tracker.comment(n, `Run ${r.run} merged this ticket into \`${r.lane}\` (${commit.slice(0, 7)}) and pushed it.`, target)
+    await tracker.close(n, target)
+  }
+
+  /**
+   * The tickets an earlier run merged and gated but never closed, because its push or close failed or it
+   * died first: with `pr: github` the lane is pushed, then each is commented on and closed. A ticket counts
+   * when it is still open and its last worker event, over every earlier run, is `worker.merged`.
+   */
+  const closeUnpublished = async (r: Run, laneTree: string) => {
+    const last = await lastMerges(root, r.spec)
+    const { value: tickets } = await tracker.tickets(r.spec)
+    const done = await tracker.done(r.spec)
+    const left = tickets.filter((t) => !done.has(t.number) && last.has(t.number))
+    if (left.length === 0) return
+    await pushLane(r, laneTree)
+    for (const t of left) await closeMerged(r, t.number, laneTree, last.get(t.number) ?? "")
+  }
+
+  /**
+   * Once the lane holds a merged ticket: with `pr: github`, pushes it and opens its draft PR, or
+   * refreshes the loop's part of the open one, keeping the text above it; with `pr: none`, writes the
+   * same body to the run's `pr-body.md`.
+   */
+  const publish = async (r: Run, laneTree: string, at: { readonly base: string; readonly laneEndRed: boolean }) => {
+    const [{ value: specItem }, { value: tickets }, done, decisions] = await Promise.all([
+      tracker.spec(r.spec),
+      tracker.tickets(r.spec),
+      tracker.done(r.spec),
+      readDecisions(root, r.spec)
+    ])
+    const open = r.pulls ? await r.pulls.open(r.lane) : undefined
+    // The tickets this lane merged, from its `Merge issue-<n> into <lane>` commits, and still closed (a reverted merge is not).
+    const laneGit = new Git(laneTree)
+    const subjects = await laneGit.raw(["log", "--first-parent", "--merges", "--format=%s"])
+    const merged = new Set([...subjects.matchAll(/^Merge issue-(\d+) into /gm)].map((m) => Number(m[1])).filter((n) => done.has(n)))
+    if (open === undefined && merged.size === 0) return
+    const log = await laneGit.raw(["log", "--no-merges", "--format=%h%x1f%s%x1f%B%x1e", `${at.base}..HEAD`])
+    const commits: LaneCommit[] = log.split("\x1e").flatMap((entry) => {
+      const [hash, subject, body] = entry.trim().split("\x1f")
+      return hash ? [{ hash, subject: subject ?? "", body: body ?? "" }] : []
+    })
+    const part = loopPart({
+      spec: { number: r.spec, title: specItem.ticket.title },
+      tickets: tickets.map((t) => ({ number: t.number, title: t.title, closed: done.has(t.number), merged: merged.has(t.number) })),
+      decisions,
+      unverified: unverifiedNotes(commits),
+      laneEndRed: at.laneEndRed
+    })
+    if (!r.pulls) {
+      await writeFile(join(r.logDir, "pr-body.md"), part)
+      return
+    }
+    if (open) await r.pulls.update(open.number, withLoopPart(open.body, part))
+    else await r.pulls.create({ title: specItem.ticket.title, head: r.lane, base: config.base, body: part })
   }
 
   /** Runs a merge or rebase in `dir`: `true`, or the conflicted files once `abort` put things back. Any other failure throws, after the abort. */
@@ -718,8 +829,15 @@ export function createEngine(options: EngineOptions): Engine {
    * (a lost lease throws, ending the run as `error`). The conflicted files when the base conflicts,
    * the lane left as it was.
    */
-  const syncLane = async (r: Run, laneTree: string): Promise<string[] | undefined> => {
+  const syncLane = async (r: Run, laneTree: string): Promise<{ readonly base: string; readonly conflicted?: string[] }> => {
     const base = r.remote ? await fetchBranch(laneTree, r.remote, config.base) : config.base
+    const synced = { base: (await new Git(laneTree).raw(["rev-parse", base])).trim() }
+    const conflicted = await syncOnto(r, laneTree, base)
+    return conflicted ? { ...synced, conflicted } : synced
+  }
+
+  /** `syncLane`'s merge or rebase onto `base`: the conflicted files, or nothing once the lane holds it. */
+  const syncOnto = async (r: Run, laneTree: string, base: string): Promise<string[] | undefined> => {
     if (await isAncestor(laneTree, base, "HEAD")) return undefined
     if (config.build.sync === "merge") {
       const merged = await settle(

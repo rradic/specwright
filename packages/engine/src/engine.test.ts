@@ -3,7 +3,7 @@ import { access, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import type { RunOptions } from "@ai-hero/sandcastle"
-import { decodeEventLine, type RunEvent } from "@specwright/core"
+import { decodeEventLine, LOOP_PART, type RunEvent } from "@specwright/core"
 import { simpleGit } from "simple-git"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest"
 import { type FakeImages, fakeImages } from "./build/image.fake.js"
@@ -115,7 +115,7 @@ interface Host {
 async function host(
   root: string,
   agents: Parameters<typeof fakeSandbox>[0] = {},
-  options: { at?: Date; remote?: string; images?: FakeImages; real?: Sandbox } = {}
+  options: { at?: Date; remote?: string; githubApi?: string; images?: FakeImages; real?: Sandbox } = {}
 ): Promise<Host> {
   const config = await loadProjectConfig(root)
   const tracker = localTracker({ root, specsDir: "specs", base: config.base })
@@ -131,7 +131,8 @@ async function host(
       sandbox: options.real ?? sandbox,
       images,
       clock: () => at,
-      ...(options.remote === undefined ? {} : { remote: options.remote })
+      ...(options.remote === undefined ? {} : { remote: options.remote }),
+      ...(options.githubApi === undefined ? {} : { githubApi: options.githubApi })
     }),
     sandbox
   )
@@ -416,13 +417,15 @@ describe("the engine", () => {
       const config = GATES.replace("pr: none", "pr: github\ngithub:\n  repo: ada/project").replace("build:", "build:\n  sync: rebase")
       const root = await drifted(config)
       await git(root, ["push", "-q", remote, "main", LANE])
-      const h = await host(root, { implementer }, { remote })
-      await h.engine.start(1, { credentials: CREDENTIALS })
+      const fake = await fakeGitHub("ada/project")
+      const h = await host(root, { implementer }, { remote, githubApi: fake.url })
+      await h.engine.start(1, { credentials: { ...CREDENTIALS, github: "t0ken" } })
       await h.finished
+      await fake.close()
 
       const pushed = (await simpleGit(remote).raw(["rev-parse", LANE])).trim()
       expect(await contains(remote, "main", pushed)).toBe(true)
-      expect(await simpleGit(remote).raw(["log", "-1", "--format=%s", pushed])).toBe("Lane work\n")
+      expect(await simpleGit(remote).raw(["log", "--format=%s", `main..${pushed}`])).toContain("Lane work\n")
     })
 
     test.each(["merge", "rebase"])(
@@ -1192,5 +1195,158 @@ describe("stop, crash and instructions", () => {
     expect(await git(root, ["ls-tree", "--name-only", LANE])).toMatch(/hello\.txt[\s\S]*lane\.txt/)
     expect(events.find((e) => e.kind === "instruction.dropped")).toMatchObject({ ticket: 2, text: "Too late." })
     expect(events.at(-1)).toMatchObject({ kind: "run.finish", reason: "done" })
+  })
+})
+
+describe("publishing the lane", () => {
+  let fake: FakeGitHub
+  beforeEach(async () => {
+    fake = await fakeGitHub("acme/widgets")
+    fake.login = "ada"
+  })
+  afterEach(() => fake.close())
+
+  const TOKEN = "ghp_publish_secret"
+  const WITH_GITHUB: Credentials = { ...CREDENTIALS, github: TOKEN }
+  const PUBLISH = (pr: "github" | "none") =>
+    `source: github\nbase: main\npr: ${pr}\ngithub:\n  repo: acme/widgets\nbuild:\n  gates:\n    merge: ["true"]\n`
+  const body = (touches: string) => `## What to build\n\nA file.\n\n## Touches\n\n- \`${touches}\`\n`
+  /** Spec #1 with #3 (ready) and #4 (Grace's, so skipped until she lets it go). */
+  const seed = () => {
+    fake.add({ number: 1, title: "Spec: Ticket graph", labels: ["spec"], body: "## Problem\n\nNone.\n" })
+    fake.add({ number: 3, title: "Unowned", labels: ["ticket", "ready-for-agent"], parent: 1, body: body("a") })
+    fake.add({ number: 4, title: "Hers", labels: ["ticket", "ready-for-agent"], assignees: ["grace"], parent: 1, body: body("b") })
+  }
+  /** Commits its file with an Unverified note. */
+  const noting: FakeAgent = async ({ prompt, exec }) => {
+    const n = numberIn(prompt)
+    await exec(
+      `echo ${n} > file-${n}.txt && git add . && git commit -q -m 'Add file ${n} (#${n})' -m 'Unverified: GitHub keeps ETags per URL'`
+    )
+    return COMPLETE
+  }
+  /** A repo whose main is on a local bare remote, the issues on the fake server. */
+  const publishing = async (pr: "github" | "none", at = AT) => {
+    const root = await project({}, PUBLISH(pr))
+    const remote = await mkdtemp(join(tmpdir(), "specwright-remote-"))
+    await simpleGit(remote).init(["--bare", "-b", "main"])
+    await git(root, ["push", "-q", remote, "main"])
+    return { root, remote, start: (when = at) => startOn(root, remote, when) }
+  }
+  const startOn = async (root: string, remote: string, at: Date) => {
+    const config = await loadProjectConfig(root)
+    const tracker = githubTracker({ repo: "acme/widgets", token: TOKEN, base: "main", apiUrl: fake.url })
+    const images = fakeImages([(await effectiveImage(root, config)).tag])
+    const sandbox = fakeSandbox({ implementer: noting, reviewer: approves })
+    const engine = createEngine({ root, config, tracker, sandbox, images, clock: () => at, remote, githubApi: fake.url })
+    const h = hostOver(root, engine, sandbox)
+    expect(await h.engine.start(1, { credentials: WITH_GITHUB })).toMatchObject({ ok: true })
+    return { ...h, events: await h.finished }
+  }
+  const pullWrites = () => fake.requests.filter((r) => r.path.includes("/pulls") && r.method !== "GET").map((r) => r.method)
+
+  test("start refuses pr: github without a GitHub account", async () => {
+    seed()
+    const { root } = await publishing("github")
+    const h = await host(root)
+    expect(await h.engine.start(1, { credentials: CREDENTIALS })).toEqual({ ok: false, reason: expect.stringMatching(/No GitHub account/) })
+  })
+
+  test("the issue closes only after the lane's push succeeds; a failed push ends the run as error and the next run pushes and closes it", async () => {
+    seed()
+    const { root, remote, start } = await publishing("github")
+    // The remote's lane has a commit this lane lacks, so a plain push is refused.
+    const theirs = (await git(root, ["commit-tree", "-p", "main", "-m", "Theirs", "main^{tree}"])).trim()
+    await git(root, ["push", "-q", remote, `${theirs}:refs/heads/${LANE}`])
+
+    const first = await start()
+    expect(first.events.at(-1)).toMatchObject({
+      kind: "run.finish",
+      reason: "error",
+      message: expect.stringMatching(/Pushing spec-1-ticket-graph failed/)
+    })
+    expect(fake.issue(3).state).toBe("open")
+    expect(fake.issue(3).comments).toEqual([])
+    expect(await git(root, ["log", "--format=%s", "-1", LANE])).toBe(`Merge issue-3 into ${LANE}\n`)
+    expect(fake.pulls).toEqual([])
+
+    await simpleGit(remote).raw(["update-ref", "-d", `refs/heads/${LANE}`])
+    const second = await start(LATER)
+    expect(second.events.at(-1)).toMatchObject({ kind: "run.finish", reason: "nothing-ready" })
+    // Not rebuilt: closed from the first run's gated merge, once that is on the remote.
+    expect(second.sandbox.opened).toHaveLength(1)
+    expect(await contains(remote, (await git(root, ["rev-parse", `${LANE}`])).trim(), LANE)).toBe(true)
+    expect(await simpleGit(remote).raw(["log", "--format=%s", LANE])).toContain(`Merge issue-3 into ${LANE}`)
+    expect(fake.issue(3).state).toBe("closed")
+    expect(fake.issue(3).comments).toEqual([
+      expect.stringMatching(/merged this ticket into `spec-1-ticket-graph` \([0-9a-f]{7}\) and pushed it/)
+    ])
+  })
+
+  test("the token stays out of .git/config and every sandbox", async () => {
+    seed()
+    const { root, start } = await publishing("github")
+    const h = await start()
+    expect(h.events.at(-1)).toMatchObject({ kind: "run.finish", reason: "nothing-ready" })
+    expect(fake.issue(3).state).toBe("closed")
+    expect(await readFile(join(root, ".git", "config"), "utf8")).not.toContain(TOKEN)
+    expect(h.sandbox.opened.length).toBeGreaterThan(0)
+    expect(JSON.stringify(h.sandbox.opened)).not.toContain(TOKEN)
+  })
+
+  test("one draft PR, updated in place: a person's text above the loop's part is kept, Closes only once every ticket is closed", async () => {
+    seed()
+    const { start } = await publishing("github")
+    await start()
+    expect(fake.pulls).toHaveLength(1)
+    const pull = fake.pulls[0]
+    expect(pull).toMatchObject({ head: LANE, base: "main", title: "Spec: Ticket graph", draft: true })
+    expect(pull?.body).toContain("- #3 Unowned")
+    expect(pull?.body).toContain("GitHub keeps ETags per URL")
+    expect(pull?.body).not.toContain("Closes #1")
+
+    if (pull) pull.body = `My summary.\n\n${pull.body}`
+    fake.issue(4).assignees = []
+    await start(LATER)
+
+    expect(pullWrites()).toEqual(["POST", "PATCH", "PATCH", "PATCH"])
+    expect(fake.pulls).toHaveLength(1)
+    expect(pull?.body?.startsWith(`My summary.\n\n${LOOP_PART}`)).toBe(true)
+    expect(pull?.body).toContain("- #3 Unowned\n- #4 Hers")
+    expect(pull?.body?.trimEnd().endsWith("Closes #1")).toBe(true)
+  })
+
+  test("pr: none writes the same body to pr-body.md and makes no GitHub call for it", async () => {
+    seed()
+    fake.issue(4).assignees = []
+    const { root, start } = await publishing("none")
+    await start()
+    const written = await readFile(join(runDir(root), "pr-body.md"), "utf8")
+    const commits = (await git(root, ["log", "--no-merges", "--format=%h", `main..${LANE}`])).trim().split("\n")
+    const [four, three] = commits
+    expect(written).toBe(
+      [
+        LOOP_PART,
+        "",
+        "Part of #1 (Spec: Ticket graph).",
+        "",
+        "**Merged tickets**",
+        "",
+        "- #3 Unowned",
+        "- #4 Hers",
+        "",
+        "**Unverified** (assumptions an agent could not check against a source; confirm before merging)",
+        "",
+        `- \`${four}\` Add file 4 (#4)\n  - GitHub keeps ETags per URL`,
+        `- \`${three}\` Add file 3 (#3)\n  - GitHub keeps ETags per URL`,
+        "",
+        "Merge with a merge commit, so the ticket merges stay visible.",
+        "",
+        "Closes #1",
+        ""
+      ].join("\n")
+    )
+    expect(fake.requests.filter((r) => r.path.includes("/pulls"))).toEqual([])
+    expect(fake.issue(3).comments).toEqual([])
   })
 })

@@ -4,7 +4,7 @@
  * worker role. Writes are synchronous so the file's order is the emit order.
  */
 import { appendFileSync } from "node:fs"
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { decodeEventLine, encodeEventLine, type RunEvent } from "@specwright/core"
 
@@ -121,6 +121,26 @@ export async function mergedCommits(root: string, spec: number, runId: string): 
     if (decoded.ok && decoded.event.kind === "worker.merged") commits.add(decoded.event.commit)
   }
   return commits
+}
+
+/**
+ * The tickets whose last `worker.*` event over every run of the spec's lane is a merge, each with its
+ * merge commit; runs in the order they started (their ids sort by time), a run's events in the order it wrote them.
+ */
+export async function lastMerges(root: string, spec: number): Promise<Map<number, string>> {
+  const dir = specLogDir(root, spec)
+  const runs = (await readdir(dir, { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory()).map((d) => d.name)
+  const last = new Map<number, RunEvent>()
+  for (const run of runs.sort()) {
+    const text = await readFile(join(dir, run, "events.jsonl"), "utf8").catch(() => "")
+    for (const line of text.split("\n").filter(Boolean)) {
+      const decoded = decodeEventLine(line)
+      if (decoded.ok && decoded.event.kind.startsWith("worker.") && "ticket" in decoded.event) last.set(decoded.event.ticket, decoded.event)
+    }
+  }
+  const merges = new Map<number, string>()
+  for (const [ticket, event] of last) if (event.kind === "worker.merged") merges.set(ticket, event.commit)
+  return merges
 }
 
 /**
