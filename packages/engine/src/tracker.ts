@@ -49,6 +49,8 @@ export interface Item {
 /** Where an engine write lands: committed in this worktree (the lane's), not in the user's tree. */
 export interface WriteTarget {
   readonly worktree: string
+  /** The run making the write; its commit names it in a `Specwright-Run: <run>` trailer. */
+  readonly run?: string
 }
 
 /** What `subscribe` reports changed outside the IDE. */
