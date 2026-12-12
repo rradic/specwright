@@ -225,8 +225,8 @@ export function createEngine(options: EngineOptions): Engine {
       }
       laneBox = await sandbox.open({ worktree: laneTree, env: r.env, claude: r.claude })
       const box = laneBox
-      const start = (await git.raw(["rev-parse", lane])).trim()
-      const preflight = await runGate(box, gateCommands("merge", start), r.output(undefined, "gate"))
+      const laneStart = (await git.raw(["rev-parse", lane])).trim()
+      const preflight = await runGate(box, gateCommands("merge", laneStart), r.output(undefined, "gate"))
       emit({ kind: "gate.result", ...common(), gate: "preflight", passed: preflight.passed })
       if (!preflight.passed) {
         finish = { reason: "error", message: `The preflight gate is red on ${lane}; no ticket was dispatched.\n${preflight.failure}` }
@@ -258,7 +258,7 @@ export function createEngine(options: EngineOptions): Engine {
       if (merges > 0) {
         const { value: specItem } = await tracker.spec(spec)
         await gateWithFix(r, "lane-end", box, laneTree, {
-          base: start,
+          base: laneStart,
           ticket: undefined,
           issue: NO_TICKET,
           spec: specItem.body,
@@ -306,7 +306,6 @@ export function createEngine(options: EngineOptions): Engine {
     let box: SandboxSession | undefined
     let treeAdded = false
     let merged = false
-    let conflicted = false
     try {
       const previous = (await new Git(root).hasBranch(branch)) ? undefined : await conflictBranch(root, n)
       await tracker.claim(n)
@@ -321,8 +320,10 @@ export function createEngine(options: EngineOptions): Engine {
         const result = await onLane(() => mergeIntoLane(r, work, tree, laneTree, laneBox, step))
         merged = result.merged
         if ("conflicted" in result) {
-          // Fails the ticket for conflicting with the lane tip, listing the files in its comment; `finally` sets its branch aside.
-          conflicted = true
+          // Sets the conflicting branch aside, then fails the ticket with the files in its comment. A failed rename fails the ticket as an error instead.
+          await removeWorktree(tree)
+          treeAdded = false
+          await onLane(() => new Git(root).raw(["branch", "-m", branch, `${branch}-conflict-${run}`]))
           const reason = `${branch} conflicts with ${lane}'s tip in ${result.conflicted.join(", ")}. Its work is kept on ${branch}-conflict-${run}; the next run cuts ${branch} again from ${lane}.`
           await fail(reason, "")
           return false
@@ -338,7 +339,6 @@ export function createEngine(options: EngineOptions): Engine {
       await box?.close().catch(() => undefined)
       if (treeAdded) await removeWorktree(tree).catch(() => undefined)
       if (merged) await onLane(() => new Git(root).raw(["branch", "-D", branch])).catch(() => undefined)
-      if (conflicted) await onLane(() => new Git(root).raw(["branch", "-m", branch, `${branch}-conflict-${run}`])).catch(() => undefined)
     }
     return merged
   }
@@ -466,6 +466,13 @@ export function createEngine(options: EngineOptions): Engine {
       return merged === true ? undefined : merged.conflicted
     }
     const leased = r.remote ? await remoteHead(laneTree, r.remote, r.lane) : undefined
+    if (r.remote && leased) {
+      // The lease is the remote's tip, so commits this lane never had must stop the run here, or the push would overwrite them.
+      await fetchBranch(laneTree, r.remote, r.lane)
+      if (!(await isAncestor(laneTree, leased, "HEAD"))) {
+        throw new Error(`${r.lane} on the remote has commits this lane does not have; not rebasing over them.`)
+      }
+    }
     const rebased = await settle(laneTree, ["rebase", "--quiet", "--rebase-merges", base], ["rebase", "--abort"])
     if (rebased !== true) return rebased.conflicted
     if (r.remote && leased) {

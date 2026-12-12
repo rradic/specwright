@@ -5,25 +5,21 @@
  * refuse a custom askpass.
  */
 import { spawn } from "node:child_process"
-import { chmod, mkdtemp, writeFile } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 /** The remote a `github.repo` such as `owner/name` is fetched from and pushed to. */
 export const githubRemote = (repo: string) => `https://github.com/${repo}.git`
 
-let askpass: Promise<string> | undefined
-
 /** A script that answers git's username prompt with `x-access-token` and its password prompt with the token from its env. */
-const askpassScript = () => {
-  askpass ??= (async () => {
-    const dir = await mkdtemp(join(tmpdir(), "specwright-askpass-"))
-    const file = join(dir, "askpass.sh")
-    await writeFile(file, '#!/bin/sh\ncase "$1" in\n  Username*) echo x-access-token ;;\n  *) echo "$SPECWRIGHT_GIT_TOKEN" ;;\nesac\n')
-    await chmod(file, 0o700)
-    return file
-  })()
-  return askpass
+const askpassScript = async () => {
+  const dir = await mkdtemp(join(tmpdir(), "specwright-askpass-"))
+  const file = join(dir, "askpass.sh")
+  await writeFile(file, '#!/bin/sh\ncase "$1" in\n  Username*) echo x-access-token ;;\n  *) echo "$SPECWRIGHT_GIT_TOKEN" ;;\nesac\n', {
+    mode: 0o700
+  })
+  return file
 }
 
 export interface Remote {
@@ -33,9 +29,11 @@ export interface Remote {
 
 async function remoteGit(cwd: string, remote: Remote, args: readonly string[]): Promise<string> {
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0" }
-  if (remote.token !== undefined) Object.assign(env, { GIT_ASKPASS: await askpassScript(), SPECWRIGHT_GIT_TOKEN: remote.token })
-  return new Promise((resolve, reject) => {
-    const child = spawn("git", [...args], { cwd, env })
+  const script = remote.token === undefined ? undefined : await askpassScript()
+  if (script !== undefined) Object.assign(env, { GIT_ASKPASS: script, SPECWRIGHT_GIT_TOKEN: remote.token })
+  return await new Promise<string>((resolve, reject) => {
+    // Hooks (the repo's, which agents can write) must not inherit the token.
+    const child = spawn("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd, env })
     let stdout = ""
     let stderr = ""
     child.stdout.on("data", (c: Buffer) => {
@@ -48,7 +46,7 @@ async function remoteGit(cwd: string, remote: Remote, args: readonly string[]): 
     child.on("close", (code) =>
       code === 0 ? resolve(stdout) : reject(new Error(`git ${args[0]} failed: ${stderr.trim() || `exit ${code}`}`))
     )
-  })
+  }).finally(() => (script ? rm(dirname(script), { recursive: true, force: true }) : undefined))
 }
 
 /** Fetches the remote's `branch` and returns its commit. */
