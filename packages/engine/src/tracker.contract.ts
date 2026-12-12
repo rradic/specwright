@@ -32,7 +32,20 @@ export interface ContractOptions {
   readonly numbering: boolean
 }
 
-export type SeedTracker = (items: readonly SeedItem[]) => Promise<Tracker>
+/**
+ * A spec's lane (ADR 0002), cut from the base branch after the items are seeded there: on it,
+ * `closed` items are closed by one commit; `merged` then merges the lane into the base branch.
+ */
+export interface SeedLane {
+  readonly spec: number
+  /** The lane is the branch `spec-<spec>-<slug>`. */
+  readonly slug: string
+  readonly closed?: readonly number[]
+  readonly merged?: boolean
+}
+
+/** Seeds the items on the base branch, then each lane in order. */
+export type SeedTracker = (items: readonly SeedItem[], lanes?: readonly SeedLane[]) => Promise<Tracker>
 
 const SPEC: SeedItem = {
   number: 1,
@@ -60,6 +73,17 @@ const OTHER_SPEC: SeedItem = { number: 4, title: "Spec: Kanban", labels: ["spec"
 const OTHER_TICKET: SeedItem = { number: 5, title: "Board", parent: 4, labels: ["ticket"], body: "Board.\n" }
 
 const ALL = [SPEC, READ, DRAW, OTHER_SPEC, OTHER_TICKET]
+/** Spec 4's ticket, blocked by spec 1's ticket 2: a blocker in another spec. */
+const CROSS: SeedItem = { number: 6, title: "Board filters", parent: 4, labels: ["ticket"], blockedBy: [2], body: "Filters.\n" }
+
+const openness = async (tracker: Tracker, spec: number) => (await tracker.tickets(spec)).value.map((t) => [t.number, t.open] as const)
+
+/** The message a rejected tracker call failed with. */
+const messageOf = (promise: Promise<unknown>): Promise<string> =>
+  promise.then(
+    () => "resolved",
+    (e: unknown) => (e instanceof Error ? e.message : String(e))
+  )
 
 /** The tag a rejected tracker call failed with. */
 const tagOf = (promise: Promise<unknown>): Promise<unknown> =>
@@ -203,6 +227,81 @@ export function trackerContract(source: string, seed: SeedTracker, { numbering }
           [8, "Main five", []]
         ])
         expect([...after.one.diagnostics, ...after.four.diagnostics]).toEqual([])
+      })
+    })
+
+    describe("lane status (ADR 0002)", () => {
+      test("with no lane, the working tree alone decides", async () => {
+        const tracker = await seed(ALL)
+        expect(await openness(tracker, 1)).toEqual([
+          [2, true],
+          [3, false]
+        ])
+      })
+
+      test("a ticket open on the base branch and closed on its spec's lane reads as closed", async () => {
+        const tracker = await seed(ALL, [{ spec: 1, slug: "ticket-graph", closed: [2] }])
+        expect(await openness(tracker, 1)).toEqual([
+          [2, false],
+          [3, false]
+        ])
+        expect((await tracker.item(2)).value.ticket.open).toBe(false)
+        expect((await tracker.done(1)).has(2)).toBe(true)
+      })
+
+      test("only the spec's own lane counts: spec-1- does not match spec-10-", async () => {
+        const tracker = await seed(ALL, [{ spec: 10, slug: "elsewhere", closed: [2] }])
+        expect((await tracker.item(2)).value.ticket.open).toBe(true)
+      })
+
+      test("two lanes for one spec: reading it is Invalid, naming both", async () => {
+        const tracker = await seed(ALL, [
+          { spec: 1, slug: "ticket-graph" },
+          { spec: 1, slug: "graph-again" }
+        ])
+        expect(await tagOf(tracker.tickets(1))).toBe("Invalid")
+        expect(await tagOf(tracker.item(2))).toBe("Invalid")
+        const message = await messageOf(tracker.tickets(1))
+        expect(message).toContain("spec-1-ticket-graph")
+        expect(message).toContain("spec-1-graph-again")
+        expect(await openness(tracker, 4)).toEqual([[5, true]])
+      })
+
+      test("a blocker in another spec closed only on that spec's lane is still in flight", async () => {
+        const tracker = await seed([...ALL, CROSS], [{ spec: 1, slug: "ticket-graph", closed: [2] }])
+        expect((await tracker.done(4)).has(2)).toBe(false)
+      })
+
+      test("a blocker in another spec is done once it is closed on the base branch", async () => {
+        const tracker = await seed([...ALL, CROSS], [{ spec: 1, slug: "ticket-graph", closed: [2], merged: true }])
+        const done = await tracker.done(4)
+        expect(done.has(2)).toBe(true)
+        expect(done.has(6)).toBe(false)
+      })
+    })
+
+    describe("landed", () => {
+      test("no lane has not landed", async () => {
+        const tracker = await seed(ALL)
+        expect(await tracker.landed(1)).toBe(false)
+      })
+
+      test("a lane with work the base branch lacks has not landed", async () => {
+        const tracker = await seed(ALL, [{ spec: 1, slug: "ticket-graph", closed: [2] }])
+        expect(await tracker.landed(1)).toBe(false)
+      })
+
+      test("a lane merged into the base branch has landed", async () => {
+        const tracker = await seed(ALL, [{ spec: 1, slug: "ticket-graph", closed: [2], merged: true }])
+        expect(await tracker.landed(1)).toBe(true)
+      })
+
+      test("two lanes for one spec are Invalid", async () => {
+        const tracker = await seed(ALL, [
+          { spec: 1, slug: "ticket-graph" },
+          { spec: 1, slug: "graph-again" }
+        ])
+        expect(await tagOf(tracker.landed(1))).toBe("Invalid")
       })
     })
   })

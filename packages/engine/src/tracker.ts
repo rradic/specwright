@@ -1,7 +1,8 @@
 /**
  * The `Tracker` interface both sources implement (spec #11): the local tracker reads files in the
  * repo, the GitHub tracker (spec 3) reads issues. Every method returns a `Promise` and rejects
- * with a `TrackerError`, tagged `NotFound | Conflict | Invalid | Unavailable`.
+ * with a `TrackerError`, tagged `NotFound | Conflict | Invalid | Unavailable`. A read that needs a
+ * spec's lane fails with `Invalid` when two branches match its `spec-<n>-` prefix.
  */
 import type { Ticket } from "@specwright/core"
 
@@ -58,6 +59,13 @@ export interface Tracker {
   tickets(spec: number): Promise<Read<readonly Ticket[]>>
   /** One spec or ticket; `NotFound` when nothing has this number. */
   item(number: number): Promise<Read<Item>>
+  /**
+   * The item numbers done as seen from this spec's lane, the frontier's `done` set (ADR 0002): the
+   * spec's own items that read as closed, and any other item closed on the base branch. Another
+   * spec's ticket closed only on its own lane is still in flight. `NotFound` when no spec has
+   * this number.
+   */
+  done(spec: number): Promise<ReadonlySet<number>>
 
   comment(number: number, text: string, target?: WriteTarget): Promise<void>
   setLabels(number: number, labels: readonly string[]): Promise<void>
@@ -67,7 +75,7 @@ export interface Tracker {
 
   claim(number: number): Promise<void>
   release(number: number): Promise<void>
-  /** Whether the spec's lane is already in the base branch. */
+  /** Whether the spec's lane is already in the base branch: its tip is an ancestor of it; no lane is `false`. */
   landed(spec: number): Promise<boolean>
   /**
    * Gives the item the next number and rewrites every `parent` and `blocked_by` that pointed at it;

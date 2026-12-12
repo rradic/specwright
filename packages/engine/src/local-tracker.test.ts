@@ -4,7 +4,7 @@ import { dirname, join } from "node:path"
 import { simpleGit } from "simple-git"
 import { describe, expect, test } from "vitest"
 import { type Diagnostic, localTracker, type Tracker } from "./index.js"
-import { type SeedItem, trackerContract } from "./tracker.contract.js"
+import { type SeedItem, type SeedLane, trackerContract } from "./tracker.contract.js"
 
 /**
  * A fresh git repo in a tmpdir with these files (path → content) committed on `main`, and each
@@ -46,7 +46,7 @@ const slug = (title: string) =>
  * The local format (brief §3): a spec at `specs/NNNN-slug/spec.md`, its tickets under `tickets/`.
  * An item `onlyOnLane` goes on its spec's lane, `spec-<n>-<slug>`, instead of `main`.
  */
-async function seeded(items: readonly SeedItem[]): Promise<Tracker> {
+async function seeded(items: readonly SeedItem[], seedLanes: readonly SeedLane[] = []): Promise<Tracker> {
   const specs = items.filter((i) => i.parent === undefined)
   const dirs = new Map(specs.map((s) => [s.number, `specs/${pad(s.number)}-${slug(s.title)}`]))
   const lanes: Record<string, Record<string, string>> = {}
@@ -61,6 +61,12 @@ async function seeded(items: readonly SeedItem[]): Promise<Tracker> {
       dirs
     ),
     lanes
+  )
+  await laneCommits(
+    root,
+    items.filter((i) => !i.onlyOnLane),
+    dirs,
+    seedLanes
   )
   return localTracker({ root, specsDir: "specs", base: "main" })
 }
@@ -87,6 +93,29 @@ function files(items: readonly SeedItem[], dirs: ReadonlyMap<number, string>): R
 
 const tracker = async (tree: Record<string, string>): Promise<Tracker> =>
   localTracker({ root: await repo(tree), specsDir: "specs", base: "main" })
+
+/** Each lane is cut from `main` and closes its items in one commit; `merged` merges it back. */
+async function laneCommits(
+  root: string,
+  items: readonly SeedItem[],
+  dirs: ReadonlyMap<number, string>,
+  seeded: readonly SeedLane[]
+): Promise<void> {
+  const git = simpleGit(root)
+  for (const lane of seeded) {
+    const branch = `spec-${lane.spec}-${lane.slug}`
+    await git.checkoutBranch(branch, "main")
+    const closed = new Set(lane.closed ?? [])
+    const tree = files(
+      items.map((i) => (closed.has(i.number) ? { ...i, status: "closed" as const } : i)),
+      dirs
+    )
+    for (const [path, content] of Object.entries(tree)) await writeFile(join(root, path), content)
+    await git.add(".").commit(`Close ${[...closed].join(", ")}`, { "--allow-empty": null })
+    await git.checkout("main")
+    if (lane.merged) await git.merge(["--no-ff", "-m", `Merge ${branch}`, branch])
+  }
+}
 
 trackerContract("local", seeded, { numbering: true })
 
@@ -207,6 +236,41 @@ describe("local tracker", () => {
     expect(diagnostics[0]?.reason).toContain("#42")
   })
 
+  test("reading a lane leaves the working tree as it was: same branch, same uncommitted edit", async () => {
+    const root = await repo({ "specs/0001-graph/spec.md": SPEC, "specs/0001-graph/tickets/0002-it.md": ticket(2) })
+    const git = simpleGit(root)
+    await git.checkoutBranch("spec-1-graph", "main")
+    await writeFile(join(root, "specs/0001-graph/tickets/0002-it.md"), ticket(2).replace("status: open", "status: closed"))
+    await git.add(".").commit("Close 2")
+    await git.checkout("main")
+    const edited = ticket(2, "", "## What to build\n\nEdited, not committed.\n")
+    await writeFile(join(root, "specs/0001-graph/tickets/0002-it.md"), edited)
+
+    const t = localTracker({ root, specsDir: "specs", base: "main" })
+    expect((await t.item(2)).value.ticket.open).toBe(false)
+    expect((await t.tickets(1)).value.map((x) => x.open)).toEqual([false])
+    expect(await t.landed(1)).toBe(false)
+
+    expect((await git.revparse(["--abbrev-ref", "HEAD"])).trim()).toBe("main")
+    expect((await git.status()).modified).toEqual(["specs/0001-graph/tickets/0002-it.md"])
+    expect(await readFile(join(root, "specs/0001-graph/tickets/0002-it.md"), "utf8")).toBe(edited)
+  })
+
+  test("a blocker in another spec closed in the working tree but not committed on the base branch is not done", async () => {
+    const other = "---\nid: 4\ntitle: Kanban\nstatus: open\nlabels: [spec]\nblocked_by: []\n---\n"
+    const cross = "---\nid: 5\ntitle: Board\nparent: 4\nstatus: open\nlabels: [ticket]\nblocked_by: [2]\n---\n"
+    const root = await repo({
+      "specs/0001-graph/spec.md": SPEC,
+      "specs/0001-graph/tickets/0002-it.md": ticket(2),
+      "specs/0004-kanban/spec.md": other,
+      "specs/0004-kanban/tickets/0005-board.md": cross
+    })
+    await writeFile(join(root, "specs/0001-graph/tickets/0002-it.md"), ticket(2).replace("status: open", "status: closed"))
+    const t = localTracker({ root, specsDir: "specs", base: "main" })
+    expect((await t.done(1)).has(2)).toBe(true)
+    expect((await t.done(4)).has(2)).toBe(false)
+  })
+
   test("methods later tickets implement fail with Unavailable", async () => {
     const t = await tracker({ "specs/0001-graph/spec.md": SPEC })
     expect(await tagOf(t.comment(1, "hi"))).toBe("Unavailable")
@@ -215,7 +279,6 @@ describe("local tracker", () => {
     expect(await tagOf(t.editBody(1, "", ""))).toBe("Unavailable")
     expect(await tagOf(t.claim(1))).toBe("Unavailable")
     expect(await tagOf(t.release(1))).toBe("Unavailable")
-    expect(await tagOf(t.landed(1))).toBe("Unavailable")
     expect(await tagOf(t.subscribe(() => {}))).toBe("Unavailable")
   })
 })
