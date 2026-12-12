@@ -112,6 +112,17 @@ export class RunLog {
   }
 }
 
+/** The lane commits a run's `worker.merged` events name: the merges that passed their gate. */
+export async function mergedCommits(root: string, spec: number, runId: string): Promise<Set<string>> {
+  const text = await readFile(join(specLogDir(root, spec), runId, "events.jsonl"), "utf8").catch(() => "")
+  const commits = new Set<string>()
+  for (const line of text.split("\n").filter(Boolean)) {
+    const decoded = decodeEventLine(line)
+    if (decoded.ok && decoded.event.kind === "worker.merged") commits.add(decoded.event.commit)
+  }
+  return commits
+}
+
 /**
  * Ends a dead run's `events.jsonl` with the `run.finish` it never wrote (`error`, "process died"),
  * on the lane its `run.start` names. Nothing when the log is missing or already finished.

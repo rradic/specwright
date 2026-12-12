@@ -953,6 +953,67 @@ describe("stop, crash and instructions", () => {
     expect(await git(root, ["log", "--format=%s", LANE])).toMatch(/^WIP/m)
   })
 
+  test("a stop that lands while the plan is read dispatches nothing and ends the run as stopped", async () => {
+    const root = await project({}, GREEN())
+    const config = await loadProjectConfig(root)
+    const inner = localTracker({ root, specsDir: "specs", base: config.base })
+    let engine: Engine | undefined
+    const tracker: typeof inner = {
+      ...inner,
+      tickets: async (spec) => {
+        const read = await inner.tickets(spec)
+        await engine?.stopRun(RUN_ID)
+        return read
+      }
+    }
+    const sandbox = fakeSandbox({ implementer })
+    engine = createEngine({
+      root,
+      config,
+      tracker,
+      sandbox,
+      images: fakeImages([(await effectiveImage(root, config)).tag]),
+      clock: () => AT
+    })
+    const h = hostOver(root, engine, sandbox)
+    await engine.start(1, { credentials: CREDENTIALS })
+    const events = await h.finished
+
+    expect(events.at(-1)).toMatchObject({ kind: "run.finish", reason: "stopped" })
+    expect(events.some((e) => e.kind === "round.start" || e.kind === "worker.start")).toBe(false)
+  })
+
+  test("a start reverts an ungated merge a dead run left on the lane", async () => {
+    const root = await project({}, GREEN())
+    const dead = spawn("true")
+    await new Promise((r) => dead.on("exit", r))
+    const old = "2026-12-12T09-00-00Z"
+    const oldLog = join(root, ".specwright/logs/spec-1", old, "events.jsonl")
+    await mkdir(dirname(oldLog), { recursive: true })
+    await writeFile(
+      join(root, ".specwright/logs/spec-1/run.lock"),
+      JSON.stringify({ runId: old, pid: dead.pid, startedAt: "2026-12-12T09:00:00.000Z" })
+    )
+    await writeFile(oldLog, `{"kind":"run.start","run":"${old}","lane":"${LANE}","at":"2026-12-12T09:00:00.000Z","spec":1}\n`)
+    await git(root, ["branch", LANE, "main"])
+    // The dead run's lane worktree is left in place, holding its ungated merge of issue-9.
+    const laneTree = join(root, ".specwright/worktrees", LANE)
+    await git(root, ["worktree", "add", "-q", "--detach", laneTree, LANE])
+    await git(laneTree, ["checkout", "-q", "-b", "issue-9"])
+    await writeFile(join(laneTree, "ungated.txt"), "x\n")
+    await git(laneTree, ["add", "-A"])
+    await git(laneTree, ["commit", "-q", "-m", "Add ungated"])
+    await git(laneTree, ["checkout", "-q", LANE])
+    await git(laneTree, ["merge", "--no-ff", "-m", `Merge issue-9 into ${LANE}`, "-m", `Specwright-Run: ${old}`, "issue-9"])
+
+    const h = await host(root, { implementer })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    await h.finished
+
+    expect(await git(root, ["ls-tree", "--name-only", LANE])).not.toContain("ungated.txt")
+    expect(await git(root, ["log", "--format=%s", LANE])).toMatch(/Revert ungated merge left by run/)
+  })
+
   test("an instruction reaches the implementer by resuming its session; one sent after the merge is dropped with an event", async () => {
     const root = await project({}, GREEN())
     let h: Host | undefined

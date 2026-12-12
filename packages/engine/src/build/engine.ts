@@ -39,9 +39,20 @@ import { renderPrompt } from "../prompts/render.js"
 import type { Tracker } from "../tracker.js"
 import { addWorktree, commitWip, conflictBranch, Git, gitIdentity, isAncestor, laneName, removeWorktree, unmergedFiles } from "./git.js"
 import { effectiveImage, type Images } from "./image.js"
-import { implementPrompt, instructionPrompt } from "./prompts.js"
+import { implementPrompt, instructionPrompt, instructionsFinding } from "./prompts.js"
 import { fetchBranch, githubRemote, pushWithLease, type Remote, remoteHead } from "./remote.js"
-import { acquireLock, closeDeadLog, ignoreRunFiles, liveLock, type RunLock, RunLog, releaseLock, runIdOf, specLogDir } from "./run-log.js"
+import {
+  acquireLock,
+  closeDeadLog,
+  ignoreRunFiles,
+  liveLock,
+  mergedCommits,
+  type RunLock,
+  RunLog,
+  releaseLock,
+  runIdOf,
+  specLogDir
+} from "./run-log.js"
 import type { Sandbox, SandboxSession } from "./sandbox.js"
 
 /** What the host hands in on `start`; the engine never reads the keychain or the environment. */
@@ -296,6 +307,43 @@ export function createEngine(options: EngineOptions): Engine {
     }
   }
 
+  /**
+   * A run that died after a `--no-ff` merge but before its gate finished left an ungated merge on the
+   * lane. Takes the oldest such merge of the dead run (after its last `worker.merged`) back out, and what
+   * followed it, with a revert commit; history keeps both.
+   */
+  const revertUngated = async (r: Run, dead: RunLock, laneTree: string) => {
+    const merged = await mergedCommits(root, r.spec, dead.runId)
+    const laneGit = new Git(laneTree)
+    // Newest first, first-parent only: the lane's own line of merges.
+    const log = await laneGit.raw([
+      "log",
+      "--first-parent",
+      "-n",
+      "500",
+      "--format=%H%x1f%s%x1f%(trailers:key=Specwright-Run,valueonly,separator=%x2C)%x1e"
+    ])
+    let oldest: string | undefined
+    for (const entry of log.split("\x1e")) {
+      const [hash, subject, trailer] = entry.trim().split("\x1f")
+      if (!hash) continue
+      if (merged.has(hash)) break
+      if (subject?.startsWith("Merge issue-") && trailer?.trim() === dead.runId) oldest = hash
+    }
+    if (oldest === undefined) return
+    const parent = (await laneGit.raw(["rev-parse", `${oldest}^1`])).trim()
+    await laneGit.raw(["read-tree", "-u", "--reset", parent])
+    await laneGit.raw(["clean", "-fdq"])
+    await laneGit.raw([
+      "commit",
+      "--allow-empty",
+      "-m",
+      `Revert ungated merge left by run ${dead.runId}, which died`,
+      "-m",
+      `Specwright-Run: ${r.run}`
+    ])
+  }
+
   const play = async (r: Run) => {
     const { spec, lane, run, emit } = r
     const at = () => clock().toISOString()
@@ -312,6 +360,7 @@ export function createEngine(options: EngineOptions): Engine {
       }
       if (!(await git.hasBranch(lane))) await git.raw(["branch", lane, config.base])
       await addWorktree(root, laneTree, lane)
+      if (r.took) await revertUngated(r, r.took, laneTree)
       const synced = await syncLane(r, laneTree)
       if (synced) {
         finish = {
@@ -333,6 +382,8 @@ export function createEngine(options: EngineOptions): Engine {
       for (let round = 1; ; round++) {
         r.stop.signal.throwIfAborted()
         const { plan, waiting } = await planFor(spec, r.failed)
+        // A stop that landed while the tracker answered must neither dispatch workers nor finish the run as idle.
+        r.stop.signal.throwIfAborted()
         const going = plan.goes.map((g) => g.ticket)
         const ending = idleFinish({
           going: going.length,
@@ -436,9 +487,19 @@ export function createEngine(options: EngineOptions): Engine {
       if (merged) throw e
       if (w.signal.aborted) {
         // Stopped (GLOSSARY: Failed): the killed agent's work survives as WIP, and the ticket is let go.
-        if (treeAdded) await commitWip(tree, `WIP: ${STOPPED} (#${n})`, run).catch(() => undefined)
+        let saved = true
+        if (treeAdded) {
+          saved = await commitWip(tree, `WIP: ${STOPPED} (#${n})`, run).then(
+            () => true,
+            () => false
+          )
+          // Without its WIP commit the worktree is the only copy of the work: leave it, `finally` must not remove it.
+          if (!saved) treeAdded = false
+        }
         await tracker.release(n).catch(() => undefined)
-        await fail(STOPPED)
+        await fail(
+          saved ? STOPPED : `${STOPPED}. Its uncommitted work could not be committed and was not saved on ${branch}; it is left in ${tree}.`
+        )
       } else await fail(why(e) || "The worker failed unexpectedly.")
     } finally {
       r.workers.delete(n)
@@ -559,7 +620,7 @@ export function createEngine(options: EngineOptions): Engine {
         issue: work.issue,
         spec: work.spec,
         fixedWhat: `merge of ${branch}`,
-        instructions: w.instructions
+        takeInstructions: () => w.instructions.splice(0)
       })
     } catch (e) {
       // A stop mid-gate leaves an ungated merge on the lane: take it back out.
@@ -664,18 +725,15 @@ export function createEngine(options: EngineOptions): Engine {
       issue: string
       spec: string
       fixedWhat: string
-      /** The worker's queued instructions: a fix pass takes them as extra findings. */
-      instructions?: string[]
+      /** Takes the worker's queued instructions: a fix pass gets them as extra findings. */
+      takeInstructions?: () => string[]
     }
   ): Promise<boolean> => {
     const commands = gateCommands(gate, work.base)
     const onGate = r.output(work.ticket, "gate")
     let result = await runGate(box, commands, onGate, signal)
     if (!result.passed) {
-      const instructions = work.instructions?.splice(0) ?? []
-      const asked = instructions.length
-        ? `\n\nA human also sent ${instructions.length === 1 ? "this instruction" : "these instructions"} for the ticket:\n\n${instructions.map((i) => `- ${i}`).join("\n")}`
-        : ""
+      const asked = instructionsFinding(work.takeInstructions?.() ?? [])
       await fixPass(r, box, laneTree, signal, {
         ...work,
         findings: `The ${gate} gate fails after the ${work.fixedWhat}:\n\n${result.failure}${asked}`
