@@ -39,3 +39,17 @@ ${
 }When the ticket is done and committed, output ${args.complete}. If you can't finish, output ${args.blocked} followed by why.
 `
 }
+
+/** The message that resumes the implementer's session with the instructions a human sent while it worked (#29). */
+export function instructionPrompt(args: {
+  readonly instructions: readonly string[]
+  readonly complete: string
+  readonly blocked: string
+}): string {
+  return `While you worked, a human sent ${args.instructions.length === 1 ? "this instruction" : "these instructions"} for the ticket:
+
+${args.instructions.map((i) => `- ${i}`).join("\n")}
+
+Follow ${args.instructions.length === 1 ? "it" : "them"}, and commit your work. When the ticket is done and committed, output ${args.complete}. If you can't finish, output ${args.blocked} followed by why.
+`
+}

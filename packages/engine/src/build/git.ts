@@ -91,3 +91,17 @@ export async function conflictBranch(root: string, n: number): Promise<string | 
   const out = await new Git(root).raw(["for-each-ref", "--format=%(refname:short)", `refs/heads/issue-${n}-conflict-*`])
   return out.split("\n").filter(Boolean).sort().at(-1)
 }
+
+/**
+ * Commits whatever `dir`'s worktree holds uncommitted as a WIP commit on its branch, after
+ * abandoning a merge or rebase left half done. Whether there was anything to commit.
+ */
+export async function commitWip(dir: string, subject: string, run: string): Promise<boolean> {
+  const git = new Git(dir)
+  await git.exit(["rebase", "--abort"])
+  await git.exit(["merge", "--abort"])
+  if ((await git.raw(["status", "--porcelain"])).trim() === "") return false
+  await git.raw(["add", "-A"])
+  await git.raw(["commit", "--no-verify", "-m", subject, "-m", `Specwright-Run: ${run}`])
+  return true
+}

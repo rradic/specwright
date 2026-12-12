@@ -30,6 +30,10 @@ export interface AgentRequest {
   readonly signals: readonly string[]
   /** Each chunk of the agent's output, as it streams. */
   readonly onOutput: (chunk: string) => void
+  /** Continues this earlier session of the agent (its `AgentResult.session`) with `prompt` as the next message. */
+  readonly resume?: string
+  /** Kills the agent when aborted: the call rejects with the signal's reason. */
+  readonly signal?: AbortSignal
 }
 
 export interface AgentResult {
@@ -37,10 +41,13 @@ export interface AgentResult {
   readonly output: string
   /** The completion signal it ended on, `undefined` when it gave none. */
   readonly signal: string | undefined
+  /** The agent's session, for `AgentRequest.resume`; `undefined` when the agent can't resume. */
+  readonly session?: string
 }
 
 export interface SandboxSession {
-  exec(command: string, onOutput?: (chunk: string) => void): Promise<ExecResult>
+  /** Runs `command`; aborting `signal` kills it and rejects with the signal's reason. */
+  exec(command: string, onOutput?: (chunk: string) => void, signal?: AbortSignal): Promise<ExecResult>
   agent(request: AgentRequest): Promise<AgentResult>
   close(): Promise<void>
 }

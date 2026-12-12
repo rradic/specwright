@@ -12,7 +12,14 @@
  * #28 adds the gates and branch hygiene around it: the lane synced with the base and a preflight gate
  * before any ticket, a fix pass for a red merge or lane-end gate, the lane-end gate, and a ticket that
  * conflicts with the lane set aside on `issue-<n>-conflict-<runId>`.
+ *
+ * #29 lets a human intervene: `stopRun` and `stopWorker` kill agents and gates at once, commit the
+ * worker's uncommitted work as WIP on `issue-<n>` and fail its ticket ("stopped by user");
+ * `instruct` queues an instruction for a worker's next step boundary. A start that finds a dead
+ * run's lock takes it over, closes that run's log and discards its worktrees, their work kept as WIP.
  */
+
+import { access } from "node:fs/promises"
 import { join } from "node:path"
 import {
   type FinishReason,
@@ -30,11 +37,11 @@ import { type AgentRole, NO_GATES, type ProjectConfig } from "../config.js"
 import { findLane } from "../local/lane.js"
 import { renderPrompt } from "../prompts/render.js"
 import type { Tracker } from "../tracker.js"
-import { addWorktree, conflictBranch, Git, gitIdentity, isAncestor, laneName, removeWorktree, unmergedFiles } from "./git.js"
+import { addWorktree, commitWip, conflictBranch, Git, gitIdentity, isAncestor, laneName, removeWorktree, unmergedFiles } from "./git.js"
 import { effectiveImage, type Images } from "./image.js"
-import { implementPrompt } from "./prompts.js"
+import { implementPrompt, instructionPrompt } from "./prompts.js"
 import { fetchBranch, githubRemote, pushWithLease, type Remote, remoteHead } from "./remote.js"
-import { acquireLock, ignoreRunFiles, liveLock, type RunLock, RunLog, releaseLock, runIdOf, specLogDir } from "./run-log.js"
+import { acquireLock, closeDeadLog, ignoreRunFiles, liveLock, type RunLock, RunLog, releaseLock, runIdOf, specLogDir } from "./run-log.js"
 import type { Sandbox, SandboxSession } from "./sandbox.js"
 
 /** What the host hands in on `start`; the engine never reads the keychain or the environment. */
@@ -65,6 +72,16 @@ export interface Engine {
   retry(ticket: number): Promise<void>
   /** Deletes the ticket's `issue-<n>`, so the next build cuts it fresh from the lane tip; refuses while a worker builds it. */
   startOver(ticket: number): Promise<void>
+  /** Stops the run at once: every worker is killed and its ticket failed as a `stopWorker` fails it, then the run ends as `stopped`. Refuses a run that isn't live. */
+  stopRun(run: string): Promise<void>
+  /** Stops one worker at once, its work kept as WIP on `issue-<n>` and its ticket released and failed; the run goes on. Nothing when no worker builds the ticket. */
+  stopWorker(run: string, ticket: number): Promise<void>
+  /**
+   * Queues an instruction for the ticket's worker, delivered at its next step boundary: the
+   * implementer's session is resumed with it before the merge, or a fix pass gets it as a finding.
+   * Dropped with an `instruction.dropped` event when the worker finishes first or isn't running. Refuses a run that isn't live.
+   */
+  instruct(run: string, ticket: number, text: string): Promise<void>
   /** Builds the sandbox image from the effective Dockerfile (the project's, else the default), streaming the build's output. */
   buildImage(onOutput: (chunk: string) => void): Promise<ImageBuilt>
   subscribe(onEvent: (event: RunEvent) => void): () => void
@@ -86,6 +103,8 @@ export interface EngineOptions {
 
 export const COMPLETE = "<promise>COMPLETE</promise>"
 export const BLOCKED = "<promise>BLOCKED</promise>"
+/** Why a stopped worker's ticket failed. */
+export const STOPPED = "stopped by user"
 
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -107,8 +126,8 @@ export function createEngine(options: EngineOptions): Engine {
   const eventListeners = new Set<(event: RunEvent) => void>()
   const outputListeners = new Set<(output: WorkerOutput) => void>()
 
-  /** The live runs' failed tickets and the tickets their workers are building, for `retry` and `startOver`. */
-  const live = new Map<string, { readonly failed: Set<number>; readonly building: Set<number> }>()
+  /** The live runs, for `retry`, `startOver`, the stops and `instruct`. */
+  const live = new Map<string, Run>()
 
   const planFor = async (spec: number, skip: ReadonlySet<number>) => {
     const [{ value: tickets }, done, me] = await Promise.all([tracker.tickets(spec), tracker.done(spec), tracker.me()])
@@ -146,6 +165,7 @@ export function createEngine(options: EngineOptions): Engine {
   const start: Engine["start"] = async (spec, { credentials }) => {
     let lane: string
     let go: Go
+    let took: RunLock | undefined
     try {
       const checked = await refusal(spec, credentials)
       if ("refused" in checked) return { ok: false, reason: checked.refused }
@@ -161,8 +181,9 @@ export function createEngine(options: EngineOptions): Engine {
     try {
       await ignoreRunFiles(root)
       // The atomic write is the real check: another start may have passed `refusal` at the same time.
-      const held = await acquireLock(root, spec, { runId: run, pid: process.pid, startedAt: startedAt.toISOString() })
-      if (held) return { ok: false, reason: running(spec, held) }
+      const acquired = await acquireLock(root, spec, { runId: run, pid: process.pid, startedAt: startedAt.toISOString() })
+      if ("held" in acquired) return { ok: false, reason: running(spec, acquired.held) }
+      took = acquired.took
     } catch (e) {
       return { ok: false, reason: why(e) }
     }
@@ -182,9 +203,6 @@ export function createEngine(options: EngineOptions): Engine {
       for (const listener of outputListeners) listener(o)
     }
     // `play` settles its own failures; a throw out of its cleanup must not become an unhandled rejection.
-    const failed = new Set<number>()
-    const building = new Set<number>()
-    live.set(run, { failed, building })
     let tail: Promise<unknown> = Promise.resolve()
     const onLane = <A>(body: () => Promise<A>): Promise<A> => {
       const next = tail.then(body)
@@ -195,9 +213,24 @@ export function createEngine(options: EngineOptions): Engine {
       config.pr === "github" && config.github
         ? { url: options.remote ?? githubRemote(config.github.repo), token: credentials.github }
         : undefined
-    void play({ spec, lane, run, emit, output, env: go.env, claude: go.claude, image: go.image, failed, building, onLane, remote }).catch(
-      () => undefined
-    )
+    const r: Run = {
+      spec,
+      lane,
+      run,
+      emit,
+      output,
+      env: go.env,
+      claude: go.claude,
+      image: go.image,
+      failed: new Set(),
+      workers: new Map(),
+      onLane,
+      remote,
+      stop: new AbortController(),
+      took
+    }
+    live.set(run, r)
+    void play(r).catch(() => undefined)
     return { ok: true, run }
   }
 
@@ -211,12 +244,56 @@ export function createEngine(options: EngineOptions): Engine {
     readonly claude: string
     /** Tickets failed this run: never dispatched again in it, unless retried. */
     readonly failed: Set<number>
-    readonly building: Set<number>
+    /** The workers building now, by ticket. */
+    readonly workers: Map<number, Worker>
     /** Runs `body` once every earlier lane write has settled: the lane's worktree takes one writer at a time. */
     readonly onLane: <A>(body: () => Promise<A>) => Promise<A>
     /** Where the lane syncs from and pushes to with `pr: github`; `undefined` syncs with the local base branch. */
     readonly remote: Remote | undefined
     readonly image: string
+    /** Aborted by `stopRun`: kills every agent and gate of the run. */
+    readonly stop: AbortController
+    /** The dead run's lock this run took over, to clean up after before anything else. */
+    readonly took: RunLock | undefined
+  }
+
+  interface Worker {
+    /** Aborted by `stopWorker` (or with the run's): kills this worker's agents and gates. */
+    readonly stop: AbortController
+    readonly signal: AbortSignal
+    /** Instructions not yet delivered, oldest first. */
+    readonly instructions: string[]
+  }
+
+  /** The text every `stop*` aborts with; a killed call rejects with it. */
+  const stopped = () => new Error(STOPPED)
+
+  /**
+   * After a run that died: ends its log, then commits each leftover worktree's work as WIP on its
+   * `issue-<n>` and discards it, and discards the lane's (whatever it held uncommitted was never gated).
+   * Its tickets stay claimed and continue from their branches.
+   */
+  const recover = async (r: Run, dead: RunLock, laneTree: string) => {
+    await closeDeadLog(root, r.spec, dead.runId, r.lane, clock().toISOString())
+    const there = (path: string) =>
+      access(path).then(
+        () => true,
+        () => false
+      )
+    const { value: tickets } = await tracker.tickets(r.spec)
+    for (const { number: n } of tickets) {
+      const tree = join(root, ".specwright", "worktrees", `issue-${n}`)
+      if (!(await there(tree))) continue
+      await commitWip(tree, `WIP: work left by run ${dead.runId}, which died (#${n})`, r.run)
+      await removeWorktree(tree)
+    }
+    if (await there(laneTree)) {
+      const git = new Git(laneTree)
+      await git.exit(["rebase", "--abort"])
+      await git.exit(["merge", "--abort"])
+      await git.raw(["reset", "--hard"])
+      await removeWorktree(laneTree)
+    }
   }
 
   const play = async (r: Run) => {
@@ -229,6 +306,10 @@ export function createEngine(options: EngineOptions): Engine {
     let finish: { reason: FinishReason; message?: string } = { reason: "error", message: "The run ended unexpectedly." }
     try {
       emit({ kind: "run.start", ...common(), spec })
+      if (r.took) {
+        emit({ kind: "lock.takeover", ...common(), previous: r.took.runId, pid: r.took.pid })
+        await recover(r, r.took, laneTree)
+      }
       if (!(await git.hasBranch(lane))) await git.raw(["branch", lane, config.base])
       await addWorktree(root, laneTree, lane)
       const synced = await syncLane(r, laneTree)
@@ -242,7 +323,7 @@ export function createEngine(options: EngineOptions): Engine {
       laneBox = await sandbox.open({ worktree: laneTree, image: r.image, env: r.env, claude: r.claude })
       const box = laneBox
       const laneStart = (await git.raw(["rev-parse", lane])).trim()
-      const preflight = await runGate(box, gateCommands("merge", laneStart), r.output(undefined, "gate"))
+      const preflight = await runGate(box, gateCommands("merge", laneStart), r.output(undefined, "gate"), r.stop.signal)
       emit({ kind: "gate.result", ...common(), gate: "preflight", passed: preflight.passed })
       if (!preflight.passed) {
         finish = { reason: "error", message: `The preflight gate is red on ${lane}; no ticket was dispatched.\n${preflight.failure}` }
@@ -250,6 +331,7 @@ export function createEngine(options: EngineOptions): Engine {
       }
       let merges = 0
       for (let round = 1; ; round++) {
+        r.stop.signal.throwIfAborted()
         const { plan, waiting } = await planFor(spec, r.failed)
         const going = plan.goes.map((g) => g.ticket)
         const ending = idleFinish({
@@ -272,8 +354,9 @@ export function createEngine(options: EngineOptions): Engine {
         emit({ kind: "round.finish", ...common(), round })
       }
       if (merges > 0) {
+        r.stop.signal.throwIfAborted()
         const { value: specItem } = await tracker.spec(spec)
-        await gateWithFix(r, "lane-end", box, laneTree, {
+        await gateWithFix(r, "lane-end", box, laneTree, r.stop.signal, {
           base: laneStart,
           ticket: undefined,
           issue: NO_TICKET,
@@ -282,7 +365,7 @@ export function createEngine(options: EngineOptions): Engine {
         })
       }
     } catch (e) {
-      finish = { reason: "error", message: why(e) || "error" }
+      finish = r.stop.signal.aborted ? { reason: "stopped" } : { reason: "error", message: why(e) || "error" }
     } finally {
       live.delete(run)
       await laneBox?.close().catch(() => undefined)
@@ -317,7 +400,9 @@ export function createEngine(options: EngineOptions): Engine {
     }
     const tree = join(root, ".specwright", "worktrees", branch)
     const laneGit = new Git(laneTree)
-    r.building.add(n)
+    const stop = new AbortController()
+    const w: Worker = { stop, signal: AbortSignal.any([r.stop.signal, stop.signal]), instructions: [] }
+    r.workers.set(n, w)
     emit({ kind: "worker.start", ...common() })
     let box: SandboxSession | undefined
     let treeAdded = false
@@ -331,9 +416,9 @@ export function createEngine(options: EngineOptions): Engine {
       box = opened
       const [{ value: item }, { value: specItem }] = await Promise.all([tracker.item(n), tracker.spec(r.spec)])
       const work = { n, branch, issue: item.body, spec: specItem.body }
-      let failure = await implement(r, work, opened, step, laneGit, previous)
+      let failure = await implement(r, w, work, opened, step, laneGit, previous)
       if (failure === undefined) {
-        const result = await onLane(() => mergeIntoLane(r, work, tree, laneTree, laneBox, step))
+        const result = await onLane(() => mergeIntoLane(r, w, work, tree, laneTree, laneBox, step))
         merged = result.merged
         if ("conflicted" in result) {
           // Sets the conflicting branch aside, then fails the ticket with the files in its comment. A failed rename fails the ticket as an error instead.
@@ -349,9 +434,15 @@ export function createEngine(options: EngineOptions): Engine {
       if (failure !== undefined) await fail(failure)
     } catch (e) {
       if (merged) throw e
-      await fail(why(e) || "The worker failed unexpectedly.")
+      if (w.signal.aborted) {
+        // Stopped (GLOSSARY: Failed): the killed agent's work survives as WIP, and the ticket is let go.
+        if (treeAdded) await commitWip(tree, `WIP: ${STOPPED} (#${n})`, run).catch(() => undefined)
+        await tracker.release(n).catch(() => undefined)
+        await fail(STOPPED)
+      } else await fail(why(e) || "The worker failed unexpectedly.")
     } finally {
-      r.building.delete(n)
+      r.workers.delete(n)
+      for (const text of w.instructions.splice(0)) emit({ kind: "instruction.dropped", ...common(), text })
       await box?.close().catch(() => undefined)
       if (treeAdded) await removeWorktree(tree).catch(() => undefined)
       if (merged) await onLane(() => new Git(root).raw(["branch", "-D", branch])).catch(() => undefined)
@@ -372,6 +463,7 @@ export function createEngine(options: EngineOptions): Engine {
   /** Runs the implementer on the ticket's branch; the reason it failed, or nothing when it committed work. */
   const implement = async (
     r: Run,
+    w: Worker,
     work: Work,
     box: SandboxSession,
     step: Step,
@@ -379,7 +471,7 @@ export function createEngine(options: EngineOptions): Engine {
     previous: string | undefined
   ): Promise<string | undefined> => {
     const { n, branch } = work
-    const implemented = await step("implement", () =>
+    let implemented = await step("implement", () =>
       box.agent({
         role: "implementer",
         agent: config.agents.implementer,
@@ -393,9 +485,26 @@ export function createEngine(options: EngineOptions): Engine {
           ...(previous === undefined ? {} : { previous })
         }),
         signals: [COMPLETE, BLOCKED],
-        onOutput: r.output(n, "implementer")
+        onOutput: r.output(n, "implementer"),
+        signal: w.signal
       })
     )
+    // The step boundary before the merge: instructions sent meanwhile resume the implementer's session.
+    while (w.instructions.length > 0 && implemented.session !== undefined) {
+      const session = implemented.session
+      const instructions = w.instructions.splice(0)
+      implemented = await step("implement", () =>
+        box.agent({
+          role: "implementer",
+          agent: config.agents.implementer,
+          prompt: instructionPrompt({ instructions, complete: COMPLETE, blocked: BLOCKED }),
+          signals: [COMPLETE, BLOCKED],
+          onOutput: r.output(n, "implementer"),
+          resume: session,
+          signal: w.signal
+        })
+      )
+    }
     if (implemented.signal === BLOCKED) {
       const said = implemented.output.slice(implemented.output.lastIndexOf(BLOCKED) + BLOCKED.length).trim()
       return said ? `The implementer is blocked: ${said}` : "The implementer is blocked and gave no reason."
@@ -412,6 +521,7 @@ export function createEngine(options: EngineOptions): Engine {
    */
   const mergeIntoLane = async (
     r: Run,
+    w: Worker,
     work: Work,
     tree: string,
     laneTree: string,
@@ -421,6 +531,7 @@ export function createEngine(options: EngineOptions): Engine {
     const { run, lane, emit } = r
     const { n, branch } = work
     const laneGit = new Git(laneTree)
+    w.signal.throwIfAborted()
     const before = (await laneGit.raw(["rev-parse", "HEAD"])).trim()
     const mergedOk = await step("merge", async (): Promise<true | { conflicted: string[] }> => {
       // Onto the lane tip first, so the merge below only ever adds the ticket's own commits.
@@ -434,17 +545,29 @@ export function createEngine(options: EngineOptions): Engine {
     })
     if (mergedOk !== true) return { merged: false, conflicted: mergedOk.conflicted }
 
-    const passed = await gateWithFix(r, "merge", laneBox, laneTree, {
-      base: before,
-      ticket: n,
-      issue: work.issue,
-      spec: work.spec,
-      fixedWhat: `merge of ${branch}`
-    })
-    if (!passed) {
-      // Back to the lane before the merge, the fix pass's commits included; history keeps both.
+    /** Back to the lane before the merge, the fix pass's commits included; history keeps both. */
+    const revert = async (why: string) => {
       await laneGit.raw(["read-tree", "-u", "--reset", before])
-      await laneGit.raw(["commit", "-m", `Revert merge of ${branch}: the merge gate failed`, "-m", `Specwright-Run: ${run}`])
+      await laneGit.raw(["clean", "-fdq"])
+      await laneGit.raw(["commit", "-m", `Revert merge of ${branch}: ${why}`, "-m", `Specwright-Run: ${run}`])
+    }
+    let passed: boolean
+    try {
+      passed = await gateWithFix(r, "merge", laneBox, laneTree, w.signal, {
+        base: before,
+        ticket: n,
+        issue: work.issue,
+        spec: work.spec,
+        fixedWhat: `merge of ${branch}`,
+        instructions: w.instructions
+      })
+    } catch (e) {
+      // A stop mid-gate leaves an ungated merge on the lane: take it back out.
+      if (w.signal.aborted) await revert(STOPPED)
+      throw e
+    }
+    if (!passed) {
+      await revert("the merge gate failed")
       return { merged: false, failure: "The merge gate failed, and stayed red after a fix pass." }
     }
     const commit = (await laneGit.raw(["rev-parse", "HEAD"])).trim()
@@ -508,11 +631,16 @@ export function createEngine(options: EngineOptions): Engine {
   }
 
   /** Runs `commands` in order; red on the first that fails, with its output. */
-  const runGate = async (box: SandboxSession, commands: readonly string[], onOutput: (chunk: string) => void): Promise<GateRun> => {
+  const runGate = async (
+    box: SandboxSession,
+    commands: readonly string[],
+    onOutput: (chunk: string) => void,
+    signal: AbortSignal
+  ): Promise<GateRun> => {
     if (config.build.gates === NO_GATES) return { passed: false, failure: NO_GATES }
     for (const command of commands) {
       onOutput(`$ ${command}\n`)
-      const result = await box.exec(command, onOutput)
+      const result = await box.exec(command, onOutput, signal)
       if (result.exitCode !== 0) {
         return { passed: false, failure: `\`${command}\` failed (exit ${result.exitCode}):\n${tail(`${result.stdout}${result.stderr}`)}` }
       }
@@ -529,14 +657,30 @@ export function createEngine(options: EngineOptions): Engine {
     gate: Exclude<Gate, "preflight">,
     box: SandboxSession,
     laneTree: string,
-    work: { base: string; ticket: number | undefined; issue: string; spec: string; fixedWhat: string }
+    signal: AbortSignal,
+    work: {
+      base: string
+      ticket: number | undefined
+      issue: string
+      spec: string
+      fixedWhat: string
+      /** The worker's queued instructions: a fix pass takes them as extra findings. */
+      instructions?: string[]
+    }
   ): Promise<boolean> => {
     const commands = gateCommands(gate, work.base)
     const onGate = r.output(work.ticket, "gate")
-    let result = await runGate(box, commands, onGate)
+    let result = await runGate(box, commands, onGate, signal)
     if (!result.passed) {
-      await fixPass(r, box, laneTree, { ...work, findings: `The ${gate} gate fails after the ${work.fixedWhat}:\n\n${result.failure}` })
-      result = await runGate(box, commands, onGate)
+      const instructions = work.instructions?.splice(0) ?? []
+      const asked = instructions.length
+        ? `\n\nA human also sent ${instructions.length === 1 ? "this instruction" : "these instructions"} for the ticket:\n\n${instructions.map((i) => `- ${i}`).join("\n")}`
+        : ""
+      await fixPass(r, box, laneTree, signal, {
+        ...work,
+        findings: `The ${gate} gate fails after the ${work.fixedWhat}:\n\n${result.failure}${asked}`
+      })
+      result = await runGate(box, commands, onGate, signal)
     }
     r.emit({ kind: "gate.result", run: r.run, lane: r.lane, at: clock().toISOString(), gate, passed: result.passed })
     return result.passed
@@ -547,6 +691,7 @@ export function createEngine(options: EngineOptions): Engine {
     r: Run,
     box: SandboxSession,
     laneTree: string,
+    signal: AbortSignal,
     work: { base: string; ticket: number | undefined; issue: string; spec: string; findings: string }
   ) => {
     const git = new Git(laneTree)
@@ -566,12 +711,19 @@ export function createEngine(options: EngineOptions): Engine {
       agent: config.agents.fixer,
       prompt: prompt.text,
       signals: [],
-      onOutput: r.output(work.ticket, "fixer")
+      onOutput: r.output(work.ticket, "fixer"),
+      signal
     })
     if ((await git.raw(["status", "--porcelain"])).trim() !== "") {
       await git.raw(["add", "-A"])
       await git.raw(["commit", "-m", "Commit the fix pass's uncommitted changes", "-m", `Specwright-Run: ${r.run}`])
     }
+  }
+
+  const liveRun = (run: string): Run => {
+    const r = live.get(run)
+    if (!r) throw new Error(`No run ${run} is live.`)
+    return r
   }
 
   return {
@@ -581,12 +733,26 @@ export function createEngine(options: EngineOptions): Engine {
       for (const run of live.values()) run.failed.delete(ticket)
     },
     async startOver(ticket) {
-      if ([...live.values()].some((run) => run.building.has(ticket))) {
+      if ([...live.values()].some((run) => run.workers.has(ticket))) {
         throw new Error(`A worker is building #${ticket}: stop it before starting over.`)
       }
       const git = new Git(root)
       if (await git.hasBranch(`issue-${ticket}`)) await git.raw(["branch", "-D", `issue-${ticket}`])
       for (const run of live.values()) run.failed.delete(ticket)
+    },
+    async stopRun(run) {
+      const r = liveRun(run)
+      r.stop.abort(stopped())
+    },
+    async stopWorker(run, ticket) {
+      liveRun(run).workers.get(ticket)?.stop.abort(stopped())
+    },
+    async instruct(run, ticket, text) {
+      if (text.trim() === "") throw new Error("An instruction needs some text.")
+      const r = liveRun(run)
+      const w = r.workers.get(ticket)
+      if (w && !w.signal.aborted) w.instructions.push(text)
+      else r.emit({ kind: "instruction.dropped", run, lane: r.lane, at: clock().toISOString(), ticket, text })
     },
     async buildImage(onOutput) {
       try {
