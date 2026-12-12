@@ -314,6 +314,29 @@ describe("local tracker: subscribe", () => {
     expect(seen).toEqual([{ files: false, refs: true }])
   })
 
+  test("a steady stream of edits is notified before the stream ends", async () => {
+    const root = await repo({ "specs/0001-graph/spec.md": SPEC })
+    const t = localTracker({ root, specsDir: "specs", base: "main" })
+    const seen: Change[] = []
+    const unsubscribe = await t.subscribe((c) => seen.push(c))
+    try {
+      // Edits 50 ms apart for 1.2 s never leave a 100 ms quiet gap.
+      for (let i = 0; i < 24; i++) {
+        await writeFile(join(root, "specs/0001-graph/spec.md"), `${SPEC}\nEdit ${i}.\n`)
+        await settle(50)
+      }
+      expect(seen.length).toBeGreaterThan(0)
+    } finally {
+      unsubscribe()
+    }
+  })
+
+  test("a missing specs folder rejects with Unavailable", async () => {
+    const root = await repo({ "README.md": "x\n" })
+    const t = localTracker({ root, specsDir: "specs", base: "main" })
+    expect(await tagOf(t.subscribe(() => {}))).toBe("Unavailable")
+  })
+
   test("unsubscribe closes every watcher, and no notification follows it", async () => {
     const root = await repo({ "specs/0001-graph/spec.md": SPEC })
     const before = watchers()

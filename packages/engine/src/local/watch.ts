@@ -11,6 +11,9 @@ import { Unavailable } from "../tracker.js"
 /** A burst of events (an editor's save, a commit's ref writes) within this window is one notification. */
 const DEBOUNCE_MS = 100
 
+/** A steady stream of events still notifies at least this often, so "at once" holds in a long burst. */
+const MAX_WAIT_MS = 500
+
 /** The files in a git dir whose change moves a branch or `HEAD`; the rest (index, logs, locks) are noise. */
 const REF_FILES = new Set(["HEAD", "packed-refs"])
 
@@ -33,14 +36,17 @@ export async function watch(root: string, specsDir: string, onChange: (change: C
 
   let pending: { files: boolean; refs: boolean } | undefined
   let timer: NodeJS.Timeout | undefined
+  let burstStart = 0
   const note = (kind: keyof Change) => {
+    if (!pending) burstStart = Date.now()
     pending = { files: false, refs: false, ...pending, [kind]: true }
     clearTimeout(timer)
+    const wait = Math.min(DEBOUNCE_MS, Math.max(0, burstStart + MAX_WAIT_MS - Date.now()))
     timer = setTimeout(() => {
       const change = pending
       pending = undefined
       if (change) onChange(change)
-    }, DEBOUNCE_MS)
+    }, wait)
   }
 
   const watchers: FSWatcher[] = []
@@ -53,8 +59,13 @@ export async function watch(root: string, specsDir: string, onChange: (change: C
     const w = fsWatch(path, { recursive }, (_event, name) => {
       if (accept(name)) note(kind)
     })
-    // An error (the folder deleted under us) ends that watcher; the rest keep reporting.
-    w.on("error", () => w.close())
+    // An error (the folder deleted under us) ends that watcher. Say so with a change of both kinds,
+    // so the subscriber re-reads everything instead of going quietly stale.
+    w.on("error", () => {
+      w.close()
+      note("files")
+      note("refs")
+    })
     watchers.push(w)
   }
 
