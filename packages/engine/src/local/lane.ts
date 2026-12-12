@@ -44,8 +44,10 @@ export async function findLane(root: string, spec: number): Promise<string | und
 
 /** Whether the lane's tip is an ancestor of `base`, so the lane is already in it. */
 export async function isLanded(root: string, lane: string, base: string): Promise<boolean> {
-  const spec = Number(/^spec-(\d+)-/.exec(lane)?.[1])
-  return (await laneBranches(root, spec, base)).includes(lane)
+  const out = await git("check the lane against the base", () =>
+    simpleGit(root).raw(["for-each-ref", "--format=%(refname:short)", `--merged=${base}`, `refs/heads/${lane}`])
+  )
+  return out.trim() !== ""
 }
 
 /** A spec or ticket file's place under the specs folder: `<dir>/spec.md` or `<dir>/tickets/<name>.md`. */

@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto"
 import { readdir, readFile, rename, writeFile } from "node:fs/promises"
 import { join, posix } from "node:path"
-import { blockerCycles, parseTouches, type Ticket } from "@specwright/core"
+import { blockerCycles, laneDone, parseTouches, type Ticket } from "@specwright/core"
 import { type Document, isSeq, type Scalar } from "yaml"
 import type { Diagnostic, Item, Read, Tracker } from "../tracker.js"
 import { Invalid, NotFound, Unavailable } from "../tracker.js"
@@ -309,11 +309,10 @@ export function localTracker(options: LocalTrackerOptions): Tracker {
       return { value: tickets, diagnostics }
     },
     async done(spec) {
-      const { items } = await own(spec)
-      const mine = new Set(items.map((i) => i.ticket.number))
-      const done = new Set(items.filter((i) => !i.ticket.open).map((i) => i.ticket.number))
-      for (const n of await closedOn(root, specsDir, base)) if (!mine.has(n)) done.add(n)
-      return done
+      const { scan, items } = await own(spec)
+      const known = new Set(scan.items.keys())
+      const closedOnBase = new Set([...(await closedOn(root, specsDir, base))].filter((n) => known.has(n)))
+      return laneDone({ own: items.map((i) => i.ticket), closedOnBase })
     },
     async landed(spec) {
       await found(spec, true)
