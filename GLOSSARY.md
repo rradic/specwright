@@ -31,7 +31,7 @@ A ticket (or spec) that must be done before another can start.
 _Avoid_: dependency, prerequisite
 
 **Diagnostic**:
-A problem the source found while reading a project's specs and tickets (a malformed file, a duplicate number, a missing parent, a blocker cycle), reported with the file and the reason instead of stopping the read. An item with an error-level diagnostic is left out of every build.
+A problem the source found while reading a project's specs and tickets (a malformed file, a duplicate number, a missing parent, a blocker cycle, a blocker in another repo), reported with the file and the reason instead of stopping the read. An item with an error-level diagnostic is left out of every build.
 _Avoid_: error, warning (as the noun for the record), lint
 
 **Frontier**:
@@ -57,7 +57,7 @@ One start of the build on one lane; it plays rounds until nothing is ready or th
 _Avoid_: job, session
 
 **Run event**:
-One thing that happened in a run (`round.start`, `worker.start`, `step.start`, `step.finish`, `test.result`, `worker.failed`, `worker.merged`, `decision.raised`, `round.finish`), naming its run, lane and time; one schema in core, sent over IPC and written as one line of `events.jsonl`.
+One thing that happened in a run (`run.start`, `round.start`, `worker.start`, `step.start`, `step.finish`, `gate.result` (preflight, merge or lane-end, passed or not), `worker.failed`, `worker.merged`, `decision.raised`, `tracker.waiting`, `lock.takeover` (a start took over a dead run's lock), `instruction.dropped` (the worker finished before an instruction reached it), `round.finish`, and `run.finish` with why the run ended: `done`, `nothing-ready`, `round-cap`, `stopped`, `rate-limited`, `lane-conflict` or `error`), naming its run, lane and time; one schema in core, sent over IPC and written as one line of `events.jsonl`.
 _Avoid_: log line, message
 
 **Round**:
@@ -72,12 +72,16 @@ _Avoid_: schedule, batch plan
 One ticket being built inside a round, in its own sandbox and branch `issue-<n>`.
 _Avoid_: job, agent (a worker uses several agents)
 
+**Sandbox image**:
+The container image every sandbox of a project runs: built from the project's `.specwright/Dockerfile`, else the engine's default, and tagged `specwright-<repo-slug>:<hash of the Dockerfile>`, so editing the Dockerfile means building a new image before the next run.
+_Avoid_: container (one image runs many containers)
+
 **Role**:
 The part an agent plays in a run: implementer, reviewer, fixer, resolver, rechecker or writer. Each role has its own agent and model.
 _Avoid_: step (a step is what a worker is doing), persona
 
 **Gate**:
-The checks a merge must pass: the merge gate after each ticket merges into the lane, the lane-end gate once before the PR.
+The checks a lane must pass: the preflight gate (the merge gate without tests) before any ticket is claimed, the merge gate after each ticket merges into the lane, the lane-end gate once before the PR.
 _Avoid_: CI, pipeline
 
 **Not ready**:
@@ -91,7 +95,7 @@ _Avoid_: blocked (that is a ticket with open blockers), error
 ### Human attention
 
 **Decision**:
-A review finding no fix pass may settle, because two sources disagree or an earlier pass declined it on purpose; it waits for a human until a later ticket settles it.
+A review finding no fix pass may settle, because two sources disagree or an earlier pass declined it on purpose; kept per lane across runs, it stays open until a human closes it with their answer.
 _Avoid_: question, open issue
 
 **Unverified note**:

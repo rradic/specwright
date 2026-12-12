@@ -7,14 +7,30 @@ export {
   decodeEventLine,
   type EventLineError,
   encodeEventLine,
+  FinishReason,
+  Gate,
   RUN_EVENT_KINDS,
   RunEvent,
   type RunEventKind,
   Step
 } from "./events.js"
-export { type Frontier, type FrontierInput, frontier, READY_FOR_AGENT, type Waiting, type WaitReason } from "./frontier.js"
+export { type Frontier, type FrontierInput, frontier, ownedByOther, READY_FOR_AGENT, type Waiting, type WaitReason } from "./frontier.js"
+export { idleFinish } from "./idle-finish.js"
 export { type LaneDoneInput, laneDone } from "./lane-done.js"
+export { type LaneCommit, LOOP_PART, type LoopPartInput, loopPart, type Unverified, unverifiedNotes, withLoopPart } from "./pr-body.js"
 export { comparePriority, type Priority, prioritize } from "./priority.js"
+export {
+  closeDecision,
+  Decision,
+  Decisions,
+  decodeDecisions,
+  Finding,
+  isOpen,
+  needsFix,
+  parseReview,
+  raiseDecisions,
+  Severity
+} from "./review.js"
 export {
   type EmptySlotReason,
   type Going,

@@ -37,7 +37,7 @@ export async function watch(root: string, specsDir: string, onChange: (change: C
   let pending: { files: boolean; refs: boolean } | undefined
   let timer: NodeJS.Timeout | undefined
   let burstStart = 0
-  const note = (kind: keyof Change) => {
+  const note = (kind: "files" | "refs") => {
     if (!pending) burstStart = Date.now()
     pending = { files: false, refs: false, ...pending, [kind]: true }
     clearTimeout(timer)
@@ -55,7 +55,7 @@ export async function watch(root: string, specsDir: string, onChange: (change: C
     pending = undefined
     for (const w of watchers.splice(0)) w.close()
   }
-  const open = (path: string, recursive: boolean, accept: (name: string | null) => boolean, kind: keyof Change) => {
+  const open = (path: string, recursive: boolean, accept: (name: string | null) => boolean, kind: "files" | "refs") => {
     const w = fsWatch(path, { recursive }, (_event, name) => {
       if (accept(name)) note(kind)
     })

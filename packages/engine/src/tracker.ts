@@ -28,6 +28,8 @@ export type DiagnosticKind =
   | "unknown-blocker"
   | "cycle"
   | "duplicate"
+  /** GitHub: a blocker in another repo; it counts as done once closed (a warning), and until then holds the ticket out (an error). */
+  | "external-blocker"
 
 /** A read's result, together with every diagnostic found on the way. */
 export interface Read<A> {
@@ -47,14 +49,18 @@ export interface Item {
 /** Where an engine write lands: committed in this worktree (the lane's), not in the user's tree. */
 export interface WriteTarget {
   readonly worktree: string
+  /** The run making the write; its commit names it in a `Specwright-Run: <run>` trailer. */
+  readonly run?: string
 }
 
 /** What `subscribe` reports changed outside the IDE. */
 export interface Change {
-  /** Something under the specs folder changed. */
+  /** A spec or ticket changed: local, something under the specs folder; GitHub, an issue. */
   readonly files: boolean
-  /** A local branch or `HEAD` moved. */
+  /** A local branch or `HEAD` moved (local only). */
   readonly refs: boolean
+  /** The numbers of the issues that changed, in number order (GitHub; the local source can't tell, so leaves it out). */
+  readonly items?: readonly number[]
 }
 
 export interface Tracker {
@@ -78,9 +84,11 @@ export interface Tracker {
   /** `Conflict` when the item changed since the read that gave `hash`. */
   editBody(number: number, body: string, hash: string): Promise<void>
 
+  /** Who `claim` assigns: the token's user on GitHub; `undefined` on the local source, where nothing is owned. */
+  me(): Promise<string | undefined>
   claim(number: number): Promise<void>
   release(number: number): Promise<void>
-  /** Whether the spec's lane is already in the base branch: its tip is an ancestor of it; no lane is `false`. */
+  /** Whether the spec's lane is already in the base branch: its tip is an ancestor of it, or (GitHub) its pull request was merged; no lane is `false`. */
   landed(spec: number): Promise<boolean>
   /**
    * Gives the item the next number and rewrites every `parent` and `blocked_by` that pointed at it;
@@ -119,6 +127,17 @@ export class Invalid extends TaggedError<"Invalid"> {
 /** The source can't do this now (unreachable, or not implemented by this source yet). */
 export class Unavailable extends TaggedError<"Unavailable"> {
   readonly _tag = "Unavailable"
+}
+
+/** A rate limit that holds requests past the cut-off: the engine ends its run as `rate-limited`. */
+export class RateLimited extends Unavailable {
+  constructor(
+    message: string,
+    /** The ISO instant the limit lifts. */
+    readonly until: string
+  ) {
+    super(message)
+  }
 }
 
 export type TrackerError = NotFound | Conflict | Invalid | Unavailable
