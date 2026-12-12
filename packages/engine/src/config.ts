@@ -25,9 +25,9 @@ const ProjectYaml = Schema.Struct({
 })
 const decodeProjectYaml = Schema.decodeUnknownResult(ProjectYaml)
 
-/** Why the config could not be loaded: no file, unparsable YAML, or a field with a wrong value. */
+/** Why the config could not be loaded: no file, a file that cannot be read, unparsable YAML, or a field with a wrong value. */
 export class ConfigError extends Data.TaggedError("ConfigError")<{
-  readonly reason: "missing" | "yaml" | "invalid"
+  readonly reason: "missing" | "unreadable" | "yaml" | "invalid"
   readonly file: string
   /** The dotted path of the offending field, when one is to blame. */
   readonly field?: string
@@ -41,7 +41,8 @@ export async function loadProjectConfig(root: string): Promise<ProjectConfig> {
   try {
     text = await readFile(file, "utf8")
   } catch (e) {
-    throw new ConfigError({ reason: "missing", file, message: `Cannot read ${file}: ${(e as Error).message}` })
+    const reason = (e as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "unreadable"
+    throw new ConfigError({ reason, file, message: `Cannot read ${file}: ${(e as Error).message}` })
   }
   let json: unknown
   try {

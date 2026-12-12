@@ -78,6 +78,13 @@ describe("loadProjectConfig", () => {
     expect(error.message).toContain(file())
   })
 
+  it("reports a config that exists but cannot be read as unreadable, not missing", async () => {
+    await mkdir(file(), { recursive: true })
+    const error = await failure(loadProjectConfig(root))
+    expect(error.reason).toBe("unreadable")
+    expect(error.file).toBe(file())
+  })
+
   it("fails with a tagged error naming the file when the YAML is invalid", async () => {
     await writeConfig("source: local\nbase: [main\n")
     const error = await failure(loadProjectConfig(root))
