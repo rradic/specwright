@@ -2,7 +2,7 @@
  * The local source's file format (brief §3, spec #11): YAML frontmatter between `---` lines, then
  * the body. Parsing one file is pure: text in, an item or the reason it is malformed out.
  */
-import { parseDocument } from "yaml"
+import { type Document, parseDocument } from "yaml"
 
 /** One spec or ticket file, as the frontmatter and body say. */
 export interface ItemFile {
@@ -79,4 +79,18 @@ export function parseItemFile(text: string): Parsed {
       unknownKeys: Object.keys(front).filter((k) => !KEYS.has(k))
     }
   }
+}
+
+/**
+ * The file with its frontmatter changed by `edit`, through the `yaml` Document API so key order,
+ * comments and unknown keys stay; the body is kept byte for byte. `undefined` with no frontmatter.
+ */
+export function rewriteFrontmatter(text: string, edit: (doc: Document) => void): string | undefined {
+  const lines = text.split("\n")
+  if (lines[0]?.trimEnd() !== "---") return undefined
+  const end = lines.findIndex((line, i) => i > 0 && line.trimEnd() === "---")
+  if (end < 0) return undefined
+  const doc = parseDocument(lines.slice(1, end).join("\n"))
+  edit(doc)
+  return [lines[0], doc.toString({ lineWidth: 0, flowCollectionPadding: false }).replace(/\n$/, ""), ...lines.slice(end)].join("\n")
 }

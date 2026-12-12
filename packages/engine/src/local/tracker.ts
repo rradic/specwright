@@ -4,12 +4,14 @@
  * the files becomes a `Diagnostic` instead of a failed read.
  */
 import { createHash } from "node:crypto"
-import { readdir, readFile } from "node:fs/promises"
+import { readdir, readFile, rename, writeFile } from "node:fs/promises"
 import { join, posix } from "node:path"
-import { parseTouches, type Ticket } from "@specwright/core"
+import { blockerCycles, parseTouches, type Ticket } from "@specwright/core"
+import { type Document, isSeq, type Scalar } from "yaml"
 import type { Diagnostic, Item, Read, Tracker } from "../tracker.js"
-import { NotFound, Unavailable } from "../tracker.js"
-import { type ItemFile, parseItemFile } from "./format.js"
+import { Invalid, NotFound, Unavailable } from "../tracker.js"
+import { branchNumbers, leadingNumber, withNumber } from "./branches.js"
+import { type ItemFile, parseItemFile, rewriteFrontmatter } from "./format.js"
 
 /** What the local tracker needs, as plain data; it doesn't read `.specwright/project.yaml`. */
 export interface LocalTrackerOptions {
@@ -21,29 +23,28 @@ export interface LocalTrackerOptions {
   readonly base: string
 }
 
-interface Found {
-  readonly path: string
-  readonly isSpec: boolean
+interface Found extends Located {
+  readonly text: string
   readonly file: ItemFile
   readonly hash: string
   readonly item: Item
 }
 
 interface Scan {
+  /** The items whose number is theirs alone. */
   readonly items: ReadonlyMap<number, Found>
+  /** Numbers two or more items share, with those items; none of them is in `items`. */
+  readonly shared: ReadonlyMap<number, readonly Found[]>
+  /** Every number the working tree holds: each `id`, and each file or folder name's number. */
+  readonly numbers: readonly number[]
   readonly diagnostics: readonly Diagnostic[]
-}
-
-const LEADING_NUMBER = /^(\d+)-/
-
-const leadingNumber = (name: string): number | undefined => {
-  const m = LEADING_NUMBER.exec(name)
-  return m ? Number(m[1]) : undefined
 }
 
 interface Located {
   readonly path: string
   readonly isSpec: boolean
+  /** The spec folder the file is in, relative to the root. */
+  readonly folder: string
   readonly expected: number | undefined
 }
 
@@ -77,10 +78,10 @@ async function paths(root: string, specsDir: string): Promise<Located[]> {
   for (const dir of await subfolders(join(root, specsDir))) {
     const specDir = posix.join(specsDir, dir)
     if ((await markdownFiles(join(root, specDir))).includes("spec.md")) {
-      found.push({ path: posix.join(specDir, "spec.md"), isSpec: true, expected: leadingNumber(dir) })
+      found.push({ path: posix.join(specDir, "spec.md"), isSpec: true, folder: specDir, expected: leadingNumber(dir) })
     }
     for (const name of await markdownFiles(join(root, specDir, "tickets"), true)) {
-      found.push({ path: posix.join(specDir, "tickets", name), isSpec: false, expected: leadingNumber(name) })
+      found.push({ path: posix.join(specDir, "tickets", name), isSpec: false, folder: specDir, expected: leadingNumber(name) })
     }
   }
   return found
@@ -88,9 +89,12 @@ async function paths(root: string, specsDir: string): Promise<Located[]> {
 
 async function scan({ root, specsDir }: LocalTrackerOptions): Promise<Scan> {
   const diagnostics: Diagnostic[] = []
-  const items = new Map<number, Found>()
+  const byNumber = new Map<number, Found[]>()
+  const numbers: number[] = []
 
-  for (const { path, isSpec, expected } of await paths(root, specsDir)) {
+  for (const located of await paths(root, specsDir)) {
+    const { path, isSpec, expected } = located
+    if (expected !== undefined) numbers.push(expected)
     let text: string
     try {
       text = await readFile(join(root, path), "utf8")
@@ -105,6 +109,7 @@ async function scan({ root, specsDir }: LocalTrackerOptions): Promise<Scan> {
       continue
     }
     const { file } = parsed
+    numbers.push(file.id)
     for (const key of file.unknownKeys) {
       diagnostics.push({
         file: path,
@@ -123,8 +128,6 @@ async function scan({ root, specsDir }: LocalTrackerOptions): Promise<Scan> {
         reason: `\`id\` is ${file.id} but the file name says ${expected}; the \`id\` wins.`
       })
     }
-    // Duplicate numbers get their own diagnostic in a later ticket; until then the first path wins.
-    if (items.has(file.id)) continue
     const ticket: Ticket = {
       number: file.id,
       title: file.title,
@@ -136,13 +139,43 @@ async function scan({ root, specsDir }: LocalTrackerOptions): Promise<Scan> {
       touches: parseTouches(file.body)
     }
     const hash = createHash("sha256").update(text).digest("hex")
-    items.set(file.id, { path, isSpec, file, hash, item: { ticket, body: file.body, hash } })
+    byNumber.set(file.id, [...(byNumber.get(file.id) ?? []), { ...located, text, file, hash, item: { ticket, body: file.body, hash } }])
+  }
+
+  const items = new Map<number, Found>()
+  const shared = new Map<number, readonly Found[]>()
+  for (const [number, found] of byNumber) {
+    if (found.length === 1) {
+      items.set(number, found[0] as Found)
+      continue
+    }
+    shared.set(number, found)
+    for (const { path } of found) {
+      const others = found.filter((f) => f.path !== path).map((f) => f.path)
+      diagnostics.push({
+        file: path,
+        item: number,
+        level: "error",
+        kind: "duplicate",
+        reason: `Duplicate: #${number} is also the number of ${others.join(", ")}; both are left out of every build until one is renumbered.`
+      })
+    }
   }
 
   for (const found of items.values()) {
     const { path, isSpec, file } = found
-    if (!isSpec && (file.parent === undefined || !items.get(file.parent)?.isSpec)) {
-      const why = file.parent === undefined ? "has no `parent`" : `has \`parent\` ${file.parent}, which is not a spec`
+    // A ticket whose parent number is shared still has a known parent when the spec in its own
+    // folder is one of the items sharing it: only the clashing items are left out, not the tickets.
+    const parentKnown =
+      file.parent !== undefined &&
+      (items.get(file.parent)?.isSpec === true || shared.get(file.parent)?.some((s) => s.isSpec && s.folder === found.folder) === true)
+    if (!isSpec && !parentKnown) {
+      const why =
+        file.parent === undefined
+          ? "has no `parent`"
+          : shared.has(file.parent)
+            ? `has \`parent\` ${file.parent}, a number more than one item has`
+            : `has \`parent\` ${file.parent}, which is not a spec`
       diagnostics.push({
         file: path,
         item: file.id,
@@ -153,17 +186,55 @@ async function scan({ root, specsDir }: LocalTrackerOptions): Promise<Scan> {
     }
     for (const blocker of file.blockedBy) {
       if (!items.has(blocker)) {
+        const which = shared.has(blocker) ? "a number more than one item has" : "which doesn't exist"
         diagnostics.push({
           file: path,
           item: file.id,
           level: "warning",
           kind: "unknown-blocker",
-          reason: `Blocked by #${blocker}, which doesn't exist; it counts as not done.`
+          reason: `Blocked by #${blocker}, ${which}; it counts as not done.`
         })
       }
     }
   }
-  return { items, diagnostics }
+
+  const cycles = blockerCycles([...items.values()].map((f) => f.item.ticket))
+  for (const [number, cycle] of [...cycles].sort(([a], [b]) => a - b)) {
+    diagnostics.push({
+      file: (items.get(number) as Found).path,
+      item: number,
+      level: "warning",
+      kind: "cycle",
+      reason: `In a \`blocked_by\` cycle, ${cycle.map((n) => `#${n}`).join(" → ")}; it stays Blocked until the cycle is broken.`
+    })
+  }
+  return { items, shared, numbers, diagnostics }
+}
+
+/**
+ * The files `renumber` rewrites besides the item's own: those with a `parent` or `blocked_by` on
+ * the item's number that point at it. A number the item has alone is meant wherever it appears.
+ * A shared one is ambiguous: it means the item only from its own spec folder (the lane that made
+ * it), and only when no other item with the number lives there; elsewhere it keeps meaning the
+ * item that keeps the number.
+ */
+function referrers(scan: Scan, target: Found): Found[] {
+  const number = target.file.id
+  const all = [...scan.items.values(), ...[...scan.shared.values()].flat()]
+  const refersTo = (f: Found) => f.file.parent === number || f.file.blockedBy.includes(number)
+  const twins = scan.shared.get(number)?.filter((f) => f.path !== target.path) ?? []
+  if (twins.length === 0) return all.filter((f) => f.path !== target.path && refersTo(f))
+  if (twins.some((t) => t.folder === target.folder)) return []
+  return all.filter((f) => f.path !== target.path && f.folder === target.folder && refersTo(f))
+}
+
+/** Sets every `parent` and `blocked_by` entry equal to `from` to `to` in a frontmatter. */
+const repoint = (from: number, to: number) => (doc: Document) => {
+  if (doc.get("parent") === from) doc.set("parent", to)
+  const blockers = doc.get("blocked_by", true)
+  if (isSeq(blockers)) {
+    for (const node of blockers.items as Scalar[]) if (node.value === from) node.value = to
+  }
 }
 
 const unavailable = (what: string) => () => Promise.reject(new Unavailable(`The local tracker can't ${what} yet.`))
@@ -172,6 +243,9 @@ export function localTracker(options: LocalTrackerOptions): Tracker {
   const found = async (number: number, specOnly: boolean): Promise<{ scan: Scan; found: Found }> => {
     const result = await scan(options)
     const item = result.items.get(number)
+    if (!item && result.shared.has(number)) {
+      throw new Invalid(`#${number} is the number of more than one item; renumber one of them first.`)
+    }
     if (!item || (specOnly && !item.isSpec)) throw new NotFound(`No ${specOnly ? "spec" : "spec or ticket"} #${number}.`)
     return { scan: result, found: item }
   }
@@ -184,14 +258,24 @@ export function localTracker(options: LocalTrackerOptions): Tracker {
     spec: (spec) => readItem(spec, true),
     item: (number) => readItem(number, false),
     async tickets(spec) {
-      const { scan, found: specItem } = await found(spec, true)
-      const tickets = [...scan.items.values()]
-        .filter((f) => !f.isSpec && f.file.parent === spec)
+      const scanned = await scan(options)
+      const specItem = scanned.items.get(spec)
+      // A shared number is still read: its tickets are those in the folders of the specs sharing it.
+      const specs = specItem ? [specItem] : (scanned.shared.get(spec) ?? []).filter((f) => f.isSpec)
+      if (specs.length === 0) {
+        if (scanned.shared.has(spec)) throw new Invalid(`#${spec} is the number of more than one item; renumber one of them first.`)
+        throw new NotFound(`No spec #${spec}.`)
+      }
+      if (specItem && !specItem.isSpec) throw new NotFound(`No spec #${spec}.`)
+      const folders = new Set(specs.map((s) => s.folder))
+      const tickets = [...scanned.items.values()]
+        .filter((f) => !f.isSpec && f.file.parent === spec && (specItem !== undefined || folders.has(f.folder)))
         .map((f) => f.item.ticket)
         .sort((a, b) => a.number - b.number)
       const numbers = new Set([spec, ...tickets.map((t) => t.number)])
-      const folder = `${posix.dirname(specItem.path)}/`
-      const diagnostics = scan.diagnostics.filter((d) => d.file.startsWith(folder) || (d.item !== undefined && numbers.has(d.item)))
+      const diagnostics = scanned.diagnostics.filter(
+        (d) => [...folders].some((folder) => d.file.startsWith(`${folder}/`)) || (d.item !== undefined && numbers.has(d.item))
+      )
       return { value: tickets, diagnostics }
     },
     comment: unavailable("comment"),
@@ -201,7 +285,45 @@ export function localTracker(options: LocalTrackerOptions): Tracker {
     claim: unavailable("claim"),
     release: unavailable("release"),
     landed: unavailable("tell whether a lane landed"),
-    renumber: unavailable("renumber"),
+    async renumber(number, file) {
+      const result = await scan(options)
+      const candidates = result.shared.get(number) ?? [result.items.get(number)].filter((f) => f !== undefined)
+      if (file === undefined && candidates.length > 1) {
+        throw new Invalid(`#${number} is the number of ${candidates.map((f) => f.path).join(", ")}; say which file to renumber.`)
+      }
+      const target = file === undefined ? candidates[0] : candidates.find((f) => f.path === file)
+      if (!target) throw new NotFound(`No spec or ticket #${number}${file === undefined ? "" : ` at ${file}`}.`)
+
+      const next = Math.max(0, ...result.numbers, ...(await branchNumbers(options.root, options.specsDir))) + 1
+      const rewrites = new Map<Found, (doc: Document) => void>()
+      for (const f of referrers(result, target)) rewrites.set(f, repoint(number, next))
+      rewrites.set(target, (doc) => {
+        doc.set("id", next)
+        repoint(number, next)(doc)
+      })
+      const written: Found[] = []
+      let renamedFrom: { from: string; to: string } | undefined
+      try {
+        for (const [f, edit] of rewrites) {
+          const text = rewriteFrontmatter(f.text, edit)
+          if (text === undefined) continue
+          await writeFile(join(options.root, f.path), text)
+          written.push(f)
+        }
+        const from = target.isSpec ? target.folder : target.path
+        const to = posix.join(posix.dirname(from), withNumber(posix.basename(from), next))
+        if (to !== from) {
+          await rename(join(options.root, from), join(options.root, to))
+          renamedFrom = { from, to }
+        }
+      } catch (e) {
+        // Put back what was written, so a failure part-way leaves the files as they were.
+        for (const f of written) await writeFile(join(options.root, f.path), f.text).catch(() => undefined)
+        if (renamedFrom) await rename(join(options.root, renamedFrom.to), join(options.root, renamedFrom.from)).catch(() => undefined)
+        throw new Unavailable(`Can't renumber #${number}: ${e instanceof Error ? e.message : String(e)}`)
+      }
+      return next
+    },
     subscribe: unavailable("watch for changes")
   }
 }

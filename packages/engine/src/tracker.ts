@@ -18,7 +18,15 @@ export interface Diagnostic {
   readonly reason: string
 }
 
-export type DiagnosticKind = "malformed" | "unreadable" | "unknown-key" | "id-mismatch" | "orphan" | "unknown-blocker"
+export type DiagnosticKind =
+  | "malformed"
+  | "unreadable"
+  | "unknown-key"
+  | "id-mismatch"
+  | "orphan"
+  | "unknown-blocker"
+  | "cycle"
+  | "duplicate"
 
 /** A read's result, together with every diagnostic found on the way. */
 export interface Read<A> {
@@ -61,8 +69,12 @@ export interface Tracker {
   release(number: number): Promise<void>
   /** Whether the spec's lane is already in the base branch. */
   landed(spec: number): Promise<boolean>
-  /** Gives the item the next number and rewrites every reference to it; returns the new number. */
-  renumber(number: number): Promise<number>
+  /**
+   * Gives the item the next number and rewrites every `parent` and `blocked_by` that pointed at it;
+   * returns the new number. When two items share `number`, `file` (a duplicate diagnostic's) says
+   * which one moves, and the other keeps it: `Invalid` without it, `NotFound` when nothing matches.
+   */
+  renumber(number: number, file?: string): Promise<number>
   /** Reports changes made outside the IDE; resolves to a function that stops the reports. */
   subscribe(onChange: (change: Change) => void): Promise<() => void>
 }
