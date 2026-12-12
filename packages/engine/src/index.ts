@@ -24,6 +24,15 @@ export {
   type ProjectConfig
 } from "./config.js"
 export { type GitHubTracker, type GitHubTrackerOptions, githubTracker } from "./github/tracker.js"
+export {
+  type Closeable,
+  connectEngine,
+  type Endpoint,
+  EngineError,
+  electronPortEndpoint,
+  portEndpoint,
+  serveEngine
+} from "./host/ipc.js"
 export { type LocalTrackerOptions, localTracker } from "./local/tracker.js"
 export { type Prompt, type PromptRun, renderPrompt, type UnknownPlaceholder } from "./prompts/render.js"
 export {
