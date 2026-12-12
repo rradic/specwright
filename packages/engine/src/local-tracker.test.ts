@@ -117,7 +117,7 @@ async function laneCommits(
   }
 }
 
-trackerContract("local", seeded, { numbering: true })
+trackerContract("local", seeded, { numbering: true, lanesInReads: true })
 
 const SPEC = "---\nid: 1\ntitle: Ticket graph\nstatus: open\nlabels: [spec]\nblocked_by: []\n---\n\n## Problem\n"
 const ticket = (id: number, extra = "", body = "## What to build\n\nIt.\n") =>

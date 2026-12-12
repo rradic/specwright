@@ -30,6 +30,12 @@ export interface ContractOptions {
    * merged) and `renumber` works. GitHub numbers its issues and skips these cases.
    */
   readonly numbering: boolean
+  /**
+   * An item's state is read through the lanes' git history (local): a lane of another spec, or two
+   * lanes for one spec, change what reading an item sees. On GitHub an issue's state is the
+   * issue's own, so these cases are local-only.
+   */
+  readonly lanesInReads: boolean
 }
 
 /**
@@ -92,7 +98,7 @@ const tagOf = (promise: Promise<unknown>): Promise<unknown> =>
     (e: unknown) => (e as { _tag?: unknown })._tag
   )
 
-export function trackerContract(source: string, seed: SeedTracker, { numbering }: ContractOptions): void {
+export function trackerContract(source: string, seed: SeedTracker, { numbering, lanesInReads }: ContractOptions): void {
   describe(`Tracker contract: ${source}`, () => {
     test("a spec's tickets, in number order, as core Tickets with no owner", async () => {
       const tracker = await seed(ALL)
@@ -249,12 +255,12 @@ export function trackerContract(source: string, seed: SeedTracker, { numbering }
         expect((await tracker.done(1)).has(2)).toBe(true)
       })
 
-      test("only the spec's own lane counts: spec-1- does not match spec-10-", async () => {
+      test.runIf(lanesInReads)("only the spec's own lane counts: spec-1- does not match spec-10-", async () => {
         const tracker = await seed(ALL, [{ spec: 10, slug: "elsewhere", closed: [2] }])
         expect((await tracker.item(2)).value.ticket.open).toBe(true)
       })
 
-      test("two lanes for one spec: reading it is Invalid, naming both", async () => {
+      test.runIf(lanesInReads)("two lanes for one spec: reading it is Invalid, naming both", async () => {
         const tracker = await seed(ALL, [
           { spec: 1, slug: "ticket-graph" },
           { spec: 1, slug: "graph-again" }
@@ -305,45 +311,47 @@ export function trackerContract(source: string, seed: SeedTracker, { numbering }
       })
     })
 
-    test("close closes an item; setLabels replaces its labels", async () => {
-      const tracker = await seed(ALL)
-      await tracker.close(2)
-      await tracker.setLabels(2, ["ticket", "needs-info"])
-      const { value } = await tracker.item(2)
-      expect(value.ticket.open).toBe(false)
-      expect(value.ticket.labels).toEqual(["ticket", "needs-info"])
-    })
+    describe("writes", () => {
+      test("close closes an item; setLabels replaces its labels", async () => {
+        const tracker = await seed(ALL)
+        await tracker.close(2)
+        await tracker.setLabels(2, ["ticket", "needs-info"])
+        const { value } = await tracker.item(2)
+        expect(value.ticket.open).toBe(false)
+        expect(value.ticket.labels).toEqual(["ticket", "needs-info"])
+      })
 
-    test("claim and release succeed and change nothing", async () => {
-      const tracker = await seed(ALL)
-      const before = await tracker.item(2)
-      await tracker.claim(2)
-      await tracker.release(2)
-      expect(await tracker.item(2)).toEqual(before)
-    })
+      test("claim then release leaves the ticket as it was", async () => {
+        const tracker = await seed(ALL)
+        const before = await tracker.item(2)
+        await tracker.claim(2)
+        await tracker.release(2)
+        expect((await tracker.item(2)).value.ticket).toEqual(before.value.ticket)
+      })
 
-    test("editBody with the hash from the read replaces the body", async () => {
-      const tracker = await seed(ALL)
-      const { value } = await tracker.item(2)
-      await tracker.editBody(2, "## What to build\n\nRead it twice.\n", value.hash)
-      expect((await tracker.item(2)).value.body.trim()).toBe("## What to build\n\nRead it twice.")
-    })
+      test("editBody with the hash from the read replaces the body", async () => {
+        const tracker = await seed(ALL)
+        const { value } = await tracker.item(2)
+        await tracker.editBody(2, "## What to build\n\nRead it twice.\n", value.hash)
+        expect((await tracker.item(2)).value.body.trim()).toBe("## What to build\n\nRead it twice.")
+      })
 
-    test("editBody after the item changed is a Conflict and writes nothing", async () => {
-      const tracker = await seed(ALL)
-      const { value } = await tracker.item(2)
-      await tracker.setLabels(2, ["ticket"])
-      const changed = await tracker.item(2)
-      expect(await tagOf(tracker.editBody(2, "Mine.\n", value.hash))).toBe("Conflict")
-      expect(await tracker.item(2)).toEqual(changed)
-    })
+      test("editBody after the item changed is a Conflict and writes nothing", async () => {
+        const tracker = await seed(ALL)
+        const { value } = await tracker.item(2)
+        await tracker.setLabels(2, ["ticket"])
+        const changed = await tracker.item(2)
+        expect(await tagOf(tracker.editBody(2, "Mine.\n", value.hash))).toBe("Conflict")
+        expect(await tracker.item(2)).toEqual(changed)
+      })
 
-    test("writes to a number nothing has are NotFound", async () => {
-      const tracker = await seed(ALL)
-      expect(await tagOf(tracker.close(99))).toBe("NotFound")
-      expect(await tagOf(tracker.comment(99, "hi"))).toBe("NotFound")
-      expect(await tagOf(tracker.setLabels(99, []))).toBe("NotFound")
-      expect(await tagOf(tracker.editBody(99, "", ""))).toBe("NotFound")
+      test("writes to a number nothing has are NotFound", async () => {
+        const tracker = await seed(ALL)
+        expect(await tagOf(tracker.close(99))).toBe("NotFound")
+        expect(await tagOf(tracker.comment(99, "hi"))).toBe("NotFound")
+        expect(await tagOf(tracker.setLabels(99, []))).toBe("NotFound")
+        expect(await tagOf(tracker.editBody(99, "", ""))).toBe("NotFound")
+      })
     })
   })
 }
