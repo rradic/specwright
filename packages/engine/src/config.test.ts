@@ -54,6 +54,17 @@ describe("loadProjectConfig", () => {
     })
   })
 
+  it("reads paths.adr and paths.glossary as written, relative to the root, defaulting to docs/adr/ and GLOSSARY.md", async () => {
+    await writeConfig(`source: local\nbase: main\npaths:\n  adr: architecture/decisions/\n  glossary: docs/terms.md\n${REPO}`)
+    expect((await loadProjectConfig(root)).paths).toEqual({
+      specs: join(root, "specs"),
+      adr: "architecture/decisions/",
+      glossary: "docs/terms.md"
+    })
+    await writeConfig(`source: local\nbase: main\n${REPO}`)
+    expect((await loadProjectConfig(root)).paths).toMatchObject({ adr: "docs/adr/", glossary: "GLOSSARY.md" })
+  })
+
   it("ignores keys it does not know, at the top and under paths", async () => {
     await writeConfig(
       [
@@ -62,7 +73,7 @@ describe("loadProjectConfig", () => {
         "base: main",
         "paths:",
         "  specs: specs/",
-        "  adr: docs/adr/",
+        "  plans: plans/",
         "build:",
         "  max_parallel: 4",
         "  lane: spec-{n}-{slug}",

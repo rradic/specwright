@@ -81,7 +81,7 @@ One generic engine (ADR 0001), ported from SchInternal's `.sandcastle/main.ts`, 
 - **Trackers**: `local` and `github`. GitHub is REST only, called directly (no `gh`; SchInternal found GraphQL times out).
 - **Sandbox**: `docker` or `podman` (`@ai-hero/sandcastle` has both). No build without a sandbox.
 - **Roles**: `agents.<role>: { agent, model }` for implementer, reviewer, fixer (and resolver, rechecker, writer when they return). Defaults: Opus everywhere, Sonnet for the fixer. A "second opinion" is a different agent on the reviewer role.
-- **Prompts** ship with the engine; a project's `.sandcastle/` overrides per file (ADR 0004).
+- **Prompts** ship with the engine; a project's `.specwright/prompts/<role>.md` and `.specwright/rules.md` override per file (ADR 0004).
 - **Run and round**: a run plays rounds on one lane until nothing is ready or the cap is hit. At most one run per lane; different lanes run side by side. No round queue: a Build button on a lane with a live run is disabled and says why.
 
 ### Round algorithm
