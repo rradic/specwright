@@ -62,8 +62,12 @@ specs/0001-ticket-graph/spec.md                     # id: 1
 specs/0001-ticket-graph/tickets/0002-dag-read.md    # id: 2
 ```
 
-Frontmatter: `id`, `parent`, `status: open|closed`, `labels`, `blocked_by: [..]`, `owner`. The body is the GitHub body without `## Parent` and `## Blocked by` (the frontmatter is the only source of relations). The loop's comments append under `## Log`.
+Frontmatter: `id`, `title`, `parent`, `status: open|closed`, `labels`, `blocked_by: [..]`. No `owner`: the local source has no claim and reports every item unowned. The title is the source of truth; the file's slug is taken from it at creation and never renamed. The body is the GitHub body without `## Parent` and `## Blocked by` (the frontmatter is the only source of relations). Comments append under `## Log`, always the last section, one `### <ISO time> · <author>` entry each; the body given to an agent leaves the log out.
 
+- **Reading**: definitions (files, titles, bodies, labels, blockers) come from the project's working tree; status is overlaid: an item is closed if it is closed in the working tree or on its spec's lane tip. A blocker in another spec is done only when closed on the base branch.
+- **Writing**: edits from the IDE land in the working tree uncommitted; the user commits them. The engine commits only on the lane, in its own worktree.
+- **Numbers**: the next number is one past the highest in the working tree and on every local branch. Two items with one number (two branches merged) are a diagnostic and are both left out of builds until **Renumber** gives one a new number and rewrites references to it.
+- **Diagnostics**: a malformed file, an unknown key (kept on rewrite), a missing parent (orphan, never built), an unknown blocker (counts as not done), a `blocked_by` cycle (each member stays Blocked), an `id` that differs from the file name (the `id` wins) never stop a read; each is reported with its file and reason.
 - A ticket is closed by a commit **on the lane**, right after its merge into the lane.
 - A spec is closed when its lane lands **on the local main branch**. Merged by hand, the spec stays open: the IDE (or the next run) notices `spec-<n>-*` is in it and offers to close it.
 
@@ -111,7 +115,7 @@ The dry-run returns: goes now (with why, including the priority reason, e.g. "be
 | Someone else on github.com                  | Pulled on window focus, and every 15–30 s while visible, with ETags.                                           |
 | A local-source file changed outside the IDE | At once, through a file watcher.                                                                               |
 
-Editing a spec/ticket body checks `updated_at` before writing; if it changed meanwhile, show the diff and offer Overwrite / Load theirs.
+Editing a spec/ticket body checks `updated_at` (on the local source, a hash of the file's content taken at read) before writing; if it changed meanwhile, show the diff and offer Overwrite / Load theirs.
 
 ## 6. Merging a lane
 
