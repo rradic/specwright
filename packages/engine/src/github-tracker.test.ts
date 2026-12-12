@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest"
+import { fakeClock } from "./clock.fake.js"
 import { type FakeGitHub, fakeGitHub } from "./github/server.fake.js"
-import { type Conflict, githubTracker, type Tracker } from "./index.js"
+import { type Change, type Conflict, type GitHubTrackerOptions, githubTracker, RateLimited } from "./index.js"
 import { trackerContract } from "./tracker.contract.js"
 
 let fake: FakeGitHub
@@ -9,7 +10,8 @@ beforeAll(async () => {
 })
 afterAll(() => fake.close())
 
-const tracker = (): Tracker => githubTracker({ repo: "acme/widgets", token: "t0ken", base: "main", apiUrl: fake.url })
+const tracker = (more: Partial<GitHubTrackerOptions> = {}) =>
+  githubTracker({ repo: "acme/widgets", token: "t0ken", base: "main", apiUrl: fake.url, ...more })
 
 trackerContract(
   "github",
@@ -19,6 +21,8 @@ trackerContract(
   },
   { numbering: false, lanesInReads: false }
 )
+
+const MINUTE = 60_000
 
 const tagOf = (promise: Promise<unknown>): Promise<unknown> =>
   promise.then(
@@ -126,6 +130,14 @@ describe("GitHub tracker", () => {
       expect(await tagOf(unreachable.spec(1))).toBe("Unavailable")
     })
 
+    test("a 403 that isn't a rate limit is Unavailable at once", async () => {
+      specWithTicket()
+      fake.queued.push({ status: 403, body: { message: "Resource not accessible by integration" } })
+      const clock = fakeClock("2026-12-01T12:00:00Z")
+      expect(await tagOf(tracker({ clock }).item(2))).toBe("Unavailable")
+      expect(clock.pending()).toEqual([])
+    })
+
     test("a pull request is not an item", async () => {
       fake.seed([])
       fake.add({ number: 9, title: "A PR", pullRequest: true })
@@ -174,11 +186,6 @@ describe("GitHub tracker", () => {
       specWithTicket()
       expect(await tagOf(tracker().renumber(2))).toBe("Invalid")
     })
-
-    test("subscribe is Unavailable until it is built", async () => {
-      specWithTicket()
-      expect(await tagOf(tracker().subscribe(() => {}))).toBe("Unavailable")
-    })
   })
 
   describe("landed", () => {
@@ -201,6 +208,191 @@ describe("GitHub tracker", () => {
       fake.branches.set("spec-1-ticket-graph", { inBase: false })
       fake.pulls.push({ head: "spec-1-ticket-graph", merged: false })
       expect(await tracker().landed(1)).toBe(false)
+    })
+  })
+
+  describe("rate limits", () => {
+    const start = "2026-12-01T12:00:00Z"
+
+    test("a primary limit waits until x-ratelimit-reset, tells onWait when, then retries", async () => {
+      specWithTicket()
+      const clock = fakeClock(start)
+      const waits: string[] = []
+      // The reset is 12:10:00 UTC, in epoch seconds.
+      fake.queued.push({ status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1796127000" } })
+      fake.requests.length = 0
+      const read = tracker({ clock, onWait: (until) => waits.push(until) }).item(2)
+      await clock.sleeping()
+      expect(waits).toEqual(["2026-12-01T12:10:00.000Z"])
+      expect(clock.pending()).toEqual([Date.parse("2026-12-01T12:10:00Z")])
+      expect(fake.requests.length).toBe(1)
+
+      clock.advance(10 * MINUTE)
+      expect((await read).value.ticket.title).toBe("Read the DAG")
+      expect(fake.requests[1]?.path).toBe(fake.requests[0]?.path)
+    })
+
+    test("a 429 with retry-after waits that many seconds", async () => {
+      specWithTicket()
+      const clock = fakeClock(start)
+      const waits: string[] = []
+      fake.queued.push({ status: 429, headers: { "retry-after": "90" } })
+      const read = tracker({ clock, onWait: (until) => waits.push(until) }).item(2)
+      await clock.sleeping()
+      expect(waits).toEqual(["2026-12-01T12:01:30.000Z"])
+      clock.advance(90_000)
+      expect((await read).value.ticket.number).toBe(2)
+    })
+
+    test("a secondary limit with no header waits 60 s, then twice as long each time it repeats", async () => {
+      specWithTicket()
+      const clock = fakeClock(start)
+      const waits: string[] = []
+      const secondary = { status: 403, body: { message: "You have exceeded a secondary rate limit." } }
+      fake.queued.push(secondary, secondary)
+      const read = tracker({ clock, onWait: (until) => waits.push(until) }).item(2)
+      await clock.sleeping()
+      clock.advance(MINUTE)
+      await clock.sleeping()
+      clock.advance(2 * MINUTE)
+      expect((await read).value.ticket.number).toBe(2)
+      expect(waits).toEqual(["2026-12-01T12:01:00.000Z", "2026-12-01T12:03:00.000Z"])
+    })
+
+    test("a reset more than 15 minutes away is Unavailable without waiting", async () => {
+      specWithTicket()
+      const clock = fakeClock(start)
+      const waits: string[] = []
+      // 12:15:01 UTC: one second past the cut-off.
+      fake.queued.push({ status: 429, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1796127301" } })
+      expect(await tagOf(tracker({ clock, onWait: (until) => waits.push(until) }).item(2))).toBe("Unavailable")
+      expect(waits).toEqual([])
+      expect(clock.pending()).toEqual([])
+    })
+
+    test("the cut-off is a RateLimited carrying when the limit lifts", async () => {
+      specWithTicket()
+      fake.queued.push({ status: 429, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1796127301" } })
+      const error = await tracker({ clock: fakeClock(start) })
+        .item(2)
+        .catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(RateLimited)
+      expect((error as RateLimited).until).toBe(new Date(1796127301 * 1000).toISOString())
+    })
+
+    test("secondary limits that keep coming end in Unavailable once the backoff passes 15 minutes", async () => {
+      specWithTicket()
+      const clock = fakeClock(start)
+      const secondary = { status: 429 }
+      fake.queued.push(secondary, secondary, secondary, secondary, secondary)
+      const read = tagOf(tracker({ clock }).item(2))
+      // 1, 2, 4 and 8 minutes; the fifth would be 16.
+      for (const minutes of [1, 2, 4, 8]) {
+        await clock.sleeping()
+        clock.advance(minutes * MINUTE)
+      }
+      expect(await read).toBe("Unavailable")
+    })
+  })
+
+  describe("subscribe: polling", () => {
+    const start = "2026-12-01T12:00:00Z"
+    const polls = () => fake.requests.filter((r) => r.path.startsWith("/repos/acme/widgets/issues?"))
+
+    async function polling(pollInterval = 5000) {
+      specWithTicket()
+      fake.add({ number: 3, title: "Another", parent: 1, labels: ["ticket"] })
+      // Last changed an hour before the subscription.
+      for (const n of [1, 2, 3]) fake.issue(n).updatedAt = "2026-12-01T11:00:00Z"
+      const clock = fakeClock(start)
+      const github = tracker({ clock, pollInterval })
+      const seen: Change[] = []
+      const stop = await github.subscribe((c) => seen.push(c))
+      await clock.sleeping()
+      fake.requests.length = 0
+      /** Lets one interval pass and waits for the poll it starts to end. */
+      const tick = async () => {
+        clock.advance(pollInterval)
+        await clock.sleeping()
+      }
+      return { clock, github, seen, stop, tick }
+    }
+
+    test("reports only the issues updated since the last poll, at the interval set", async () => {
+      const { clock, seen, stop, tick } = await polling()
+      try {
+        expect(clock.pending()).toEqual([Date.parse(start) + 5000])
+        await tick()
+        expect(seen).toEqual([])
+        expect(polls().length).toBe(1)
+
+        fake.issue(2).updatedAt = "2026-12-01T12:00:07Z"
+        await tick()
+        expect(seen).toEqual([{ files: true, refs: false, items: [2] }])
+
+        fake.issue(3).updatedAt = "2026-12-01T12:00:12Z"
+        await tick()
+        expect(seen.at(-1)).toEqual({ files: true, refs: false, items: [3] })
+        expect(seen.length).toBe(2)
+      } finally {
+        stop()
+      }
+    })
+
+    test("a poll GitHub answers 304 reports nothing", async () => {
+      const { seen, stop, tick } = await polling()
+      try {
+        fake.issue(2).updatedAt = "2026-12-01T12:00:07Z"
+        await tick()
+        await tick()
+        await tick()
+        expect(seen.length).toBe(1)
+        expect(polls().at(-1)?.status).toBe(304)
+      } finally {
+        stop()
+      }
+    })
+
+    test("the interval defaults to 20 s", async () => {
+      specWithTicket()
+      const clock = fakeClock(start)
+      const stop = await tracker({ clock }).subscribe(() => {})
+      await clock.sleeping()
+      expect(clock.pending()).toEqual([Date.parse(start) + 20_000])
+      stop()
+    })
+
+    test("pausing stops polls; refresh polls once even while paused; resuming polls again", async () => {
+      const { github, seen, stop, tick } = await polling()
+      try {
+        github.pause()
+        fake.issue(2).updatedAt = "2026-12-01T12:00:07Z"
+        await tick()
+        await tick()
+        expect(polls()).toEqual([])
+        expect(seen).toEqual([])
+
+        await github.refresh()
+        expect(polls().length).toBe(1)
+        expect(seen).toEqual([{ files: true, refs: false, items: [2] }])
+
+        github.resume()
+        fake.issue(3).updatedAt = "2026-12-01T12:00:20Z"
+        await tick()
+        expect(seen.at(-1)?.items).toEqual([3])
+      } finally {
+        stop()
+      }
+    })
+
+    test("after stop, no poll is made and nothing is reported", async () => {
+      const { clock, seen, stop } = await polling()
+      stop()
+      expect(clock.pending()).toEqual([])
+      fake.issue(2).updatedAt = "2026-12-01T12:00:07Z"
+      clock.advance(60_000)
+      expect(polls()).toEqual([])
+      expect(seen).toEqual([])
     })
   })
 })

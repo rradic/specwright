@@ -13,7 +13,7 @@ export {
   NO_GATES,
   type ProjectConfig
 } from "./config.js"
-export { type GitHubTrackerOptions, githubTracker } from "./github/tracker.js"
+export { type GitHubTracker, type GitHubTrackerOptions, githubTracker } from "./github/tracker.js"
 export { type LocalTrackerOptions, localTracker } from "./local/tracker.js"
 export {
   type Change,
@@ -23,6 +23,7 @@ export {
   Invalid,
   type Item,
   NotFound,
+  RateLimited,
   type Read,
   type Tracker,
   type TrackerError,

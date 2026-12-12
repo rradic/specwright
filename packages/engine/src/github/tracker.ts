@@ -6,12 +6,16 @@
  *
  * Writes (ticket #23) go to the issue itself: a comment, the labels set, the state closed, the body
  * edited only while `updated_at` is still the one read with it. `claim` and `release` assign and
- * unassign the token's user. `subscribe` fails with `Unavailable` until its ticket lands.
+ * unassign the token's user.
+ *
+ * GitHub's rate limits are waited out (see `http.ts`), each wait reported to `onWait`.
+ * `subscribe` polls the issues updated since the last poll (ticket #24).
  */
 import { blockerCycles, laneDone, parseTouches, type Ticket } from "@specwright/core"
-import type { Diagnostic, Item, Read, Tracker } from "../tracker.js"
+import { type Clock, systemClock } from "../clock.js"
+import type { Change, Diagnostic, Item, Read, Tracker } from "../tracker.js"
 import { Conflict, Invalid, NotFound, Unavailable } from "../tracker.js"
-import { type Rest, rest } from "./http.js"
+import { type Rest, record, rest } from "./http.js"
 
 export interface GitHubTrackerOptions {
   /** `owner/name`. */
@@ -22,7 +26,24 @@ export interface GitHubTrackerOptions {
   readonly base: string
   /** The REST API root; GitHub.com's by default. */
   readonly apiUrl?: string
+  /** Told when a rate-limit wait starts, with the ISO instant it ends (the engine's `tracker.waiting`). */
+  readonly onWait?: (until: string) => void
+  /** Milliseconds between `subscribe`'s polls; 20 s by default. */
+  readonly pollInterval?: number
+  /** The system clock by default; a test hands in one it moves. */
+  readonly clock?: Clock
 }
+
+/** The GitHub tracker, with the poll controls a host needs (brief §5). */
+export interface GitHubTracker extends Tracker {
+  /** Polls at once, even while paused (window focus); rejects as the poll does. */
+  refresh(): Promise<void>
+  /** Stops the interval's polls until `resume`. */
+  pause(): void
+  resume(): void
+}
+
+const POLL_INTERVAL_MS = 20_000
 
 const SPEC_LABEL = "spec"
 
@@ -39,8 +60,6 @@ interface Issue {
   readonly repo: string
   readonly pullRequest: boolean
 }
-
-const record = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {})
 
 function toIssue(raw: unknown): Issue {
   const r = record(raw)
@@ -65,10 +84,11 @@ function toIssue(raw: unknown): Issue {
 
 const isSpec = (issue: Issue) => issue.labels.includes(SPEC_LABEL)
 
-export function githubTracker(options: GitHubTrackerOptions): Tracker {
+export function githubTracker(options: GitHubTrackerOptions): GitHubTracker {
   const { repo, base } = options
   const here = repo.toLowerCase()
-  const api: Rest = rest(options.apiUrl ?? "https://api.github.com", options.token)
+  const clock = options.clock ?? systemClock
+  const api: Rest = rest(options.apiUrl ?? "https://api.github.com", options.token, { clock, onWait: options.onWait ?? (() => {}) })
   const path = `/repos/${repo}`
   const where = (number: number) => `${repo}#${number}`
 
@@ -218,8 +238,60 @@ export function githubTracker(options: GitHubTrackerOptions): Tracker {
     return pulls.some((p) => typeof record(p).merged_at === "string")
   }
 
-  const notYet = (what: string) => async (): Promise<never> => {
-    throw new Unavailable(`The GitHub tracker can't ${what} yet.`)
+  // Polling (https://docs.github.com/en/rest/issues/issues#list-repository-issues): every issue
+  // updated at or after `since`. `since` moves to the newest `updated_at` GitHub sent, so it is in
+  // GitHub's clock, not ours; as the list includes issues updated exactly at `since`, an issue is
+  // reported only when its `updated_at` differs from the one last seen. An unchanged `since` asks
+  // the same URL, which GitHub answers 304 from the ETag, so a quiet poll reports nothing.
+  const subscribers = new Set<(change: Change) => void>()
+  let since = ""
+  const seen = new Map<number, string>()
+  let paused = false
+  let polling: Promise<void> | undefined
+
+  async function pollOnce(): Promise<void> {
+    const query = `state=all&sort=updated&direction=asc&since=${encodeURIComponent(since)}`
+    const found = ((await api.list(`${path}/issues?${query}`)) ?? []).map(toIssue).filter((i) => !i.pullRequest)
+    const items: number[] = []
+    for (const i of found) {
+      if (seen.get(i.number) !== i.updatedAt) items.push(i.number)
+      seen.set(i.number, i.updatedAt)
+      if (i.updatedAt > since) since = i.updatedAt
+    }
+    if (items.length === 0) return
+    const change: Change = { files: true, refs: false, items: [...new Set(items)].sort((a, b) => a - b) }
+    for (const report of subscribers) report(change)
+  }
+
+  /** One poll at a time: a call while one is in flight joins it, so a refresh never queues behind a rate-limit wait. */
+  const poll = (): Promise<void> => {
+    if (!polling) {
+      const next = pollOnce()
+      polling = next
+      const done = () => {
+        if (polling === next) polling = undefined
+      }
+      next.then(done, done)
+    }
+    return polling
+  }
+
+  /** The one interval loop, running while anyone is subscribed; aborting it ends it at once. */
+  let looping: AbortController | undefined
+  function loop(): void {
+    const stopped = new AbortController()
+    looping = stopped
+    since = new Date(clock.now()).toISOString().replace(/\.\d+Z$/, "Z")
+    seen.clear()
+    const interval = options.pollInterval ?? POLL_INTERVAL_MS
+    void (async () => {
+      while (true) {
+        await clock.sleep(interval, stopped.signal)
+        if (stopped.signal.aborted) break
+        // A failed poll (GitHub unreachable, a rate limit past the cut-off) waits for the next.
+        if (!paused) await poll().catch(() => {})
+      }
+    })()
   }
 
   return {
@@ -286,7 +358,26 @@ export function githubTracker(options: GitHubTrackerOptions): Tracker {
       if (branch === undefined) return false
       return (await pullMerged(branch)) || inBase(branch)
     },
-    subscribe: notYet("report changes"),
+    async subscribe(onChange) {
+      subscribers.add(onChange)
+      if (!looping) loop()
+      return () => {
+        subscribers.delete(onChange)
+        if (subscribers.size > 0) return
+        looping?.abort()
+        looping = undefined
+      }
+    },
+    // With nobody subscribed there is no one to report to, and a poll would use up the changes.
+    refresh: async () => {
+      if (subscribers.size > 0) await poll()
+    },
+    pause() {
+      paused = true
+    },
+    resume() {
+      paused = false
+    },
     renumber: async () => {
       throw new Invalid("GitHub numbers its issues: two can't share a number, so nothing is renumbered.")
     }
