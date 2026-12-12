@@ -15,6 +15,7 @@ export {
 } from "./config.js"
 export { type GitHubTracker, type GitHubTrackerOptions, githubTracker } from "./github/tracker.js"
 export { type LocalTrackerOptions, localTracker } from "./local/tracker.js"
+export { type Prompt, type PromptRun, renderPrompt, type UnknownPlaceholder } from "./prompts/render.js"
 export {
   type Change,
   Conflict,

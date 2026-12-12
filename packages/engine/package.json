@@ -10,7 +10,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node -e \"require('node:fs').cpSync('src/prompts/defaults', 'dist/prompts/defaults', { recursive: true })\"",
     "typecheck": "tsc -p . --noEmit"
   },
   "dependencies": {

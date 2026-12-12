@@ -1,6 +1,7 @@
 /**
  * The `.specwright/project.yaml` loader. Spec #11 gave it `source`, `base` and `paths.specs`;
- * #21 adds what a build needs (`pr`, `github.repo`, `sandbox`, `build.*`, `agents.<role>`), each
+ * #21 adds what a build needs (`pr`, `github.repo`, `sandbox`, `build.*`, `agents.<role>`) and #32
+ * the knowledge paths its prompts name (`paths.adr`, `paths.glossary`), each
  * defaulting to the brief's value (docs/brief.md §8). Every other key is ignored, so later specs
  * can add theirs.
  */
@@ -11,6 +12,8 @@ import { parse } from "yaml"
 
 export const CONFIG_FILE = join(".specwright", "project.yaml")
 const DEFAULT_SPECS = "specs/"
+const DEFAULT_ADR = "docs/adr/"
+const DEFAULT_GLOSSARY = "GLOSSARY.md"
 
 const PACKAGE_FILE = "package.json"
 
@@ -31,11 +34,15 @@ export interface AgentConfig {
 
 export type AgentRole = "implementer" | "reviewer" | "fixer"
 
-/** The project's config, with `paths.specs` resolved to an absolute path under the root. */
+/**
+ * The project's config, with `paths.specs` resolved to an absolute path under the root. `paths.adr`
+ * and `paths.glossary` stay relative to the root, as written: they are filled into prompts for an
+ * agent working in a worktree of the repo.
+ */
 export interface ProjectConfig {
   readonly source: "local" | "github"
   readonly base: string
-  readonly paths: { readonly specs: string }
+  readonly paths: { readonly specs: string; readonly adr: string; readonly glossary: string }
   /** Where a lane goes when its run ends: a draft PR on `github.repo`, or `pr-body.md` in the run's logs. */
   readonly pr: "github" | "none"
   /** Present whenever `pr` is `github`. */
@@ -68,7 +75,13 @@ const AgentYaml = Schema.optionalKey(
 const ProjectYaml = Schema.Struct({
   source: Schema.Literals(["local", "github"]),
   base: Schema.NonEmptyString,
-  paths: Schema.optionalKey(Schema.Struct({ specs: Schema.optionalKey(Schema.NonEmptyString) })),
+  paths: Schema.optionalKey(
+    Schema.Struct({
+      specs: Schema.optionalKey(Schema.NonEmptyString),
+      adr: Schema.optionalKey(Schema.NonEmptyString),
+      glossary: Schema.optionalKey(Schema.NonEmptyString)
+    })
+  ),
   pr: Schema.optionalKey(Schema.Literals(["github", "none"])),
   github: Schema.optionalKey(Schema.Struct({ repo: Schema.optionalKey(Schema.NonEmptyString) })),
   sandbox: Schema.optionalKey(Schema.Literals(["docker", "podman"])),
@@ -139,7 +152,11 @@ export async function loadProjectConfig(root: string): Promise<ProjectConfig> {
   return {
     source,
     base,
-    paths: { specs: resolve(root, paths?.specs ?? DEFAULT_SPECS) },
+    paths: {
+      specs: resolve(root, paths?.specs ?? DEFAULT_SPECS),
+      adr: paths?.adr ?? DEFAULT_ADR,
+      glossary: paths?.glossary ?? DEFAULT_GLOSSARY
+    },
     pr,
     ...(repo === undefined ? {} : { github: { repo } }),
     sandbox: decoded.success.sandbox ?? "docker",
