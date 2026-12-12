@@ -12,6 +12,7 @@ export {
 } from "./build/engine.js"
 export { containerImages, DEFAULT_DOCKERFILE, effectiveImage, type Image, type Images } from "./build/image.js"
 export type { AgentRequest, AgentResult, ExecResult, OpenSandbox, Sandbox, SandboxSession } from "./build/sandbox.js"
+export { type SandcastleRun, type SandcastleSandboxOptions, sandcastleSandbox } from "./build/sandcastle.js"
 export {
   type AgentConfig,
   type AgentRole,

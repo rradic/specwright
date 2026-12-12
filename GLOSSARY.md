@@ -72,6 +72,10 @@ _Avoid_: schedule, batch plan
 One ticket being built inside a round, in its own sandbox and branch `issue-<n>`.
 _Avoid_: job, agent (a worker uses several agents)
 
+**Sandbox image**:
+The container image every sandbox of a project runs: built from the project's `.specwright/Dockerfile`, else the engine's default, and tagged `specwright-<repo-slug>:<hash of the Dockerfile>`, so editing the Dockerfile means building a new image before the next run.
+_Avoid_: container (one image runs many containers)
+
 **Role**:
 The part an agent plays in a run: implementer, reviewer, fixer, resolver, rechecker or writer. Each role has its own agent and model.
 _Avoid_: step (a step is what a worker is doing), persona

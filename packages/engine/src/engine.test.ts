@@ -1,6 +1,7 @@
 import { access, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import type { RunOptions } from "@ai-hero/sandcastle"
 import { decodeEventLine, type RunEvent } from "@specwright/core"
 import { simpleGit } from "simple-git"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest"
@@ -15,6 +16,9 @@ import {
   githubTracker,
   loadProjectConfig,
   localTracker,
+  type Sandbox,
+  type SandcastleRun,
+  sandcastleSandbox,
   type WorkerOutput
 } from "./index.js"
 
@@ -107,7 +111,7 @@ interface Host {
 async function host(
   root: string,
   agents: Parameters<typeof fakeSandbox>[0] = { implementer },
-  options: { at?: Date; remote?: string; images?: FakeImages } = {}
+  options: { at?: Date; remote?: string; images?: FakeImages; real?: Sandbox } = {}
 ): Promise<Host> {
   const config = await loadProjectConfig(root)
   const tracker = localTracker({ root, specsDir: "specs", base: config.base })
@@ -120,7 +124,7 @@ async function host(
       root,
       config,
       tracker,
-      sandbox,
+      sandbox: options.real ?? sandbox,
       images,
       clock: () => at,
       ...(options.remote === undefined ? {} : { remote: options.remote })
@@ -546,6 +550,30 @@ describe("the engine", () => {
       // Every sandbox of the run opens on that image.
       expect(h.sandbox.opened.map((o) => o.image)).toEqual([tag, tag])
     })
+  })
+
+  test("the container gets the Claude credential and the git identity, never the GitHub token", async () => {
+    const root = await project()
+    const handed: RunOptions[] = []
+    // Sandcastle's run, recorded: the implementer gives no signal, so the ticket fails before any gate.
+    const run: SandcastleRun = async (o) => {
+      handed.push(o)
+      return { iterations: [], stdout: "", commits: [], branch: "issue-2" }
+    }
+    const h = await host(root, { implementer }, { real: sandcastleSandbox({ runtime: "docker", run }) })
+    await h.engine.start(1, { credentials: { claude: "sk-ant-oat01-claude", github: "ghp_github_secret" } })
+    await h.finished
+
+    expect(handed).toHaveLength(1)
+    const o = handed[0] as RunOptions
+    expect({ ...o.sandbox.env, ...o.agent.env }).toEqual({
+      CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-claude",
+      GIT_AUTHOR_NAME: "Ada",
+      GIT_COMMITTER_NAME: "Ada",
+      GIT_AUTHOR_EMAIL: "ada@example.com",
+      GIT_COMMITTER_EMAIL: "ada@example.com"
+    })
+    expect(JSON.stringify(handed)).not.toContain("ghp_github_secret")
   })
 })
 

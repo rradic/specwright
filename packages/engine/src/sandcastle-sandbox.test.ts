@@ -1,0 +1,121 @@
+import { spawn } from "node:child_process"
+import { mkdtemp } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { RunOptions, RunResult } from "@ai-hero/sandcastle"
+import { describe, expect, test } from "vitest"
+import { type SandcastleRun, sandcastleSandbox } from "./index.js"
+
+const IDENTITY = {
+  GIT_AUTHOR_NAME: "Ada",
+  GIT_COMMITTER_NAME: "Ada",
+  GIT_AUTHOR_EMAIL: "ada@example.com",
+  GIT_COMMITTER_EMAIL: "ada@example.com"
+}
+const IMPLEMENTER = { agent: "claude-code", model: "claude-opus-5-5" }
+const result = (stdout: string, completionSignal?: string): RunResult => ({
+  iterations: [],
+  stdout,
+  commits: [],
+  branch: "issue-2",
+  completionSignal
+})
+
+/** The container's environment as sandcastle would build it: the sandbox provider's, then the agent provider's. */
+const containerEnv = (o: RunOptions): Record<string, string> => ({ ...o.sandbox.env, ...o.agent.env })
+
+/** A stand-in for sandcastle's `run`: records the options, then answers with `answer`. */
+function recording(answer: (o: RunOptions) => Promise<RunResult> = async () => result("")) {
+  const calls: RunOptions[] = []
+  const run: SandcastleRun = (o) => {
+    calls.push(o)
+    return answer(o)
+  }
+  return { calls, run }
+}
+
+describe("the sandcastle sandbox", () => {
+  test("an agent runs Claude Code headless on the worktree, its stream forwarded, its signal returned", async () => {
+    const { calls, run } = recording(async (o) => {
+      if (o.logging?.type !== "file") throw new Error("expected file logging")
+      o.logging.onAgentStreamEvent?.({ type: "text", message: "thinking\n", iteration: 1, timestamp: new Date() })
+      o.logging.onAgentStreamEvent?.({ type: "toolCall", name: "Bash", formattedArgs: "pnpm test", iteration: 1, timestamp: new Date() })
+      o.logging.onAgentStreamEvent?.({ type: "raw", line: '{"type":"assistant"}', iteration: 1, timestamp: new Date() })
+      return result("Done. <promise>COMPLETE</promise>", "<promise>COMPLETE</promise>")
+    })
+    const session = await sandcastleSandbox({ runtime: "docker", run }).open({
+      worktree: "/repo/.specwright/worktrees/issue-2",
+      image: "specwright-rivet:bb57c7da220a",
+      env: IDENTITY,
+      claude: "sk-ant-oat01-token"
+    })
+    const chunks: string[] = []
+    const answer = await session.agent({
+      role: "implementer",
+      agent: IMPLEMENTER,
+      prompt: "Build #2.",
+      signals: ["<promise>COMPLETE</promise>", "<promise>BLOCKED</promise>"],
+      onOutput: (c) => chunks.push(c)
+    })
+    await session.close()
+
+    expect(answer).toEqual({ output: "Done. <promise>COMPLETE</promise>", signal: "<promise>COMPLETE</promise>" })
+    expect(chunks).toEqual(["thinking\n", "→ Bash pnpm test\n"])
+    const [o] = calls
+    expect(o).toMatchObject({
+      cwd: "/repo/.specwright/worktrees/issue-2",
+      branchStrategy: { type: "head" },
+      prompt: "Build #2.",
+      completionSignal: ["<promise>COMPLETE</promise>", "<promise>BLOCKED</promise>"]
+    })
+    expect(o?.sandbox.name).toBe("docker")
+    expect(o?.agent.name).toBe("claude-code")
+    expect(o?.agent.buildPrintCommand({ prompt: "x", dangerouslySkipPermissions: true }).command).toMatch(/--model '?claude-opus-5-5'?/)
+  })
+
+  test("podman when the project says so", async () => {
+    const { calls, run } = recording()
+    const session = await sandcastleSandbox({ runtime: "podman", run }).open({ worktree: "/w", image: "i:1", env: IDENTITY, claude: "k" })
+    await session.agent({ role: "fixer", agent: IMPLEMENTER, prompt: "p", signals: [], onOutput: () => {} })
+    expect(calls[0]?.sandbox.name).toBe("podman")
+  })
+
+  test("an OAuth token goes in as CLAUDE_CODE_OAUTH_TOKEN, an API key as ANTHROPIC_API_KEY, with the git identity", async () => {
+    const envFor = async (claude: string) => {
+      const { calls, run } = recording()
+      const session = await sandcastleSandbox({ runtime: "docker", run }).open({ worktree: "/w", image: "i:1", env: IDENTITY, claude })
+      await session.agent({ role: "implementer", agent: IMPLEMENTER, prompt: "p", signals: [], onOutput: () => {} })
+      return containerEnv(calls[0] as RunOptions)
+    }
+    expect(await envFor("sk-ant-oat01-token")).toEqual({ ...IDENTITY, CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-token" })
+    expect(await envFor("sk-ant-api03-key")).toEqual({ ...IDENTITY, ANTHROPIC_API_KEY: "sk-ant-api03-key" })
+  })
+
+  test("exec runs the command in the sandbox and returns its exit code, streaming its lines", async () => {
+    // A sandcastle that runs the provider's print command with sh on the host, raw line by raw line.
+    const { run } = recording(
+      (o) =>
+        new Promise((resolve) => {
+          const { command } = o.agent.buildPrintCommand({ prompt: o.prompt ?? "", dangerouslySkipPermissions: true })
+          const child = spawn("sh", ["-c", command], { cwd: o.cwd })
+          let out = ""
+          child.stdout.on("data", (c: Buffer) => {
+            out += c.toString()
+          })
+          child.on("close", () => {
+            for (const line of out.split("\n").filter(Boolean)) {
+              if (o.logging?.type === "file") o.logging.onAgentStreamEvent?.({ type: "raw", line, iteration: 1, timestamp: new Date() })
+            }
+            resolve(result(""))
+          })
+        })
+    )
+    const worktree = await mkdtemp(join(tmpdir(), "specwright-sandcastle-"))
+    const session = await sandcastleSandbox({ runtime: "docker", run }).open({ worktree, image: "i:1", env: IDENTITY, claude: "k" })
+    const chunks: string[] = []
+    const red = await session.exec("echo one; echo two >&2; exit 3", (c) => chunks.push(c))
+    expect(red).toEqual({ exitCode: 3, stdout: "one\ntwo\n", stderr: "" })
+    expect(chunks.join("")).toBe("one\ntwo\n")
+    expect(await session.exec("test -d .")).toEqual({ exitCode: 0, stdout: "", stderr: "" })
+  })
+})
