@@ -43,8 +43,8 @@ export function unverifiedNotes(commits: readonly LaneCommit[]): Unverified[] {
 
 export interface LoopPartInput {
   readonly spec: { readonly number: number; readonly title: string }
-  /** Every ticket of the spec; the closed ones are listed as merged. */
-  readonly tickets: readonly { readonly number: number; readonly title: string; readonly closed: boolean }[]
+  /** Every ticket of the spec: `merged` ones (merged by this lane, closed) are listed; `Closes` needs all `closed`. */
+  readonly tickets: readonly { readonly number: number; readonly title: string; readonly closed: boolean; readonly merged: boolean }[]
   /** The lane's decisions; the open ones are listed. */
   readonly decisions: readonly Decision[]
   readonly unverified: readonly Unverified[]
@@ -57,8 +57,8 @@ const section = (title: string, lines: readonly string[]) => (lines.length === 0
 /** The loop's part of the PR body, `LOOP_PART` first. */
 export function loopPart(input: LoopPartInput): string {
   const { spec, tickets } = input
-  const merged = tickets.filter((t) => t.closed)
-  const done = tickets.length > 0 && merged.length === tickets.length
+  const merged = tickets.filter((t) => t.merged)
+  const done = tickets.length > 0 && tickets.every((t) => t.closed)
   const decisions = input.decisions
     .filter(isOpen)
     .map((d) => `- ${d.raisedBy === "lane" ? "the lane" : `#${d.raisedBy}`} \`${d.where}\`: ${d.text}\n  Source: ${d.source}`)

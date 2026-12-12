@@ -124,10 +124,10 @@ export async function mergedCommits(root: string, spec: number, runId: string): 
 }
 
 /**
- * Each ticket's last `worker.*` event over every run of the spec's lane, runs in the order they
- * started (their ids sort by time); a run's events in the order it wrote them.
+ * The tickets whose last `worker.*` event over every run of the spec's lane is a merge, each with its
+ * merge commit; runs in the order they started (their ids sort by time), a run's events in the order it wrote them.
  */
-export async function lastWorkerEvents(root: string, spec: number): Promise<Map<number, RunEvent>> {
+export async function lastMerges(root: string, spec: number): Promise<Map<number, string>> {
   const dir = specLogDir(root, spec)
   const runs = (await readdir(dir, { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory()).map((d) => d.name)
   const last = new Map<number, RunEvent>()
@@ -138,7 +138,9 @@ export async function lastWorkerEvents(root: string, spec: number): Promise<Map<
       if (decoded.ok && decoded.event.kind.startsWith("worker.") && "ticket" in decoded.event) last.set(decoded.event.ticket, decoded.event)
     }
   }
-  return last
+  const merges = new Map<number, string>()
+  for (const [ticket, event] of last) if (event.kind === "worker.merged") merges.set(ticket, event.commit)
+  return merges
 }
 
 /**

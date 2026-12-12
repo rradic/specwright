@@ -64,7 +64,7 @@ import {
   acquireLock,
   closeDeadLog,
   ignoreRunFiles,
-  lastWorkerEvents,
+  lastMerges,
   liveLock,
   mergedCommits,
   type RunLock,
@@ -760,22 +760,18 @@ export function createEngine(options: EngineOptions): Engine {
   }
 
   /**
-   * With `pr: github`, the tickets an earlier run merged and gated but never closed, because its push
-   * failed or it died first: the lane is pushed, then each is commented on and closed. A ticket counts
+   * The tickets an earlier run merged and gated but never closed, because its push or close failed or it
+   * died first: with `pr: github` the lane is pushed, then each is commented on and closed. A ticket counts
    * when it is still open and its last worker event, over every earlier run, is `worker.merged`.
    */
   const closeUnpublished = async (r: Run, laneTree: string) => {
-    if (!r.remote) return
-    const last = await lastWorkerEvents(root, r.spec)
+    const last = await lastMerges(root, r.spec)
     const { value: tickets } = await tracker.tickets(r.spec)
     const done = await tracker.done(r.spec)
-    const left = tickets.filter((t) => !done.has(t.number) && last.get(t.number)?.kind === "worker.merged")
+    const left = tickets.filter((t) => !done.has(t.number) && last.has(t.number))
     if (left.length === 0) return
     await pushLane(r, laneTree)
-    for (const t of left) {
-      const merged = last.get(t.number)
-      await closeMerged(r, t.number, laneTree, merged?.kind === "worker.merged" ? merged.commit : "")
-    }
+    for (const t of left) await closeMerged(r, t.number, laneTree, last.get(t.number) ?? "")
   }
 
   /**
@@ -791,15 +787,19 @@ export function createEngine(options: EngineOptions): Engine {
       readDecisions(root, r.spec)
     ])
     const open = r.pulls ? await r.pulls.open(r.lane) : undefined
-    if (open === undefined && !tickets.some((t) => done.has(t.number))) return
-    const log = await new Git(laneTree).raw(["log", "--no-merges", "--format=%h%x1f%s%x1f%B%x1e", `${at.base}..HEAD`])
+    // The tickets this lane merged, from its `Merge issue-<n> into <lane>` commits, and still closed (a reverted merge is not).
+    const laneGit = new Git(laneTree)
+    const subjects = await laneGit.raw(["log", "--first-parent", "--merges", "--format=%s"])
+    const merged = new Set([...subjects.matchAll(/^Merge issue-(\d+) into /gm)].map((m) => Number(m[1])).filter((n) => done.has(n)))
+    if (open === undefined && merged.size === 0) return
+    const log = await laneGit.raw(["log", "--no-merges", "--format=%h%x1f%s%x1f%B%x1e", `${at.base}..HEAD`])
     const commits: LaneCommit[] = log.split("\x1e").flatMap((entry) => {
       const [hash, subject, body] = entry.trim().split("\x1f")
       return hash ? [{ hash, subject: subject ?? "", body: body ?? "" }] : []
     })
     const part = loopPart({
       spec: { number: r.spec, title: specItem.ticket.title },
-      tickets: tickets.map((t) => ({ number: t.number, title: t.title, closed: done.has(t.number) })),
+      tickets: tickets.map((t) => ({ number: t.number, title: t.title, closed: done.has(t.number), merged: merged.has(t.number) })),
       decisions,
       unverified: unverifiedNotes(commits),
       laneEndRed: at.laneEndRed
@@ -808,7 +808,6 @@ export function createEngine(options: EngineOptions): Engine {
       await writeFile(join(r.logDir, "pr-body.md"), part)
       return
     }
-    await pushLane(r, laneTree)
     if (open) await r.pulls.update(open.number, withLoopPart(open.body, part))
     else await r.pulls.create({ title: specItem.ticket.title, head: r.lane, base: config.base, body: part })
   }

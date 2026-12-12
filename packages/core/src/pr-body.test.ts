@@ -26,8 +26,9 @@ describe("loopPart", () => {
   const base = {
     spec: { number: 1, title: "Ticket graph" },
     tickets: [
-      { number: 2, title: "Read the DAG", closed: true },
-      { number: 3, title: "Draw it", closed: false }
+      { number: 2, title: "Read the DAG", closed: true, merged: true },
+      { number: 3, title: "Draw it", closed: false, merged: false },
+      { number: 4, title: "Dropped by hand", closed: true, merged: false }
     ],
     decisions: [open, closed],
     unverified: [{ commit: "abc1234", subject: "Add hello (#2)", notes: ["304 costs no quota"] }],
@@ -62,7 +63,7 @@ describe("loopPart", () => {
   test("closes the spec once every ticket is closed, and opens with a warning when the lane-end gate stayed red", () => {
     const all = loopPart({
       ...base,
-      tickets: base.tickets.map((t) => ({ ...t, closed: true })),
+      tickets: base.tickets.map((t) => ({ ...t, closed: true, merged: true })),
       decisions: [],
       unverified: [],
       laneEndRed: true
