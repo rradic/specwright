@@ -328,7 +328,9 @@ export function localTracker(options: LocalTrackerOptions): Tracker {
     await save(root, item.path, next)
     if (!target) return
     try {
-      await simpleGit(root).add(item.path).commit(`${verb} #${number}: ${item.file.title}`, [item.path])
+      const subject = `${verb} #${number}: ${item.file.title}`
+      const message = target.run === undefined ? subject : [subject, `Specwright-Run: ${target.run}`]
+      await simpleGit(root).add(item.path).commit(message, [item.path])
     } catch (e) {
       throw new Unavailable(`Can't commit ${item.path} in ${root}: ${why(e)}`)
     }
