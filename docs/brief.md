@@ -199,8 +199,8 @@ Touches are checked when tickets are written or edited, as warnings, never block
 ## 10. Delivery
 
 - **v0.1**: `core` + reduced `engine` (both trackers, priority, dry-run, events), tested headless.
-- **v0.2**: Electron shell, project picker, onboarding, Graph, Build screen driving the engine.
-- **v0.3**: Chat (Agent SDK), artifacts and diff, terminal, Kanban with lane and PR.
+- **v0.2**: Electron shell, project picker, onboarding.
+- **v0.3**: Build screen driving the engine, Chat (Agent SDK), artifacts and diff, terminal; then Graph and Kanban with lane and PR.
 - **v0.4**: Library, Sessions, command palette, UML; the engine's left-out parts, toward SchInternal parity.
 
 ## 11. Open
