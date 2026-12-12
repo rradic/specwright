@@ -8,14 +8,17 @@
  * (https://docs.github.com/en/rest/issues/sub-issues), blocked-by
  * (https://docs.github.com/en/rest/issues/issue-dependencies), matching refs
  * (https://docs.github.com/en/rest/git/refs#list-matching-references), compare
- * (https://docs.github.com/en/rest/commits/commits#compare-two-commits), and the writes: comments
+ * (https://docs.github.com/en/rest/commits/commits#compare-two-commits), the repo's issue list with
+ * `since` (https://docs.github.com/en/rest/issues/issues#list-repository-issues), and the writes: comments
  * (https://docs.github.com/en/rest/issues/comments#create-an-issue-comment), labels
  * (https://docs.github.com/en/rest/issues/labels#set-labels-for-an-issue), updating an issue
  * (https://docs.github.com/en/rest/issues/issues#update-an-issue), assignees
  * (https://docs.github.com/en/rest/issues/assignees), the token's user
  * (https://docs.github.com/en/rest/users/users#get-the-authenticated-user) and pull requests by
  * head (https://docs.github.com/en/rest/pulls/pulls#list-pull-requests); conditional requests
- * (https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests-if-appropriate).
+ * (https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests-if-appropriate)
+ * and rate-limit answers
+ * (https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#exceeding-the-rate-limit).
  */
 import { createHash } from "node:crypto"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
@@ -61,6 +64,13 @@ export interface FakeRequest {
   readonly status: number
 }
 
+/** One canned answer: a status, its headers and a JSON body. */
+export interface FakeAnswer {
+  readonly status: number
+  readonly headers?: Readonly<Record<string, string>>
+  readonly body?: unknown
+}
+
 export interface FakeGitHub {
   /** The API root to hand the tracker as `apiUrl`. */
   readonly url: string
@@ -74,6 +84,8 @@ export interface FakeGitHub {
   readonly requests: FakeRequest[]
   /** While set, every request is answered with this status and no body. */
   failWith: number | undefined
+  /** Answers given, in order, to the next requests instead of the real ones (a rate limit, say). */
+  readonly queued: FakeAnswer[]
   issue(number: number, repo?: string): FakeIssue
   add(issue: Partial<FakeIssue> & Pick<FakeIssue, "number" | "title">): FakeIssue
   /** Replaces every issue and branch with the contract suite's seed. */
@@ -130,6 +142,11 @@ export async function fakeGitHub(repo = "acme/widgets"): Promise<FakeGitHub> {
 
   function answer(req: IncomingMessage, res: ServerResponse, body: Record<string, unknown> | undefined): number {
     if (fake.failWith !== undefined) return send(res, fake.failWith, undefined)
+    const canned = fake.queued.shift()
+    if (canned) {
+      for (const [name, value] of Object.entries(canned.headers ?? {})) res.setHeader(name, value)
+      return send(res, canned.status, canned.body === undefined ? undefined : JSON.stringify(canned.body))
+    }
     const at = new URL(req.url ?? "/", url)
     const respond = (out: unknown) => sendJson(req, res, out)
     if (req.method === "GET" && at.pathname === "/user") return respond({ login: fake.login })
@@ -139,6 +156,23 @@ export async function fakeGitHub(repo = "acme/widgets"): Promise<FakeGitHub> {
     if (req.method !== "GET") return write(req.method ?? "", rest, body ?? {}, res)
     const page = (all: unknown[]) => paged(req, res, at, all)
 
+    if (rest === "issues") {
+      // Open and closed issues and pull requests updated at or after `since`, oldest change first.
+      const since = at.searchParams.get("since") ?? ""
+      if (
+        at.searchParams.get("state") !== "all" ||
+        at.searchParams.get("sort") !== "updated" ||
+        at.searchParams.get("direction") !== "asc"
+      ) {
+        return send(res, 422, JSON.stringify({ message: "The fake answers only state=all&sort=updated&direction=asc." }))
+      }
+      return page(
+        [...issues.values()]
+          .filter((i) => i.repo === repo && i.updatedAt >= since)
+          .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.number - b.number)
+          .map(json)
+      )
+    }
     let m = /^issues\/(\d+)$/.exec(rest)
     if (m) {
       const found = issues.get(key(repo, Number(m[1])))
@@ -273,6 +307,7 @@ export async function fakeGitHub(repo = "acme/widgets"): Promise<FakeGitHub> {
     login: "ada",
     requests,
     failWith: undefined,
+    queued: [],
     issue(number, r = repo) {
       const found = issues.get(key(r, number))
       if (!found) throw new Error(`The fake has no ${key(r, number)}.`)
@@ -298,6 +333,7 @@ export async function fakeGitHub(repo = "acme/widgets"): Promise<FakeGitHub> {
       issues.clear()
       branches.clear()
       pulls.length = 0
+      fake.queued.length = 0
       for (const item of items) {
         fake.add({
           number: item.number,

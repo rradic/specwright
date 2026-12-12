@@ -55,10 +55,12 @@ export interface WriteTarget {
 
 /** What `subscribe` reports changed outside the IDE. */
 export interface Change {
-  /** Something under the specs folder changed. */
+  /** A spec or ticket changed: local, something under the specs folder; GitHub, an issue. */
   readonly files: boolean
-  /** A local branch or `HEAD` moved. */
+  /** A local branch or `HEAD` moved (local only). */
   readonly refs: boolean
+  /** The numbers of the issues that changed, in number order (GitHub; the local source can't tell, so leaves it out). */
+  readonly items?: readonly number[]
 }
 
 export interface Tracker {
