@@ -3,9 +3,10 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { decodeEventLine, type RunEvent } from "@specwright/core"
 import { simpleGit } from "simple-git"
-import { afterAll, beforeAll, describe, expect, test } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest"
 import { type FakeAgent, fakeSandbox } from "./build/sandbox.fake.js"
-import { type Credentials, createEngine, type Engine, loadProjectConfig, localTracker, type WorkerOutput } from "./index.js"
+import { type FakeGitHub, fakeGitHub } from "./github/server.fake.js"
+import { type Credentials, createEngine, type Engine, githubTracker, loadProjectConfig, localTracker, type WorkerOutput } from "./index.js"
 
 const SPEC = `---
 id: 1
@@ -88,10 +89,14 @@ interface Host {
 }
 
 /** The headless test host: an engine over the local tracker and the fake sandbox, collecting both streams. */
-async function host(root: string, agents: Parameters<typeof fakeSandbox>[0] = { implementer }): Promise<Host> {
+async function host(root: string, agents: Parameters<typeof fakeSandbox>[0] = { implementer }, at = AT): Promise<Host> {
   const config = await loadProjectConfig(root)
   const tracker = localTracker({ root, specsDir: "specs", base: config.base })
-  const engine = createEngine({ root, config, tracker, sandbox: fakeSandbox(agents), clock: () => AT })
+  return hostOver(root, createEngine({ root, config, tracker, sandbox: fakeSandbox(agents), clock: () => at }))
+}
+
+/** Collects an engine's two streams. */
+function hostOver(root: string, engine: Engine): Host {
   const events: RunEvent[] = []
   const output: WorkerOutput[] = []
   const finished = new Promise<RunEvent[]>((resolve) => {
@@ -228,9 +233,10 @@ describe("the engine", () => {
     const kinds = events.map((e) => e.kind)
     expect(kinds).toContain("worker.failed")
     expect(kinds).not.toContain("worker.merged")
-    // The merge stays in history, followed by its revert: hello.txt is gone from the lane's tip.
+    // The merge stays in history, followed by its revert and the failure's comment: hello.txt is gone from the lane's tip.
     const subjects = (await git(root, ["log", "--first-parent", "--format=%s", `main..${LANE}`])).trim().split("\n")
-    expect(subjects[0]).toMatch(/^Revert "?Merge issue-2|^Revert merge of issue-2/)
+    expect(subjects[0]).toBe("Log on #2: Read the DAG")
+    expect(subjects[1]).toMatch(/^Revert "?Merge issue-2|^Revert merge of issue-2/)
     expect(subjects.some((s) => s.startsWith("Merge issue-2"))).toBe(true)
     expect(await git(root, ["ls-tree", "--name-only", LANE])).not.toContain("hello.txt")
   })
@@ -285,5 +291,247 @@ describe("the engine", () => {
         process.env.HOME = home
       }
     })
+  })
+})
+
+/** A local ticket of spec #1, ready for an agent, touching `touches`. */
+const ticket = (n: number, touches: string) => ({
+  [`specs/0001-ticket-graph/tickets/${String(n).padStart(4, "0")}-t${n}.md`]: `---
+id: ${n}
+title: "T${n}"
+parent: 1
+status: open
+labels: [ticket, ready-for-agent]
+blocked_by: []
+---
+
+## What to build
+
+File ${n}.
+
+## Touches
+
+- \`${touches}\`
+`
+})
+
+/** Any gate passes: these tests are about rounds and failures, not gates. */
+const GREEN = (more = "") => `source: local\nbase: main\npr: none\nbuild:\n  gates:\n    merge: ["true"]\n${more}`
+
+/** The ticket number the implementer's prompt is about, from its branch `issue-<n>`. */
+const numberIn = (prompt: string) => Number(/issue-(\d+)/.exec(prompt)?.[1])
+
+/** Each implementer commits `file-<n>.txt` for its own ticket. */
+const perTicket: FakeAgent = async ({ prompt, exec }) => {
+  const n = numberIn(prompt)
+  await exec(`echo ${n} > file-${n}.txt && git add file-${n}.txt && git commit -q -m 'Add file ${n} (#${n})'`)
+  return "<promise>COMPLETE</promise>"
+}
+
+/** A second run's start, a minute after the first's. */
+const LATER = new Date("2026-12-12T10:31:00Z")
+
+const rounds = (events: RunEvent[]) => events.flatMap((e) => (e.kind === "round.start" ? [e.tickets] : []))
+/** The ticket's file as the lane has it, `## Log` included. */
+const onLane = (root: string, path: string) => git(root, ["show", `${LANE}:${path}`])
+
+describe("rounds", () => {
+  test("disjoint Touches share a round, a shared key waits for the next; then nothing is ready", async () => {
+    // #2 and #4 both touch `graph`; #3 touches `ui`.
+    const root = await project({ ...ticket(3, "ui"), ...ticket(4, "graph") }, GREEN())
+    // #2 and #3 each wait (up to 2 s) for the other to be running too: side by side, they see two.
+    let inFlight = 0
+    let most = 0
+    let arrived = () => {}
+    const implementer: FakeAgent = async (turn) => {
+      most = Math.max(most, ++inFlight)
+      if (inFlight < 2 && numberIn(turn.prompt) !== 4) {
+        await new Promise<void>((r) => {
+          arrived = r
+          setTimeout(r, 2000)
+        })
+      } else arrived()
+      inFlight--
+      return perTicket(turn)
+    }
+    const h = await host(root, { implementer })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    const events = await h.finished
+
+    expect(rounds(events)).toEqual([[2, 3], [4]])
+    expect(most).toBe(2)
+    expect(
+      events
+        .filter((e) => e.kind === "worker.merged")
+        .map((e) => (e as { ticket: number }).ticket)
+        .sort()
+    ).toEqual([2, 3, 4])
+    expect(await git(root, ["ls-tree", "--name-only", LANE])).toMatch(/file-2\.txt[\s\S]*file-3\.txt[\s\S]*file-4\.txt/)
+    expect(events.at(-1)).toMatchObject({ kind: "run.finish", reason: "done" })
+  })
+
+  test("the round cap ends the run as round-cap while a ticket is still ready", async () => {
+    const root = await project(ticket(4, "graph"), GREEN("  max_rounds: 1\n"))
+    const h = await host(root, { implementer: perTicket })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    const events = await h.finished
+    expect(rounds(events)).toEqual([[2]])
+    expect(events.at(-1)).toMatchObject({ kind: "run.finish", reason: "round-cap" })
+  })
+
+  test("the round cap reached with nothing left reads as done", async () => {
+    const root = await project({}, GREEN("  max_rounds: 1\n"))
+    const h = await host(root, { implementer: perTicket })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    expect((await h.finished).at(-1)).toMatchObject({ kind: "run.finish", reason: "done" })
+  })
+})
+
+describe("failures and resume", () => {
+  const TICKET_FILE = "specs/0001-ticket-graph/tickets/0002-read-the-dag.md"
+  /** Commits a start on `wip.txt`, then gives up with a reason. */
+  const blocked: FakeAgent = async ({ exec }) => {
+    await exec("echo wip > wip.txt && git add wip.txt && git commit -q -m 'Start (#2)'")
+    return "Halfway. <promise>BLOCKED</promise> The ADR and the spec disagree on the lane name."
+  }
+
+  test("BLOCKED fails the ticket with the implementer's reason; the branch survives and the next run continues from it", async () => {
+    const root = await project({}, GREEN())
+    const first = await host(root, { implementer: blocked })
+    await first.engine.start(1, { credentials: CREDENTIALS })
+    const events = await first.finished
+
+    expect(events.find((e) => e.kind === "worker.failed")).toMatchObject({
+      ticket: 2,
+      reason: expect.stringContaining("The ADR and the spec disagree on the lane name.")
+    })
+    // Not dispatched again in the same run: one round, then nothing is ready.
+    expect(rounds(events)).toEqual([[2]])
+    expect(events.at(-1)).toMatchObject({ kind: "run.finish", reason: "nothing-ready" })
+    // The comment is on the lane's copy of the ticket, which stays open and ready-for-agent.
+    const lane = await onLane(root, TICKET_FILE)
+    expect(lane).toContain("The ADR and the spec disagree on the lane name.")
+    expect(lane).toContain("status: open")
+    expect(lane).toContain("ready-for-agent")
+    expect(await git(root, ["log", "-1", "--format=%s", "issue-2"])).toBe("Start (#2)\n")
+
+    // A second run, a minute later, resumes from issue-2: the implementer finds wip.txt there.
+    let found = false
+    const resumed: FakeAgent = async (turn) => {
+      found = await exists(join(turn.worktree, "wip.txt"))
+      return implementer(turn)
+    }
+    const second = await host(root, { implementer: resumed }, LATER)
+    await second.engine.start(1, { credentials: CREDENTIALS })
+    const again = await second.finished
+    expect(found).toBe(true)
+    expect(again.at(-1)).toMatchObject({ kind: "run.finish", reason: "done" })
+    expect(await git(root, ["ls-tree", "--name-only", LANE])).toContain("wip.txt")
+  })
+
+  test("no commits fails the ticket with a comment saying so", async () => {
+    const root = await project({}, GREEN())
+    const h = await host(root, { implementer: async () => "<promise>COMPLETE</promise>" })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    const events = await h.finished
+    expect(events.find((e) => e.kind === "worker.failed")).toMatchObject({ reason: expect.stringMatching(/no commits/) })
+    expect(await onLane(root, TICKET_FILE)).toMatch(/no commits/)
+  })
+
+  test("startOver deletes issue-<n>, and the next run cuts it fresh from the lane tip", async () => {
+    const root = await project({}, GREEN())
+    const first = await host(root, { implementer: blocked })
+    await first.engine.start(1, { credentials: CREDENTIALS })
+    await first.finished
+    const laneTip = (await git(root, ["rev-parse", LANE])).trim()
+
+    await first.engine.startOver(2)
+    expect(await git(root, ["branch", "--list", "issue-2"])).toBe("")
+
+    let base = ""
+    let wip = true
+    const fresh: FakeAgent = async (turn) => {
+      wip = await exists(join(turn.worktree, "wip.txt"))
+      base = (await turn.exec("git rev-parse HEAD")).stdout.trim()
+      return implementer(turn)
+    }
+    const second = await host(root, { implementer: fresh }, LATER)
+    await second.engine.start(1, { credentials: CREDENTIALS })
+    await second.finished
+    expect(wip).toBe(false)
+    expect(base).toBe(laneTip)
+  })
+
+  test("retry puts a failed ticket back in the live run, continuing from its branch", async () => {
+    const root = await project({}, GREEN())
+    let turns = 0
+    let resumed = false
+    let h: Host | undefined
+    const agent: FakeAgent = async (turn) => {
+      turns++
+      if (turns === 1) {
+        const out = await blocked(turn)
+        // Retried while the run is still live: once the failure lands, the next round takes #2 again.
+        h?.engine.subscribe((e) => {
+          if (e.kind === "worker.failed") void h?.engine.retry(2)
+        })
+        return out
+      }
+      resumed = await exists(join(turn.worktree, "wip.txt"))
+      return implementer(turn)
+    }
+    h = await host(root, { implementer: agent })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    const events = await h.finished
+    expect(rounds(events)).toEqual([[2], [2]])
+    expect(resumed).toBe(true)
+    expect(events.at(-1)).toMatchObject({ kind: "run.finish", reason: "done" })
+  })
+})
+
+describe("ownership on the GitHub tracker", () => {
+  let fake: FakeGitHub
+  beforeEach(async () => {
+    fake = await fakeGitHub("acme/widgets")
+    fake.login = "ada"
+  })
+  afterEach(() => fake.close())
+
+  const body = (touches: string) => `## What to build\n\nA file.\n\n## Touches\n\n- \`${touches}\`\n`
+  const seed = (specOwner: string[] = []) => {
+    fake.add({ number: 1, title: "Spec: Ticket graph", labels: ["spec"], assignees: specOwner, body: "## Problem\n\nNone.\n" })
+    // #2 is Grace's; #3 is nobody's.
+    fake.add({ number: 2, title: "Theirs", labels: ["ticket", "ready-for-agent"], assignees: ["grace"], parent: 1, body: body("a") })
+    fake.add({ number: 3, title: "Unowned", labels: ["ticket", "ready-for-agent"], parent: 1, body: body("b") })
+  }
+  const githubHost = async () => {
+    // The issues live on the fake server; the repo only holds the code and the lane.
+    const root = await project({}, GREEN())
+    const config = await loadProjectConfig(root)
+    const tracker = githubTracker({ repo: "acme/widgets", token: "t0ken", base: "main", apiUrl: fake.url })
+    return hostOver(root, createEngine({ root, config, tracker, sandbox: fakeSandbox({ implementer: perTicket }), clock: () => AT }))
+  }
+
+  test("another's ticket is skipped and an unowned one is claimed and built", async () => {
+    seed()
+    const h = await githubHost()
+    expect(await h.engine.start(1, { credentials: CREDENTIALS })).toMatchObject({ ok: true })
+    const events = await h.finished
+
+    expect(rounds(events)).toEqual([[3]])
+    expect(fake.issue(3).assignees).toEqual(["ada"])
+    expect(fake.issue(3).state).toBe("closed")
+    expect(fake.issue(2).assignees).toEqual(["grace"])
+    expect(fake.issue(2).state).toBe("open")
+    expect(events.at(-1)).toMatchObject({ kind: "run.finish", reason: "nothing-ready" })
+  })
+
+  test("a spec owned by someone else refuses the run", async () => {
+    seed(["grace"])
+    const h = await githubHost()
+    const started = await h.engine.start(1, { credentials: CREDENTIALS })
+    expect(started).toEqual({ ok: false, reason: expect.stringMatching(/owned by grace/) })
+    expect(h.events).toEqual([])
+    expect(fake.issue(3).assignees).toEqual([])
   })
 })

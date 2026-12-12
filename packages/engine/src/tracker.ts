@@ -84,6 +84,8 @@ export interface Tracker {
   /** `Conflict` when the item changed since the read that gave `hash`. */
   editBody(number: number, body: string, hash: string): Promise<void>
 
+  /** Who `claim` assigns: the token's user on GitHub; `undefined` on the local source, where nothing is owned. */
+  me(): Promise<string | undefined>
   claim(number: number): Promise<void>
   release(number: number): Promise<void>
   /** Whether the spec's lane is already in the base branch: its tip is an ancestor of it, or (GitHub) its pull request was merged; no lane is `false`. */
