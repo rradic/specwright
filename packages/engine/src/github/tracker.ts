@@ -157,8 +157,8 @@ export function githubTracker(options: GitHubTrackerOptions): Tracker {
 
   /** The spec's lane, `spec-<n>-<slug>` (ADR 0002); `Invalid` when two branches match. */
   async function lane(spec: number): Promise<string | undefined> {
-    const refs = ((await api.get(`${path}/git/matching-refs/heads/spec-${spec}-`)) ?? []) as unknown[]
-    const names = (Array.isArray(refs) ? refs : []).flatMap((r) => {
+    const refs = (await api.list(`${path}/git/matching-refs/heads/spec-${spec}-`)) ?? []
+    const names = refs.flatMap((r) => {
       const ref = record(r).ref
       return typeof ref === "string" ? [ref.replace(/^refs\/heads\//, "")] : []
     })
@@ -206,7 +206,7 @@ export function githubTracker(options: GitHubTrackerOptions): Tracker {
         const ticket = read.value.find((t) => t.number === number)
         if (ticket) return { value: asItem(found, ticket), diagnostics: read.diagnostics.filter((d) => d.item === number) }
       }
-      const { value, diagnostics } = await ticketOf(found, spec?.number)
+      const { value, diagnostics } = await ticketOf(found, spec && isSpec(spec) ? spec.number : undefined)
       return { value: asItem(found, value), diagnostics }
     },
     async done(spec) {
