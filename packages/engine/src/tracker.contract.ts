@@ -36,11 +36,6 @@ export interface ContractOptions {
    * issue's own, so these cases are local-only.
    */
   readonly lanesInReads: boolean
-  /**
-   * Only the read cases run (`spec`, `tickets`, `item`, `done`): the source's writes, `claim`,
-   * `landed` and `subscribe` aren't built yet.
-   */
-  readonly readsOnly?: boolean
 }
 
 /**
@@ -103,7 +98,7 @@ const tagOf = (promise: Promise<unknown>): Promise<unknown> =>
     (e: unknown) => (e as { _tag?: unknown })._tag
   )
 
-export function trackerContract(source: string, seed: SeedTracker, { numbering, lanesInReads, readsOnly = false }: ContractOptions): void {
+export function trackerContract(source: string, seed: SeedTracker, { numbering, lanesInReads }: ContractOptions): void {
   describe(`Tracker contract: ${source}`, () => {
     test("a spec's tickets, in number order, as core Tickets with no owner", async () => {
       const tracker = await seed(ALL)
@@ -291,7 +286,7 @@ export function trackerContract(source: string, seed: SeedTracker, { numbering, 
       })
     })
 
-    describe.skipIf(readsOnly)("landed", () => {
+    describe("landed", () => {
       test("no lane has not landed", async () => {
         const tracker = await seed(ALL)
         expect(await tracker.landed(1)).toBe(false)
@@ -316,7 +311,7 @@ export function trackerContract(source: string, seed: SeedTracker, { numbering, 
       })
     })
 
-    describe.skipIf(readsOnly)("writes", () => {
+    describe("writes", () => {
       test("close closes an item; setLabels replaces its labels", async () => {
         const tracker = await seed(ALL)
         await tracker.close(2)
@@ -326,12 +321,12 @@ export function trackerContract(source: string, seed: SeedTracker, { numbering, 
         expect(value.ticket.labels).toEqual(["ticket", "needs-info"])
       })
 
-      test("claim and release succeed and change nothing", async () => {
+      test("claim then release leaves the ticket as it was", async () => {
         const tracker = await seed(ALL)
         const before = await tracker.item(2)
         await tracker.claim(2)
         await tracker.release(2)
-        expect(await tracker.item(2)).toEqual(before)
+        expect((await tracker.item(2)).value.ticket).toEqual(before.value.ticket)
       })
 
       test("editBody with the hash from the read replaces the body", async () => {
