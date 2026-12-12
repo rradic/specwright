@@ -8,7 +8,13 @@
  * (https://docs.github.com/en/rest/issues/sub-issues), blocked-by
  * (https://docs.github.com/en/rest/issues/issue-dependencies), matching refs
  * (https://docs.github.com/en/rest/git/refs#list-matching-references), compare
- * (https://docs.github.com/en/rest/commits/commits#compare-two-commits) and conditional requests
+ * (https://docs.github.com/en/rest/commits/commits#compare-two-commits), and the writes: comments
+ * (https://docs.github.com/en/rest/issues/comments#create-an-issue-comment), labels
+ * (https://docs.github.com/en/rest/issues/labels#set-labels-for-an-issue), updating an issue
+ * (https://docs.github.com/en/rest/issues/issues#update-an-issue), assignees
+ * (https://docs.github.com/en/rest/issues/assignees), the token's user
+ * (https://docs.github.com/en/rest/users/users#get-the-authenticated-user) and pull requests by
+ * head (https://docs.github.com/en/rest/pulls/pulls#list-pull-requests); conditional requests
  * (https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests-if-appropriate).
  */
 import { createHash } from "node:crypto"
@@ -23,13 +29,22 @@ export interface FakeIssue {
   title: string
   state: "open" | "closed"
   labels: string[]
-  assignee: string | undefined
+  /** Every assignee; the first is the issue's `assignee`. */
+  assignees: string[]
   body: string | null
   updatedAt: string
   /** The parent issue's number, in the same repo. */
   parent: number | undefined
   blockedBy: { readonly repo: string; readonly number: number }[]
   pullRequest?: boolean
+  /** The comments' bodies, oldest first. */
+  comments: string[]
+}
+
+export interface FakePull {
+  /** The head branch, in the repo itself. */
+  readonly head: string
+  merged: boolean
 }
 
 export interface FakeBranch {
@@ -53,6 +68,9 @@ export interface FakeGitHub {
   /** Every issue, keyed `owner/name#number`. */
   readonly issues: Map<string, FakeIssue>
   readonly branches: Map<string, FakeBranch>
+  readonly pulls: FakePull[]
+  /** The login `GET /user` names: the token's user. */
+  login: string
   readonly requests: FakeRequest[]
   /** While set, every request is answered with this status and no body. */
   failWith: number | undefined
@@ -69,18 +87,28 @@ const PER_PAGE_MAX = 100
 export async function fakeGitHub(repo = "acme/widgets"): Promise<FakeGitHub> {
   const issues = new Map<string, FakeIssue>()
   const branches = new Map<string, FakeBranch>()
+  const pulls: FakePull[] = []
   const requests: FakeRequest[] = []
   let clock = Date.parse("2026-12-01T10:00:00Z")
   const key = (r: string, n: number) => `${r}#${n}`
+  const stamp = () => {
+    clock += 60_000
+    return new Date(clock).toISOString().replace(/\.\d+Z$/, "Z")
+  }
 
   const server = createServer((req, res) => {
-    const status = answer(req, res)
-    requests.push({
-      method: req.method ?? "GET",
-      path: req.url ?? "",
-      ifNoneMatch: req.headers["if-none-match"],
-      authorization: req.headers.authorization,
-      status
+    const chunks: Buffer[] = []
+    req.on("data", (c: Buffer) => chunks.push(c))
+    req.on("end", () => {
+      const text = Buffer.concat(chunks).toString("utf8")
+      const status = answer(req, res, text === "" ? undefined : record(JSON.parse(text)))
+      requests.push({
+        method: req.method ?? "GET",
+        path: req.url ?? "",
+        ifNoneMatch: req.headers["if-none-match"],
+        authorization: req.headers.authorization,
+        status
+      })
     })
   })
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
@@ -93,20 +121,22 @@ export async function fakeGitHub(repo = "acme/widgets"): Promise<FakeGitHub> {
     title: i.title,
     state: i.state,
     labels: i.labels.map((name) => ({ name })),
-    assignee: i.assignee === undefined ? null : { login: i.assignee },
-    assignees: i.assignee === undefined ? [] : [{ login: i.assignee }],
+    assignee: i.assignees[0] === undefined ? null : { login: i.assignees[0] },
+    assignees: i.assignees.map((login) => ({ login })),
     body: i.body,
     updated_at: i.updatedAt,
     ...(i.pullRequest ? { pull_request: { url: `${url}/repos/${i.repo}/pulls/${i.number}` } } : {})
   })
 
-  function answer(req: IncomingMessage, res: ServerResponse): number {
+  function answer(req: IncomingMessage, res: ServerResponse, body: Record<string, unknown> | undefined): number {
     if (fake.failWith !== undefined) return send(res, fake.failWith, undefined)
     const at = new URL(req.url ?? "/", url)
+    const respond = (out: unknown) => sendJson(req, res, out)
+    if (req.method === "GET" && at.pathname === "/user") return respond({ login: fake.login })
     const prefix = `/repos/${repo}/`
-    if (req.method !== "GET" || !at.pathname.startsWith(prefix)) return notFound(res)
+    if (!at.pathname.startsWith(prefix)) return notFound(res)
     const rest = decodeURIComponent(at.pathname.slice(prefix.length))
-    const respond = (body: unknown) => sendJson(req, res, body)
+    if (req.method !== "GET") return write(req.method ?? "", rest, body ?? {}, res)
     const page = (all: unknown[]) => paged(req, res, at, all)
 
     let m = /^issues\/(\d+)$/.exec(rest)
@@ -147,6 +177,16 @@ export async function fakeGitHub(repo = "acme/widgets"): Promise<FakeGitHub> {
           .map((b) => ({ ref: `refs/heads/${b}`, object: { sha: sha(b), type: "commit" } }))
       )
     }
+    if (rest === "pulls") {
+      // `head` is `owner:branch`; `state=all` lists closed and merged pulls too.
+      const head = at.searchParams.get("head")
+      const all = at.searchParams.get("state") === "all"
+      return page(
+        pulls
+          .filter((p) => `${repo.split("/")[0]}:${p.head}` === head && (all || !p.merged))
+          .map((p) => ({ head: { ref: p.head }, state: p.merged ? "closed" : "open", merged_at: p.merged ? "2026-12-01T12:00:00Z" : null }))
+      )
+    }
     m = /^compare\/(.+)\.\.\.(.+)$/.exec(rest)
     if (m) {
       const head = branches.get(m[2] ?? "")
@@ -154,6 +194,41 @@ export async function fakeGitHub(repo = "acme/widgets"): Promise<FakeGitHub> {
       return respond({ status: head.inBase ? "behind" : "ahead" })
     }
     return notFound(res)
+  }
+
+  /** A write to an issue; any change moves its `updated_at`. */
+  function write(method: string, rest: string, body: Record<string, unknown>, res: ServerResponse): number {
+    const m = /^issues\/(\d+)(?:\/(comments|labels|assignees))?$/.exec(rest)
+    const found = m ? issues.get(key(repo, Number(m[1]))) : undefined
+    if (!m || !found) return notFound(res)
+    const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [])
+    const route = `${method} ${m[2] ?? ""}`
+    if (route === "POST comments" && typeof body.body === "string") {
+      found.comments.push(body.body)
+      found.updatedAt = stamp()
+      return send(res, 201, JSON.stringify({ body: body.body }))
+    }
+    if (route === "PUT labels") {
+      found.labels = strings(body.labels)
+      found.updatedAt = stamp()
+      return send(res, 200, JSON.stringify(found.labels.map((name) => ({ name }))))
+    }
+    if (route === "PATCH ") {
+      if (body.state === "open" || body.state === "closed") found.state = body.state
+      if (typeof body.body === "string") found.body = body.body
+      found.updatedAt = stamp()
+      return send(res, 200, JSON.stringify(json(found)))
+    }
+    if (route === "POST assignees" || route === "DELETE assignees") {
+      const named = strings(body.assignees)
+      found.assignees =
+        method === "POST"
+          ? [...found.assignees, ...named.filter((a) => !found.assignees.includes(a))]
+          : found.assignees.filter((a) => !named.includes(a))
+      found.updatedAt = stamp()
+      return send(res, method === "POST" ? 201 : 200, JSON.stringify(json(found)))
+    }
+    return send(res, 422, JSON.stringify({ message: "Validation Failed" }))
   }
 
   function paged(req: IncomingMessage, res: ServerResponse, at: URL, all: unknown[]): number {
@@ -185,6 +260,8 @@ export async function fakeGitHub(repo = "acme/widgets"): Promise<FakeGitHub> {
     return status
   }
 
+  const record = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {})
+
   const sha = (text: string) => createHash("sha1").update(text).digest("hex")
 
   const fake: FakeGitHub = {
@@ -192,6 +269,8 @@ export async function fakeGitHub(repo = "acme/widgets"): Promise<FakeGitHub> {
     repo,
     issues,
     branches,
+    pulls,
+    login: "ada",
     requests,
     failWith: undefined,
     issue(number, r = repo) {
@@ -200,16 +279,16 @@ export async function fakeGitHub(repo = "acme/widgets"): Promise<FakeGitHub> {
       return found
     },
     add(issue) {
-      clock += 60_000
       const full: FakeIssue = {
         repo,
         state: "open",
         labels: [],
-        assignee: undefined,
+        assignees: [],
         body: null,
-        updatedAt: new Date(clock).toISOString().replace(/\.\d+Z$/, "Z"),
+        updatedAt: stamp(),
         parent: undefined,
         blockedBy: [],
+        comments: [],
         ...issue
       }
       issues.set(key(full.repo, full.number), full)
@@ -218,6 +297,7 @@ export async function fakeGitHub(repo = "acme/widgets"): Promise<FakeGitHub> {
     seed(items, lanes = []) {
       issues.clear()
       branches.clear()
+      pulls.length = 0
       for (const item of items) {
         fake.add({
           number: item.number,

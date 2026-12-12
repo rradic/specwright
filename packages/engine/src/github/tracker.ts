@@ -4,12 +4,13 @@
  * sub-issues, their blockers GitHub's native blocked-by, the owner the assignee, the Touches the
  * body's. Built from plain data: it reads no keychain and no environment.
  *
- * Only the reads are built; the writes, `claim`, `release`, `landed` and `subscribe` fail with
- * `Unavailable` until their tickets land.
+ * Writes (ticket #23) go to the issue itself: a comment, the labels set, the state closed, the body
+ * edited only while `updated_at` is still the one read with it. `claim` and `release` assign and
+ * unassign the token's user. `subscribe` fails with `Unavailable` until its ticket lands.
  */
 import { blockerCycles, laneDone, parseTouches, type Ticket } from "@specwright/core"
 import type { Diagnostic, Item, Read, Tracker } from "../tracker.js"
-import { Invalid, NotFound, Unavailable } from "../tracker.js"
+import { Conflict, Invalid, NotFound, Unavailable } from "../tracker.js"
 import { type Rest, rest } from "./http.js"
 
 export interface GitHubTrackerOptions {
@@ -185,6 +186,38 @@ export function githubTracker(options: GitHubTrackerOptions): Tracker {
     return branch === undefined || inBase(branch)
   }
 
+  /** A write's answer: `NotFound` when GitHub has no such issue. */
+  const noIssue = (number: number) => new NotFound(`No spec or ticket #${number}.`)
+
+  async function written(number: number, answer: Promise<unknown>): Promise<unknown> {
+    const got = await answer
+    if (got === undefined) throw noIssue(number)
+    return got
+  }
+
+  /** The token's user's login, asked once per tracker (https://docs.github.com/en/rest/users/users#get-the-authenticated-user). */
+  let me: Promise<string> | undefined
+  function login(): Promise<string> {
+    if (me) return me
+    const asked = api.get("/user").then((raw) => {
+      const name = record(raw).login
+      if (typeof name !== "string") throw new Unavailable("GitHub named no user for the token.")
+      return name
+    })
+    asked.catch(() => {
+      if (me === asked) me = undefined
+    })
+    me = asked
+    return asked
+  }
+
+  /** Whether a pull request from the lane was merged (https://docs.github.com/en/rest/pulls/pulls#list-pull-requests). */
+  async function pullMerged(branch: string): Promise<boolean> {
+    const owner = repo.split("/")[0] ?? ""
+    const pulls = (await api.list(`${path}/pulls?state=all&head=${encodeURIComponent(`${owner}:${branch}`)}`)) ?? []
+    return pulls.some((p) => typeof record(p).merged_at === "string")
+  }
+
   const notYet = (what: string) => async (): Promise<never> => {
     throw new Unavailable(`The GitHub tracker can't ${what} yet.`)
   }
@@ -216,13 +249,43 @@ export function githubTracker(options: GitHubTrackerOptions): Tracker {
       const closed = await Promise.all(others.map(async (n) => [n, await closedOnBase(n)] as const))
       return laneDone({ own: tickets, closedOnBase: new Set(closed.filter(([, c]) => c).map(([n]) => n)) })
     },
-    comment: notYet("comment"),
-    setLabels: notYet("set labels"),
-    close: notYet("close an issue"),
-    editBody: notYet("edit a body"),
-    claim: notYet("claim a ticket"),
-    release: notYet("release a ticket"),
-    landed: notYet("tell whether a lane landed"),
+    async comment(number, text) {
+      await written(number, api.send("POST", `${path}/issues/${number}/comments`, { body: text }))
+    },
+    async setLabels(number, labels) {
+      await written(number, api.send("PUT", `${path}/issues/${number}/labels`, { labels }))
+    },
+    async close(number) {
+      await written(number, api.send("PATCH", `${path}/issues/${number}`, { state: "closed", state_reason: "completed" }))
+    },
+    /**
+     * `hash` is the `updated_at` read with the item. GitHub has no conditional write for issues,
+     * so the check is a read just before the edit: an edit landing between the two is overwritten.
+     */
+    async editBody(number, body, hash) {
+      const found = await issue(number)
+      if (!found) throw noIssue(number)
+      if (found.updatedAt !== hash) throw new Conflict(`#${number} changed since it was read.`, body, found.body)
+      await written(number, api.send("PATCH", `${path}/issues/${number}`, { body }))
+    },
+    async claim(number) {
+      const user = await login()
+      const got = await written(number, api.send("POST", `${path}/issues/${number}/assignees`, { assignees: [user] }))
+      // GitHub leaves out a user who can't be assigned instead of failing.
+      const assignees = record(got).assignees
+      const listed = Array.isArray(assignees) && assignees.some((a) => record(a).login === user)
+      if (!listed) throw new Invalid(`GitHub didn't assign ${user} to #${number}: they may lack access to ${repo}.`)
+    },
+    async release(number) {
+      const user = await login()
+      await written(number, api.send("DELETE", `${path}/issues/${number}/assignees`, { assignees: [user] }))
+    },
+    /** True when the lane's pull request was merged, or the lane's tip is in the base branch (merged by hand); no lane is `false`. */
+    async landed(spec) {
+      const branch = await lane(spec)
+      if (branch === undefined) return false
+      return (await pullMerged(branch)) || inBase(branch)
+    },
     subscribe: notYet("report changes"),
     renumber: async () => {
       throw new Invalid("GitHub numbers its issues: two can't share a number, so nothing is renumbered.")

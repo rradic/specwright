@@ -4,8 +4,9 @@
  * it cached (https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests-if-appropriate).
  * A restart starts cold. Lists follow the `Link` header's `rel="next"`
  * (https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api).
+ * Writes go uncached; a `422 Unprocessable Entity` (GitHub's validation failure) is `Invalid`.
  */
-import { Unavailable } from "../tracker.js"
+import { Invalid, Unavailable } from "../tracker.js"
 
 interface Cached {
   readonly etag: string
@@ -23,6 +24,8 @@ export interface Rest {
   get(path: string): Promise<unknown>
   /** Every item of a paginated list at `path`, or `undefined` on 404 or 410. */
   list(path: string): Promise<unknown[] | undefined>
+  /** Sends `body` as JSON with `method`; the JSON answered (`null` when empty), or `undefined` on 404 or 410. */
+  send(method: "POST" | "PUT" | "PATCH" | "DELETE", path: string, body: unknown): Promise<unknown>
 }
 
 const API_VERSION = "2022-11-28"
@@ -36,20 +39,25 @@ export function rest(apiUrl: string, token: string): Rest {
   const root = apiUrl.replace(/\/+$/, "")
   const cache = new Map<string, Cached>()
 
-  async function page(url: string): Promise<Page | undefined> {
-    const cached = cache.get(url)
-    const headers: Record<string, string> = {
-      accept: "application/vnd.github+json",
-      authorization: `Bearer ${token}`,
-      "x-github-api-version": API_VERSION
-    }
-    if (cached) headers["if-none-match"] = cached.etag
-    let response: Response
+  const headers = (): Record<string, string> => ({
+    accept: "application/vnd.github+json",
+    authorization: `Bearer ${token}`,
+    "x-github-api-version": API_VERSION
+  })
+
+  async function call(url: string, init: RequestInit): Promise<Response> {
     try {
-      response = await fetch(url, { headers })
+      return await fetch(url, init)
     } catch (e) {
       throw new Unavailable(`Can't reach GitHub at ${root}: ${why(e)}`)
     }
+  }
+
+  async function page(url: string): Promise<Page | undefined> {
+    const cached = cache.get(url)
+    const sent = headers()
+    if (cached) sent["if-none-match"] = cached.etag
+    const response = await call(url, { headers: sent })
     if (response.status === 304 && cached) return cached
     if (response.status === 404 || response.status === 410) return undefined
     if (!response.ok) throw new Unavailable(`GitHub answered ${response.status} for ${url}.`)
@@ -66,6 +74,23 @@ export function rest(apiUrl: string, token: string): Rest {
   }
 
   return {
+    async send(method, path, body) {
+      const url = `${root}${path}`
+      const response = await call(url, {
+        method,
+        headers: { ...headers(), "content-type": "application/json" },
+        body: JSON.stringify(body)
+      })
+      if (response.status === 404 || response.status === 410) return undefined
+      if (response.status === 422) throw new Invalid(`GitHub refused ${method} ${path}: ${await response.text()}`)
+      if (!response.ok) throw new Unavailable(`GitHub answered ${response.status} for ${method} ${url}.`)
+      const text = await response.text()
+      try {
+        return text === "" ? null : (JSON.parse(text) as unknown)
+      } catch (e) {
+        throw new Unavailable(`GitHub sent a body that isn't JSON for ${method} ${url}: ${why(e)}`)
+      }
+    },
     get: async (path) => (await page(`${root}${path}`))?.body,
     async list(path) {
       const items: unknown[] = []

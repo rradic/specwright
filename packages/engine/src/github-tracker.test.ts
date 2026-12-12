@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest"
 import { type FakeGitHub, fakeGitHub } from "./github/server.fake.js"
-import { githubTracker, type Tracker } from "./index.js"
+import { type Conflict, githubTracker, type Tracker } from "./index.js"
 import { trackerContract } from "./tracker.contract.js"
 
 let fake: FakeGitHub
@@ -17,7 +17,7 @@ trackerContract(
     fake.seed(items, lanes)
     return tracker()
   },
-  { numbering: false, lanesInReads: false, readsOnly: true }
+  { numbering: false, lanesInReads: false }
 )
 
 const tagOf = (promise: Promise<unknown>): Promise<unknown> =>
@@ -36,7 +36,7 @@ function specWithTicket(blockers: { repo: string; number: number }[] = []): void
 describe("GitHub tracker", () => {
   test("the assignee is the owner, and every request carries the token", async () => {
     specWithTicket()
-    fake.issue(2).assignee = "ada"
+    fake.issue(2).assignees = ["ada"]
     fake.requests.length = 0
     expect((await tracker().tickets(1)).value.map((t) => t.owner)).toEqual(["ada"])
     expect(fake.requests.length).toBeGreaterThan(0)
@@ -133,17 +133,74 @@ describe("GitHub tracker", () => {
     })
   })
 
-  test("writes, claim, landed and subscribe are Unavailable until they are built; renumber is Invalid", async () => {
-    specWithTicket()
-    const github = tracker()
-    expect(await tagOf(github.comment(2, "hi"))).toBe("Unavailable")
-    expect(await tagOf(github.setLabels(2, []))).toBe("Unavailable")
-    expect(await tagOf(github.close(2))).toBe("Unavailable")
-    expect(await tagOf(github.editBody(2, "", ""))).toBe("Unavailable")
-    expect(await tagOf(github.claim(2))).toBe("Unavailable")
-    expect(await tagOf(github.release(2))).toBe("Unavailable")
-    expect(await tagOf(github.landed(1))).toBe("Unavailable")
-    expect(await tagOf(github.subscribe(() => {}))).toBe("Unavailable")
-    expect(await tagOf(github.renumber(2))).toBe("Invalid")
+  describe("writes", () => {
+    test("comment adds the text as a comment on the issue", async () => {
+      specWithTicket()
+      await tracker().comment(2, "Failed: the merge gate is red.")
+      expect(fake.issue(2).comments).toEqual(["Failed: the merge gate is red."])
+    })
+
+    test("editBody after someone else's edit is a Conflict carrying our body and theirs", async () => {
+      specWithTicket()
+      const github = tracker()
+      const { value } = await github.item(2)
+      // Someone edits the issue on github.com after our read.
+      await githubTracker({ repo: "acme/widgets", token: "other", base: "main", apiUrl: fake.url }).editBody(2, "Theirs.\n", value.hash)
+      const error = await github.editBody(2, "Ours.\n", value.hash).then(
+        () => undefined,
+        (e: unknown) => e as Conflict
+      )
+      expect(error?._tag).toBe("Conflict")
+      expect([error?.ours, error?.theirs]).toEqual(["Ours.\n", "Theirs.\n"])
+      expect(fake.issue(2).body).toBe("Theirs.\n")
+    })
+
+    test("claim assigns the user GET /user names; release removes only that user", async () => {
+      specWithTicket()
+      fake.login = "grace"
+      try {
+        fake.issue(2).assignees = ["ada"]
+        const github = tracker()
+        await github.claim(2)
+        expect(fake.issue(2).assignees).toEqual(["ada", "grace"])
+        await github.release(2)
+        expect(fake.issue(2).assignees).toEqual(["ada"])
+      } finally {
+        fake.login = "ada"
+      }
+    })
+
+    test("renumber is Invalid: GitHub numbers can't collide", async () => {
+      specWithTicket()
+      expect(await tagOf(tracker().renumber(2))).toBe("Invalid")
+    })
+
+    test("subscribe is Unavailable until it is built", async () => {
+      specWithTicket()
+      expect(await tagOf(tracker().subscribe(() => {}))).toBe("Unavailable")
+    })
+  })
+
+  describe("landed", () => {
+    test("a lane whose pull request was merged has landed, though its tip isn't in main (a squash)", async () => {
+      specWithTicket()
+      fake.branches.set("spec-1-ticket-graph", { inBase: false })
+      fake.pulls.push({ head: "spec-1-ticket-graph", merged: true })
+      expect(await tracker().landed(1)).toBe(true)
+    })
+
+    test("a lane merged into main by hand, with no pull request, has landed", async () => {
+      specWithTicket()
+      fake.branches.set("spec-1-ticket-graph", { inBase: true })
+      expect(await tracker().landed(1)).toBe(true)
+    })
+
+    test("a lane with an open pull request and work main lacks has not landed; no lane has not either", async () => {
+      specWithTicket()
+      expect(await tracker().landed(1)).toBe(false)
+      fake.branches.set("spec-1-ticket-graph", { inBase: false })
+      fake.pulls.push({ head: "spec-1-ticket-graph", merged: false })
+      expect(await tracker().landed(1)).toBe(false)
+    })
   })
 })
