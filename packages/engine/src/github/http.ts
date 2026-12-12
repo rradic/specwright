@@ -14,7 +14,7 @@
  * minutes fails with `Unavailable` at once, without waiting.
  */
 import type { Clock } from "../clock.js"
-import { Invalid, Unavailable } from "../tracker.js"
+import { Invalid, RateLimited, Unavailable } from "../tracker.js"
 
 interface Cached {
   readonly etag: string
@@ -50,6 +50,9 @@ export interface Rest {
 
 const API_VERSION = "2022-11-28"
 
+/** A JSON value as an object; `{}` when it is none. */
+export const record = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {})
+
 const why = (e: unknown) => (e instanceof Error ? (e.cause instanceof Error ? `${e.message}: ${e.cause.message}` : e.message) : String(e))
 
 /** The `rel="next"` URL of a `Link` header. */
@@ -79,8 +82,6 @@ async function rateLimitWait(response: Response, now: number, backoffs: number):
   return { wait: SECONDARY_WAIT_MS * 2 ** backoffs, backoff: true }
 }
 
-const record = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {})
-
 export function rest(apiUrl: string, token: string, limits: Limits): Rest {
   const root = apiUrl.replace(/\/+$/, "")
   const cache = new Map<string, Cached>()
@@ -100,7 +101,7 @@ export function rest(apiUrl: string, token: string, limits: Limits): Rest {
       if (limited === undefined) return response
       const { wait } = limited
       const until = new Date(now + wait).toISOString()
-      if (wait > MAX_WAIT_MS) throw new Unavailable(`GitHub's rate limit holds requests until ${until}, more than 15 minutes away.`)
+      if (wait > MAX_WAIT_MS) throw new RateLimited(`GitHub's rate limit holds requests until ${until}, more than 15 minutes away.`, until)
       if (limited.backoff) backoffs++
       limits.onWait(until)
       await clock.sleep(wait)

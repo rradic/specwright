@@ -15,7 +15,7 @@ import { blockerCycles, laneDone, parseTouches, type Ticket } from "@specwright/
 import { type Clock, systemClock } from "../clock.js"
 import type { Change, Diagnostic, Item, Read, Tracker } from "../tracker.js"
 import { Conflict, Invalid, NotFound, Unavailable } from "../tracker.js"
-import { type Rest, rest } from "./http.js"
+import { type Rest, record, rest } from "./http.js"
 
 export interface GitHubTrackerOptions {
   /** `owner/name`. */
@@ -60,8 +60,6 @@ interface Issue {
   readonly repo: string
   readonly pullRequest: boolean
 }
-
-const record = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {})
 
 function toIssue(raw: unknown): Issue {
   const r = record(raw)
@@ -246,10 +244,10 @@ export function githubTracker(options: GitHubTrackerOptions): GitHubTracker {
   // reported only when its `updated_at` differs from the one last seen. An unchanged `since` asks
   // the same URL, which GitHub answers 304 from the ETag, so a quiet poll reports nothing.
   const subscribers = new Set<(change: Change) => void>()
-  let since = new Date(clock.now()).toISOString().replace(/\.\d+Z$/, "Z")
+  let since = ""
   const seen = new Map<number, string>()
   let paused = false
-  let polling: Promise<void> = Promise.resolve()
+  let polling: Promise<void> | undefined
 
   async function pollOnce(): Promise<void> {
     const query = `state=all&sort=updated&direction=asc&since=${encodeURIComponent(since)}`
@@ -265,11 +263,17 @@ export function githubTracker(options: GitHubTrackerOptions): GitHubTracker {
     for (const report of subscribers) report(change)
   }
 
-  /** One poll at a time: a refresh during an interval's poll runs after it. */
+  /** One poll at a time: a call while one is in flight joins it, so a refresh never queues behind a rate-limit wait. */
   const poll = (): Promise<void> => {
-    const next = polling.then(pollOnce)
-    polling = next.catch(() => {})
-    return next
+    if (!polling) {
+      const next = pollOnce()
+      polling = next
+      const done = () => {
+        if (polling === next) polling = undefined
+      }
+      next.then(done, done)
+    }
+    return polling
   }
 
   /** The one interval loop, running while anyone is subscribed; aborting it ends it at once. */
@@ -277,6 +281,8 @@ export function githubTracker(options: GitHubTrackerOptions): GitHubTracker {
   function loop(): void {
     const stopped = new AbortController()
     looping = stopped
+    since = new Date(clock.now()).toISOString().replace(/\.\d+Z$/, "Z")
+    seen.clear()
     const interval = options.pollInterval ?? POLL_INTERVAL_MS
     void (async () => {
       while (true) {
@@ -362,7 +368,10 @@ export function githubTracker(options: GitHubTrackerOptions): GitHubTracker {
         looping = undefined
       }
     },
-    refresh: poll,
+    // With nobody subscribed there is no one to report to, and a poll would use up the changes.
+    refresh: async () => {
+      if (subscribers.size > 0) await poll()
+    },
     pause() {
       paused = true
     },

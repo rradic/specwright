@@ -23,6 +23,7 @@ export {
   Invalid,
   type Item,
   NotFound,
+  RateLimited,
   type Read,
   type Tracker,
   type TrackerError,

@@ -127,4 +127,15 @@ export class Unavailable extends TaggedError<"Unavailable"> {
   readonly _tag = "Unavailable"
 }
 
+/** A rate limit that holds requests past the cut-off: the engine ends its run as `rate-limited`. */
+export class RateLimited extends Unavailable {
+  constructor(
+    message: string,
+    /** The ISO instant the limit lifts. */
+    readonly until: string
+  ) {
+    super(message)
+  }
+}
+
 export type TrackerError = NotFound | Conflict | Invalid | Unavailable

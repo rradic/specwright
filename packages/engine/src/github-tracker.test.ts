@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest"
 import { fakeClock } from "./clock.fake.js"
 import { type FakeGitHub, fakeGitHub } from "./github/server.fake.js"
-import { type Change, type Conflict, type GitHubTrackerOptions, githubTracker } from "./index.js"
+import { type Change, type Conflict, type GitHubTrackerOptions, githubTracker, RateLimited } from "./index.js"
 import { trackerContract } from "./tracker.contract.js"
 
 let fake: FakeGitHub
@@ -268,6 +268,16 @@ describe("GitHub tracker", () => {
       expect(await tagOf(tracker({ clock, onWait: (until) => waits.push(until) }).item(2))).toBe("Unavailable")
       expect(waits).toEqual([])
       expect(clock.pending()).toEqual([])
+    })
+
+    test("the cut-off is a RateLimited carrying when the limit lifts", async () => {
+      specWithTicket()
+      fake.queued.push({ status: 429, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1796127301" } })
+      const error = await tracker({ clock: fakeClock(start) })
+        .item(2)
+        .catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(RateLimited)
+      expect((error as RateLimited).until).toBe(new Date(1796127301 * 1000).toISOString())
     })
 
     test("secondary limits that keep coming end in Unavailable once the backoff passes 15 minutes", async () => {
