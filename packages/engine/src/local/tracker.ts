@@ -321,7 +321,7 @@ export function localTracker(options: LocalTrackerOptions): Tracker {
    * Rewrites one item's file. Without a target it lands in the working tree uncommitted; with one,
    * in that worktree, committed with a message naming the item.
    */
-  const write = async (number: number, change: (text: string) => string, target?: WriteTarget, verb = "Update") => {
+  const write = async (number: number, change: (text: string) => string, target: WriteTarget | undefined, verb: string) => {
     const root = target?.worktree ?? options.root
     const { found: item } = await found(number, false, root)
     const next = change(item.text)
@@ -372,10 +372,11 @@ export function localTracker(options: LocalTrackerOptions): Tracker {
       return lane !== undefined && isLanded(root, lane, base)
     },
     comment: async (number, text, target) => {
+      await found(number, false, target?.worktree)
       const author = target ? ENGINE : await userName(options.root)
-      await write(number, (old) => appendLog(old, { time: new Date(), author, text }), target, `Log on`)
+      await write(number, (old) => appendLog(old, { time: new Date(), author, text }), target, "Log on")
     },
-    setLabels: (number, labels) => write(number, (old) => setItemLabels(old, labels)),
+    setLabels: (number, labels) => write(number, (old) => setItemLabels(old, labels), undefined, "Update"),
     close: (number, target) => write(number, closeItem, target, "Close"),
     async editBody(number, body, hash) {
       const { found: item } = await found(number, false)

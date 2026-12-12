@@ -2,6 +2,7 @@
  * The local source's file format (brief §3, spec #11): YAML frontmatter between `---` lines, then
  * the body. Parsing one file is pure: text in, an item or the reason it is malformed out.
  */
+import { isDeepStrictEqual } from "node:util"
 import { type Document, isScalar, isSeq, parseDocument } from "yaml"
 
 /** One spec or ticket file, as the frontmatter and body say. */
@@ -23,21 +24,21 @@ export type Parsed = { readonly ok: true; readonly file: ItemFile } | { readonly
 const KEYS = new Set(["id", "title", "parent", "status", "labels", "blocked_by"])
 const LOG_HEADING = /^##\s+Log\s*$/
 
-/** The frontmatter text and the body, split on the `---` lines; `undefined` when there is none. */
-export function splitFrontmatter(text: string): { front: string; body: string } | undefined {
-  const lines = text.split(/\r?\n/)
-  if (lines[0]?.trimEnd() !== "---") return undefined
-  const end = lines.findIndex((line, i) => i > 0 && line.trimEnd() === "---")
-  if (end < 0) return undefined
-  return { front: lines.slice(1, end).join("\n"), body: lines.slice(end + 1).join("\n") }
+/** The line that starts `## Log` in a body: its offset, or `undefined` when there is none. */
+const logOffset = (body: string): number | undefined => {
+  let offset = 0
+  for (const line of body.split("\n")) {
+    if (LOG_HEADING.test(line.trim())) return offset
+    offset += line.length + 1
+  }
+  return undefined
 }
 
 /** The body up to `## Log`, which is always the last section; leading blank lines dropped. */
 export function withoutLog(body: string): string {
-  const lines = body.split(/\r?\n/)
-  const log = lines.findIndex((line) => LOG_HEADING.test(line.trim()))
-  const kept = (log < 0 ? lines : lines.slice(0, log)).join("\n")
-  const trimmed = kept.replace(/^(\s*\n)+/, "").trimEnd()
+  const log = logOffset(body)
+  const kept = log === undefined ? body : body.slice(0, log)
+  const trimmed = kept.replace(/^(\s*\r?\n)+/, "").trimEnd()
   return trimmed ? `${trimmed}\n` : ""
 }
 
@@ -83,7 +84,8 @@ export function parseItemFile(text: string): Parsed {
 
 /**
  * A file cut into its exact bytes: the opening `---` line, the frontmatter, the closing `---` line
- * and the body after it. Rewrites change one part and keep the others byte for byte.
+ * and the body after it. Reads and rewrites share this one splitter; rewrites change one part and
+ * keep the others byte for byte.
  */
 interface Parts {
   readonly open: string
@@ -93,9 +95,9 @@ interface Parts {
 }
 
 function parts(text: string): Parts | undefined {
-  const open = /^---[ \t]*\r?\n/.exec(text)
+  const open = /^---[^\S\n]*\n/.exec(text)
   if (!open) return undefined
-  const closing = /^---[ \t]*(?:\r?\n|$)/gm
+  const closing = /^---[^\S\n]*(?:\n|$)/gm
   closing.lastIndex = open[0].length
   const close = closing.exec(text)
   if (!close) return undefined
@@ -105,6 +107,12 @@ function parts(text: string): Parts | undefined {
     close: close[0],
     body: text.slice(close.index + close[0].length)
   }
+}
+
+/** The frontmatter text and the body, split on the `---` lines; `undefined` when there is none. */
+export function splitFrontmatter(text: string): { front: string; body: string } | undefined {
+  const split = parts(text)
+  return split && { front: split.front, body: split.body }
 }
 
 const mustSplit = (text: string): Parts => {
@@ -121,7 +129,10 @@ const mustSplit = (text: string): Parts => {
 export function rewriteFrontmatter(text: string, edit: (doc: Document) => void): string {
   const { open, front, close, body } = mustSplit(text)
   const doc = parseDocument(front)
+  const before: unknown = doc.toJS()
   edit(doc)
+  // An edit that changes no value leaves the file as it was, formatting included.
+  if (isDeepStrictEqual(before, doc.toJS())) return text
   return open + doc.toString({ lineWidth: 0, flowCollectionPadding: false }) + close + body
 }
 
@@ -145,12 +156,6 @@ export const setItemLabels = (text: string, labels: readonly string[]): string =
     doc.set("labels", node)
   })
 
-/** Where `## Log` starts in a body, or `undefined` when there is none. */
-const logStart = (body: string): number | undefined => {
-  const match = /^##[ \t]+Log[ \t]*\r?$/m.exec(body)
-  return match?.index
-}
-
 /**
  * Appends one `### <ISO time> · <author>` entry at the end of `## Log`, which is always the last
  * section; creates the section at the end when it is missing.
@@ -158,14 +163,14 @@ const logStart = (body: string): number | undefined => {
 export function appendLog(text: string, entry: { readonly time: Date; readonly author: string; readonly text: string }): string {
   const { body } = mustSplit(text)
   let out = text.endsWith("\n") ? text : `${text}\n`
-  if (logStart(body) === undefined) out += "\n## Log\n"
+  if (logOffset(body) === undefined) out += "\n## Log\n"
   return `${out}\n### ${entry.time.toISOString()} · ${entry.author}\n\n${entry.text.trim()}\n`
 }
 
 /** Replaces the body before `## Log`; the frontmatter and the log are kept byte for byte. */
 export function replaceBody(text: string, body: string): string {
   const { open, front, close, body: old } = mustSplit(text)
-  const start = logStart(old)
+  const start = logOffset(old)
   const trimmed = body.trim()
   const kept = trimmed ? `${trimmed}\n` : ""
   const log = start === undefined ? "" : `${kept ? "\n" : ""}${old.slice(start)}`
