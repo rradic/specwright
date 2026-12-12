@@ -19,6 +19,18 @@ export { idleFinish } from "./idle-finish.js"
 export { type LaneDoneInput, laneDone } from "./lane-done.js"
 export { comparePriority, type Priority, prioritize } from "./priority.js"
 export {
+  closeDecision,
+  Decision,
+  Decisions,
+  decodeDecisions,
+  Finding,
+  isOpen,
+  needsFix,
+  parseReview,
+  raiseDecisions,
+  Severity
+} from "./review.js"
+export {
   type EmptySlotReason,
   type Going,
   planRound,

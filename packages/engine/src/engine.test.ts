@@ -5,7 +5,7 @@ import { dirname, join } from "node:path"
 import type { RunOptions } from "@ai-hero/sandcastle"
 import { decodeEventLine, type RunEvent } from "@specwright/core"
 import { simpleGit } from "simple-git"
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest"
 import { type FakeImages, fakeImages } from "./build/image.fake.js"
 import { type FakeAgent, type FakeSandbox, fakeSandbox } from "./build/sandbox.fake.js"
 import { type FakeGitHub, fakeGitHub } from "./github/server.fake.js"
@@ -90,6 +90,9 @@ const implementer: FakeAgent = async ({ exec, say }) => {
   return "Done. <promise>COMPLETE</promise>"
 }
 
+/** A reviewer that finds nothing. */
+const approves: FakeAgent = async () => '<review>{"findings": []}</review>\n<promise>COMPLETE</promise>'
+
 const COMPLETE = "<promise>COMPLETE</promise>"
 const CREDENTIALS: Credentials = { claude: "claude-secret" }
 const AT = new Date("2026-12-12T10:30:00.123Z")
@@ -111,14 +114,14 @@ interface Host {
  */
 async function host(
   root: string,
-  agents: Parameters<typeof fakeSandbox>[0] = { implementer },
+  agents: Parameters<typeof fakeSandbox>[0] = {},
   options: { at?: Date; remote?: string; images?: FakeImages; real?: Sandbox } = {}
 ): Promise<Host> {
   const config = await loadProjectConfig(root)
   const tracker = localTracker({ root, specsDir: "specs", base: config.base })
   const at = options.at ?? AT
   const images = options.images ?? fakeImages([(await effectiveImage(root, config)).tag])
-  const sandbox = fakeSandbox(agents)
+  const sandbox = fakeSandbox({ implementer, reviewer: approves, ...agents })
   return hostOver(
     root,
     createEngine({
@@ -195,6 +198,8 @@ describe("the engine", () => {
       "worker.start",
       "step.start:implement",
       "step.finish:implement",
+      "step.start:review",
+      "step.finish:review",
       "step.start:merge",
       "step.finish:merge",
       "gate.result",
@@ -484,6 +489,156 @@ describe("the engine", () => {
     const [a, b] = await Promise.all([h.engine.start(1, { credentials: CREDENTIALS }), h.engine.start(1, { credentials: CREDENTIALS })])
     await h.finished
     expect([a.ok, b.ok].sort()).toEqual([false, true])
+  })
+
+  describe("review, the fix pass and decisions", () => {
+    const review = (...findings: object[]) => `<review>\n${JSON.stringify({ findings })}\n</review>\n<promise>COMPLETE</promise>`
+    const HARD = { severity: "hard", where: "hello.txt", finding: "No fix.txt.", source: "ticket: A hello file." }
+    const DECISION = { severity: "decision", where: "hello.txt", finding: "Greet in English or Croatian?", source: "spec vs ADR 1" }
+    /** The fixer adds the file the hard finding asks for. */
+    const fixer: FakeAgent = async ({ exec, prompt }) => {
+      expect(prompt).toContain("No fix.txt.")
+      await exec("echo fixed > fix.txt && git add fix.txt && git commit -q -m 'Fix review findings (#2)'")
+      return "<promise>COMPLETE</promise>"
+    }
+
+    test("a hard finding gets one fix pass that lands in the merge; a decision is recorded and raised, never fixed", async () => {
+      const root = await project()
+      const h = await host(root, { reviewer: async () => review(HARD, DECISION), fixer })
+      await h.engine.start(1, { credentials: CREDENTIALS })
+      const events = await h.finished
+
+      const steps = events.flatMap((e) => (e.kind === "step.start" ? [e.step] : []))
+      expect(steps).toEqual(["implement", "review", "fix", "merge"])
+      expect(events.find((e) => e.kind === "decision.raised")).toEqual({
+        kind: "decision.raised",
+        run: RUN_ID,
+        lane: LANE,
+        at: AT.toISOString(),
+        ticket: 2,
+        text: "Greet in English or Croatian?"
+      })
+      expect(events.at(-1)).toMatchObject({ kind: "run.finish", reason: "done" })
+      // The fix is in the merged branch: the lane's merge commit's second parent is the fix.
+      expect(await git(root, ["log", "-1", "--format=%s", `${LANE}~1^2`])).toBe("Fix review findings (#2)\n")
+      expect(await git(root, ["show", `${LANE}:fix.txt`])).toBe("fixed\n")
+
+      const file = JSON.parse(await readFile(join(root, ".specwright/logs/spec-1/decisions.json"), "utf8"))
+      expect(file).toEqual([
+        { id: 1, raisedBy: 2, text: "Greet in English or Croatian?", where: "hello.txt", source: "spec vs ADR 1", run: RUN_ID }
+      ])
+      expect(await h.engine.decisions(1)).toEqual(file)
+    })
+
+    test("a review with only a decision finding skips the fix pass", async () => {
+      const root = await project()
+      const h = await host(root, { reviewer: async () => review(DECISION) })
+      await h.engine.start(1, { credentials: CREDENTIALS })
+      const events = await h.finished
+      expect(events.flatMap((e) => (e.kind === "step.start" ? [e.step] : []))).toEqual(["implement", "review", "merge"])
+    })
+
+    const TICKET_3 = TICKET.replace("id: 2", "id: 3").replace("Read the DAG", "Draw the DAG").replace("`graph`", "`draw`")
+    /** Writes and commits `<branch>.txt`, so each ticket's change is its own. */
+    const writesOwnFile: FakeAgent = async ({ exec, prompt }) => {
+      const branch = /issue-\d+/.exec(prompt)?.[0]
+      await exec(`echo hi > ${branch}.txt && touch hello.txt && git add . && git commit -q -m 'Add ${branch}'`)
+      return "<promise>COMPLETE</promise>"
+    }
+    const LATER = new Date("2026-12-13T08:00:00.000Z")
+
+    /**
+     * Run 1 merges #2, whose review raises a decision, and fails #3 (its implementer is BLOCKED).
+     * Returns the project, ready for a second run that builds #3.
+     */
+    const firstRun = async () => {
+      const root = await project({ "specs/0001-ticket-graph/tickets/0003-draw-the-dag.md": TICKET_3 })
+      const h = await host(root, {
+        implementer: async (turn) => (turn.prompt.includes("issue-3") ? "<promise>BLOCKED</promise>" : writesOwnFile(turn)),
+        reviewer: async () => review(DECISION)
+      })
+      await h.engine.start(1, { credentials: CREDENTIALS })
+      await h.finished
+      // The lock goes just after `run.finish`; a second start before then is refused.
+      await vi.waitFor(async () => expect(await exists(join(root, ".specwright/logs/spec-1/run.lock"))).toBe(false))
+      return root
+    }
+
+    /** Run 2, a day later: #3's reviewer reports the decisions it was shown as already raised. */
+    const secondRun = async (root: string) => {
+      const prompts: string[] = []
+      const h = await host(
+        root,
+        {
+          implementer: writesOwnFile,
+          reviewer: async ({ prompt }) => {
+            prompts.push(prompt)
+            return review()
+          }
+        },
+        { at: LATER }
+      )
+      expect(await h.engine.start(1, { credentials: CREDENTIALS })).toMatchObject({ ok: true })
+      const events = await h.finished
+      expect(events.some((e) => e.kind === "worker.merged" && e.ticket === 3)).toBe(true)
+      return { prompts, decisions: await h.engine.decisions(1) }
+    }
+
+    test("a second run keeps the first run's open decisions and shows them to its reviewers", async () => {
+      const root = await firstRun()
+      const { prompts, decisions } = await secondRun(root)
+      expect(prompts).toHaveLength(1)
+      expect(prompts[0]).toContain("Greet in English or Croatian?")
+      expect(decisions).toEqual([
+        { id: 1, raisedBy: 2, text: "Greet in English or Croatian?", where: "hello.txt", source: "spec vs ADR 1", run: RUN_ID }
+      ])
+    })
+
+    test("closeDecision records who, the answer and when; a closed decision is no longer open", async () => {
+      const root = await firstRun()
+      const closer = await host(root, {}, { at: new Date("2026-12-12T12:00:00.000Z") })
+      const closed = await closer.engine.closeDecision(1, 1, "English.")
+      const record = { by: "Ada", answer: "English.", at: "2026-12-12T12:00:00.000Z" }
+      expect(closed).toMatchObject({ id: 1, closed: record })
+      expect(await closer.engine.decisions(1)).toEqual([{ ...closed }])
+      await expect(closer.engine.closeDecision(1, 1, "Croatian.")).rejects.toMatchObject({ _tag: "Invalid" })
+      await expect(closer.engine.closeDecision(1, 7, "Croatian.")).rejects.toMatchObject({ _tag: "NotFound" })
+
+      const { prompts, decisions } = await secondRun(root)
+      expect(prompts[0]).not.toContain("Greet in English or Croatian?")
+      expect(decisions).toEqual([{ ...closed }])
+    })
+
+    test("a reviewer that never gives a readable <review> is resumed, then fails the ticket with a comment saying why", async () => {
+      const root = await project()
+      const turns: Array<string | undefined> = []
+      const h = await host(root, {
+        reviewer: async ({ resume }) => {
+          turns.push(resume)
+          return turns.length === 1 ? "Looks fine to me. <promise>COMPLETE</promise>" : "<review>{not json}</review>"
+        }
+      })
+      await h.engine.start(1, { credentials: CREDENTIALS })
+      const events = await h.finished
+
+      // The first turn starts the session; both retries continue it.
+      expect(turns).toHaveLength(3)
+      expect(turns[0]).toBeUndefined()
+      expect(turns[1]).toBeDefined()
+      expect(turns[2]).toBe(turns[1])
+      const failed = events.find((e) => e.kind === "worker.failed")
+      expect(failed).toMatchObject({
+        ticket: 2,
+        reason: expect.stringMatching(/no readable review after 2 retries: the <review> block is not JSON/)
+      })
+      expect(events.map((e) => e.kind)).not.toContain("worker.merged")
+      expect(events.at(-1)).toMatchObject({ kind: "run.finish", reason: "nothing-ready" })
+      // The comment is on the ticket, on the lane; the ticket stays open there and its branch is kept.
+      const onLane = await git(root, ["show", `${LANE}:specs/0001-ticket-graph/tickets/0002-read-the-dag.md`])
+      expect(onLane).toContain("no readable review after 2 retries")
+      expect(onLane).toContain("status: open")
+      expect(await git(root, ["branch", "--list", "issue-2"])).toContain("issue-2")
+    })
   })
 
   describe("start refuses, with a reason and no side effects", () => {
@@ -794,7 +949,7 @@ describe("ownership on the GitHub tracker", () => {
     const config = await loadProjectConfig(root)
     const tracker = githubTracker({ repo: "acme/widgets", token: "t0ken", base: "main", apiUrl: fake.url })
     const images = fakeImages([(await effectiveImage(root, config)).tag])
-    const sandbox = fakeSandbox({ implementer })
+    const sandbox = fakeSandbox({ implementer, reviewer: approves })
     return hostOver(root, createEngine({ root, config, tracker, sandbox, images, clock: () => AT }), sandbox)
   }
 
@@ -966,7 +1121,7 @@ describe("stop, crash and instructions", () => {
         return read
       }
     }
-    const sandbox = fakeSandbox({ implementer })
+    const sandbox = fakeSandbox({ implementer, reviewer: approves })
     engine = createEngine({
       root,
       config,
@@ -1033,7 +1188,7 @@ describe("stop, crash and instructions", () => {
     await h.engine.start(1, { credentials: CREDENTIALS })
     const events = await h.finished
 
-    expect(h.sandbox.calls.map((c) => c.resume)).toEqual([undefined, "fake-session-1"])
+    expect(h.sandbox.calls.filter((c) => c.role === "implementer").map((c) => c.resume)).toEqual([undefined, "fake-session-1"])
     expect(await git(root, ["ls-tree", "--name-only", LANE])).toMatch(/hello\.txt[\s\S]*lane\.txt/)
     expect(events.find((e) => e.kind === "instruction.dropped")).toMatchObject({ ticket: 2, text: "Too late." })
     expect(events.at(-1)).toMatchObject({ kind: "run.finish", reason: "done" })

@@ -95,7 +95,7 @@ _Avoid_: blocked (that is a ticket with open blockers), error
 ### Human attention
 
 **Decision**:
-A review finding no fix pass may settle, because two sources disagree or an earlier pass declined it on purpose; it waits for a human until a later ticket settles it.
+A review finding no fix pass may settle, because two sources disagree or an earlier pass declined it on purpose; kept per lane across runs, it stays open until a human closes it with their answer.
 _Avoid_: question, open issue
 
 **Unverified note**:

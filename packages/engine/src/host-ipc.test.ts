@@ -58,6 +58,14 @@ function scriptedEngine() {
       onOutput("Step 2/3\n")
       return { ok: true, image: "specwright-ipc:abc123" }
     },
+    async decisions(spec) {
+      calls.push(["decisions", spec])
+      return []
+    },
+    async closeDecision(spec, id, answer) {
+      calls.push(["closeDecision", spec, id, answer])
+      throw new NotFound(`Spec #${spec}'s lane has no decision ${id}.`)
+    },
     subscribe(onEvent) {
       events.add(onEvent)
       return () => events.delete(onEvent)
