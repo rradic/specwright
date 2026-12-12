@@ -1,6 +1,7 @@
 /** The planning rules (frontier, priority, round, ticket state, run events) land here; see spec #1. */
 export const PACKAGE = "@specwright/core"
 
+export { blockerCycles } from "./cycles.js"
 export {
   type DecodedEventLine,
   decodeEventLine,
@@ -12,6 +13,7 @@ export {
   Step
 } from "./events.js"
 export { type Frontier, type FrontierInput, frontier, READY_FOR_AGENT, type Waiting, type WaitReason } from "./frontier.js"
+export { type LaneDoneInput, laneDone } from "./lane-done.js"
 export { comparePriority, type Priority, prioritize } from "./priority.js"
 export {
   type EmptySlotReason,

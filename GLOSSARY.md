@@ -45,7 +45,7 @@ _Avoid_: rank, importance, manual priority
 ### Building
 
 **Lane**:
-The branch one spec's tickets are merged into before it goes to the main branch, named `spec-<n>-<slug>`. One spec, one lane.
+The branch one spec's tickets are merged into before it goes to the main branch, named `spec-<n>-<slug>` and found by its `spec-<n>-` prefix (two matches are refused). One spec, one lane.
 _Avoid_: feature branch, integration branch
 
 **Build**:
