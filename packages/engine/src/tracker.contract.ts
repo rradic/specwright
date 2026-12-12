@@ -17,6 +17,19 @@ export interface SeedItem {
   readonly labels?: readonly string[]
   readonly blockedBy?: readonly number[]
   readonly body?: string
+  /**
+   * The item exists only on its spec's lane, `spec-<parent>-<slug>` (local): it was made there and
+   * not merged yet. A source without lanes seeds it like any other item.
+   */
+  readonly onlyOnLane?: boolean
+}
+
+export interface ContractOptions {
+  /**
+   * The source numbers items itself, so two items can share a number (local, after two branches
+   * merged) and `renumber` works. GitHub numbers its issues and skips these cases.
+   */
+  readonly numbering: boolean
 }
 
 export type SeedTracker = (items: readonly SeedItem[]) => Promise<Tracker>
@@ -55,7 +68,7 @@ const tagOf = (promise: Promise<unknown>): Promise<unknown> =>
     (e: unknown) => (e as { _tag?: unknown })._tag
   )
 
-export function trackerContract(source: string, seed: SeedTracker): void {
+export function trackerContract(source: string, seed: SeedTracker, { numbering }: ContractOptions): void {
   describe(`Tracker contract: ${source}`, () => {
     test("a spec's tickets, in number order, as core Tickets with no owner", async () => {
       const tracker = await seed(ALL)
@@ -115,6 +128,82 @@ export function trackerContract(source: string, seed: SeedTracker): void {
       expect(await tagOf(tracker.spec(99))).toBe("NotFound")
       expect(await tagOf(tracker.tickets(99))).toBe("NotFound")
       expect(await tagOf(tracker.spec(2))).toBe("NotFound")
+    })
+
+    test("a blocked_by cycle reports each member with the cycle's path, and the read still ends", async () => {
+      // 2 is blocked by 3, 3 by 4, 4 by 2; 5 waits on the cycle but isn't in it.
+      const tracker = await seed([
+        SPEC,
+        { number: 2, title: "Two", parent: 1, blockedBy: [3] },
+        { number: 3, title: "Three", parent: 1, blockedBy: [4] },
+        { number: 4, title: "Four", parent: 1, blockedBy: [2] },
+        { number: 5, title: "Five", parent: 1, blockedBy: [2] }
+      ])
+      const { value, diagnostics } = await tracker.tickets(1)
+      expect(value.map((t) => [t.number, t.open, t.blockedBy])).toEqual([
+        [2, true, [3]],
+        [3, true, [4]],
+        [4, true, [2]],
+        [5, true, [2]]
+      ])
+      const cycles = diagnostics.filter((d) => d.kind === "cycle")
+      expect(cycles.map((d) => [d.item, d.level])).toEqual([
+        [2, "warning"],
+        [3, "warning"],
+        [4, "warning"]
+      ])
+      expect(cycles[0]?.reason).toContain("#2 → #3 → #4 → #2")
+      expect(cycles[1]?.reason).toContain("#3 → #4 → #2 → #3")
+      expect(cycles[2]?.reason).toContain("#4 → #2 → #3 → #4")
+      expect((await tracker.item(3)).diagnostics.map((d) => d.kind)).toEqual(["cycle"])
+    })
+
+    describe.runIf(numbering)("numbers", () => {
+      test("a number used only on a lane is taken: the next number is past it", async () => {
+        // #9 was made on spec 1's lane and isn't in the working tree, so the next free number is 10.
+        const tracker = await seed([SPEC, READ, { number: 9, title: "Made on the lane", parent: 1, labels: ["ticket"], onlyOnLane: true }])
+        expect((await tracker.tickets(1)).value.map((t) => t.number)).toEqual([2])
+        expect(await tracker.renumber(2)).toBe(10)
+        expect((await tracker.item(10)).value.ticket.title).toBe("Read the DAG")
+        expect(await tagOf(tracker.item(2))).toBe("NotFound")
+      })
+
+      test("a duplicate after a merge: both are errors and left out until renumber moves one", async () => {
+        // Spec 1's lane made ticket #5 while main made spec 4 with its own #5; both are merged now.
+        // #7 (spec 1) waits on spec 1's #5, #6 (spec 4) on spec 4's.
+        const tracker = await seed([
+          SPEC,
+          { number: 5, title: "Lane five", parent: 1, labels: ["ticket"] },
+          { number: 7, title: "After lane five", parent: 1, labels: ["ticket"], blockedBy: [5] },
+          OTHER_SPEC,
+          { number: 5, title: "Main five", parent: 4, labels: ["ticket"] },
+          { number: 6, title: "After main five", parent: 4, labels: ["ticket"], blockedBy: [5] }
+        ])
+        const one = await tracker.tickets(1)
+        const four = await tracker.tickets(4)
+        expect(one.value.map((t) => t.number)).toEqual([7])
+        expect(four.value.map((t) => t.number)).toEqual([6])
+        const duplicates = [...one.diagnostics, ...four.diagnostics].filter((d) => d.kind === "duplicate")
+        expect(duplicates.map((d) => [d.item, d.level])).toEqual([
+          [5, "error"],
+          [5, "error"]
+        ])
+        expect(duplicates[0]?.file).not.toBe(duplicates[1]?.file)
+        expect(await tagOf(tracker.renumber(5))).toBe("Invalid")
+
+        // Renumber spec 4's #5: it becomes #8 (one past 7), and #6 follows it; spec 1's #5 keeps 5.
+        expect(await tracker.renumber(5, duplicates[1]?.file)).toBe(8)
+        const after = { one: await tracker.tickets(1), four: await tracker.tickets(4) }
+        expect(after.one.value.map((t) => [t.number, t.title, t.blockedBy])).toEqual([
+          [5, "Lane five", []],
+          [7, "After lane five", [5]]
+        ])
+        expect(after.four.value.map((t) => [t.number, t.title, t.blockedBy])).toEqual([
+          [6, "After main five", [8]],
+          [8, "Main five", []]
+        ])
+        expect([...after.one.diagnostics, ...after.four.diagnostics]).toEqual([])
+      })
     })
   })
 }
