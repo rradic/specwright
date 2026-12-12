@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process"
 import { access, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -787,13 +788,13 @@ describe("ownership on the GitHub tracker", () => {
     fake.add({ number: 2, title: "Theirs", labels: ["ticket", "ready-for-agent"], assignees: ["grace"], parent: 1, body: body("a") })
     fake.add({ number: 3, title: "Unowned", labels: ["ticket", "ready-for-agent"], parent: 1, body: body("b") })
   }
-  const githubHost = async () => {
+  const githubHost = async (implementer: FakeAgent = perTicket) => {
     // The issues live on the fake server; the repo only holds the code and the lane.
     const root = await project({}, GREEN())
     const config = await loadProjectConfig(root)
     const tracker = githubTracker({ repo: "acme/widgets", token: "t0ken", base: "main", apiUrl: fake.url })
     const images = fakeImages([(await effectiveImage(root, config)).tag])
-    const sandbox = fakeSandbox({ implementer: perTicket })
+    const sandbox = fakeSandbox({ implementer })
     return hostOver(root, createEngine({ root, config, tracker, sandbox, images, clock: () => AT }), sandbox)
   }
 
@@ -811,6 +812,27 @@ describe("ownership on the GitHub tracker", () => {
     expect(events.at(-1)).toMatchObject({ kind: "run.finish", reason: "nothing-ready" })
   })
 
+  test("a stopped worker's ticket is released, open and still ready-for-agent", async () => {
+    seed()
+    let arrived = () => {}
+    const reached = new Promise<void>((r) => {
+      arrived = r
+    })
+    const h = await githubHost(async ({ signal }) => {
+      arrived()
+      return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)))
+    })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    await reached
+    expect(fake.issue(3).assignees).toEqual(["ada"])
+    await h.engine.stopWorker(RUN_ID, 3)
+    const events = await h.finished
+    expect(events.find((e) => e.kind === "worker.failed")).toMatchObject({ ticket: 3, reason: "stopped by user" })
+    expect(fake.issue(3).assignees).toEqual([])
+    expect(fake.issue(3).state).toBe("open")
+    expect(fake.issue(3).labels).toContain("ready-for-agent")
+  })
+
   test("a spec owned by someone else refuses the run", async () => {
     seed(["grace"])
     const h = await githubHost()
@@ -818,5 +840,202 @@ describe("ownership on the GitHub tracker", () => {
     expect(started).toEqual({ ok: false, reason: expect.stringMatching(/owned by grace/) })
     expect(h.events).toEqual([])
     expect(fake.issue(3).assignees).toEqual([])
+  })
+})
+
+describe("stop, crash and instructions", () => {
+  /** Resolves once `count` workers have reached their implementer. */
+  const arrivals = (count: number) => {
+    let left = count
+    let all = () => {}
+    const reached = new Promise<void>((r) => {
+      all = r
+    })
+    return {
+      reached,
+      arrive: () => {
+        if (--left === 0) all()
+      }
+    }
+  }
+  /** Leaves `half-<n>.txt` uncommitted, says it arrived, then works until it is killed. */
+  const halfway =
+    (arrive: () => void): FakeAgent =>
+    async ({ prompt, exec, signal }) => {
+      const n = numberIn(prompt)
+      await exec(`echo half > half-${n}.txt`)
+      arrive()
+      await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)))
+      return COMPLETE
+    }
+  const failures = (events: RunEvent[]) =>
+    events.flatMap((e) => (e.kind === "worker.failed" ? [[e.ticket, e.reason] as const] : [])).sort(([a], [b]) => a - b)
+  /** The files `ref`'s last commit added, and its subject. */
+  const lastCommit = async (root: string, ref: string) => ({
+    subject: (await git(root, ["log", "-1", "--format=%s", ref])).trim(),
+    files: (await git(root, ["show", "--name-only", "--format=", ref])).trim().split("\n")
+  })
+
+  test("stopRun kills every worker, commits each one's work as WIP on its branch, and ends the run as stopped", async () => {
+    const root = await project(ticket(3, "ui"), GREEN())
+    const { reached, arrive } = arrivals(2)
+    const h = await host(root, { implementer: halfway(arrive) })
+    const started = await h.engine.start(1, { credentials: CREDENTIALS })
+    await reached
+    await h.engine.stopRun(started.ok ? started.run : "")
+    const events = await h.finished
+
+    expect(events.at(-1)).toMatchObject({ kind: "run.finish", reason: "stopped" })
+    expect(failures(events)).toEqual([
+      [2, "stopped by user"],
+      [3, "stopped by user"]
+    ])
+    expect(await lastCommit(root, "issue-2")).toEqual({ subject: expect.stringMatching(/^WIP/), files: ["half-2.txt"] })
+    expect(await lastCommit(root, "issue-3")).toEqual({ subject: expect.stringMatching(/^WIP/), files: ["half-3.txt"] })
+    expect(await git(root, ["log", "-1", "--format=%b", "issue-2"])).toContain(`Specwright-Run: ${RUN_ID}`)
+    expect(rounds(events)).toEqual([[2, 3]])
+    expect(await exists(join(root, ".specwright/logs/spec-1/run.lock"))).toBe(false)
+  })
+
+  test("stopWorker fails one ticket while the other merges and the run goes on", async () => {
+    const root = await project(ticket(3, "ui"), GREEN())
+    const { reached, arrive } = arrivals(1)
+    const stopping = halfway(arrive)
+    const h = await host(root, { implementer: (turn) => (numberIn(turn.prompt) === 3 ? stopping(turn) : perTicket(turn)) })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    await reached
+    await h.engine.stopWorker(RUN_ID, 3)
+    const events = await h.finished
+
+    expect(failures(events)).toEqual([[3, "stopped by user"]])
+    expect(events.filter((e) => e.kind === "worker.merged").map((e) => (e as { ticket: number }).ticket)).toEqual([2])
+    expect(events.at(-1)).toMatchObject({ kind: "run.finish", reason: "nothing-ready" })
+    expect(await lastCommit(root, "issue-3")).toEqual({ subject: expect.stringMatching(/^WIP/), files: ["half-3.txt"] })
+    expect(await onLane(root, "specs/0001-ticket-graph/tickets/0003-t3.md")).toContain("stopped by user")
+  })
+
+  test("a start takes over a dead run's lock, closes its log and resumes its ticket from the branch, WIP included", async () => {
+    const root = await project({}, GREEN())
+    // The dead run: a lock whose process has exited, a log without run.finish, a worktree with uncommitted work.
+    const dead = spawn("true")
+    await new Promise((r) => dead.on("exit", r))
+    const old = "2026-12-12T09-00-00Z"
+    const oldLog = join(root, ".specwright/logs/spec-1", old, "events.jsonl")
+    await mkdir(dirname(oldLog), { recursive: true })
+    await writeFile(
+      join(root, ".specwright/logs/spec-1/run.lock"),
+      JSON.stringify({ runId: old, pid: dead.pid, startedAt: "2026-12-12T09:00:00.000Z" })
+    )
+    await writeFile(oldLog, `{"kind":"run.start","run":"${old}","lane":"${LANE}","at":"2026-12-12T09:00:00.000Z","spec":1}\n`)
+    await git(root, ["branch", LANE, "main"])
+    await git(root, ["worktree", "add", "-q", "-b", "issue-2", join(root, ".specwright/worktrees/issue-2"), LANE])
+    await writeFile(join(root, ".specwright/worktrees/issue-2/wip.txt"), "wip\n")
+
+    let resumed = false
+    const h = await host(root, {
+      implementer: async (turn) => {
+        resumed = await exists(join(turn.worktree, "wip.txt"))
+        return implementer(turn)
+      }
+    })
+    expect(await h.engine.start(1, { credentials: CREDENTIALS })).toEqual({ ok: true, run: RUN_ID })
+    const events = await h.finished
+
+    const closed = (await readFile(oldLog, "utf8")).trim().split("\n").map(decodeEventLine)
+    expect(closed.at(-1)).toEqual({
+      ok: true,
+      event: { kind: "run.finish", run: old, lane: LANE, at: AT.toISOString(), reason: "error", message: "process died" }
+    })
+    expect(events.find((e) => e.kind === "lock.takeover")).toMatchObject({ previous: old, pid: dead.pid })
+    expect(resumed).toBe(true)
+    expect(events.at(-1)).toMatchObject({ kind: "run.finish", reason: "done" })
+    expect(await git(root, ["ls-tree", "--name-only", LANE])).toMatch(/hello\.txt[\s\S]*wip\.txt/)
+    expect(await git(root, ["log", "--format=%s", LANE])).toMatch(/^WIP/m)
+  })
+
+  test("a stop that lands while the plan is read dispatches nothing and ends the run as stopped", async () => {
+    const root = await project({}, GREEN())
+    const config = await loadProjectConfig(root)
+    const inner = localTracker({ root, specsDir: "specs", base: config.base })
+    let engine: Engine | undefined
+    const tracker: typeof inner = {
+      ...inner,
+      tickets: async (spec) => {
+        const read = await inner.tickets(spec)
+        await engine?.stopRun(RUN_ID)
+        return read
+      }
+    }
+    const sandbox = fakeSandbox({ implementer })
+    engine = createEngine({
+      root,
+      config,
+      tracker,
+      sandbox,
+      images: fakeImages([(await effectiveImage(root, config)).tag]),
+      clock: () => AT
+    })
+    const h = hostOver(root, engine, sandbox)
+    await engine.start(1, { credentials: CREDENTIALS })
+    const events = await h.finished
+
+    expect(events.at(-1)).toMatchObject({ kind: "run.finish", reason: "stopped" })
+    expect(events.some((e) => e.kind === "round.start" || e.kind === "worker.start")).toBe(false)
+  })
+
+  test("a start reverts an ungated merge a dead run left on the lane", async () => {
+    const root = await project({}, GREEN())
+    const dead = spawn("true")
+    await new Promise((r) => dead.on("exit", r))
+    const old = "2026-12-12T09-00-00Z"
+    const oldLog = join(root, ".specwright/logs/spec-1", old, "events.jsonl")
+    await mkdir(dirname(oldLog), { recursive: true })
+    await writeFile(
+      join(root, ".specwright/logs/spec-1/run.lock"),
+      JSON.stringify({ runId: old, pid: dead.pid, startedAt: "2026-12-12T09:00:00.000Z" })
+    )
+    await writeFile(oldLog, `{"kind":"run.start","run":"${old}","lane":"${LANE}","at":"2026-12-12T09:00:00.000Z","spec":1}\n`)
+    await git(root, ["branch", LANE, "main"])
+    // The dead run's lane worktree is left in place, holding its ungated merge of issue-9.
+    const laneTree = join(root, ".specwright/worktrees", LANE)
+    await git(root, ["worktree", "add", "-q", "--detach", laneTree, LANE])
+    await git(laneTree, ["checkout", "-q", "-b", "issue-9"])
+    await writeFile(join(laneTree, "ungated.txt"), "x\n")
+    await git(laneTree, ["add", "-A"])
+    await git(laneTree, ["commit", "-q", "-m", "Add ungated"])
+    await git(laneTree, ["checkout", "-q", LANE])
+    await git(laneTree, ["merge", "--no-ff", "-m", `Merge issue-9 into ${LANE}`, "-m", `Specwright-Run: ${old}`, "issue-9"])
+
+    const h = await host(root, { implementer })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    await h.finished
+
+    expect(await git(root, ["ls-tree", "--name-only", LANE])).not.toContain("ungated.txt")
+    expect(await git(root, ["log", "--format=%s", LANE])).toMatch(/Revert ungated merge left by run/)
+  })
+
+  test("an instruction reaches the implementer by resuming its session; one sent after the merge is dropped with an event", async () => {
+    const root = await project({}, GREEN())
+    let h: Host | undefined
+    const agent: FakeAgent = async (turn) => {
+      if (turn.resume === undefined) {
+        await h?.engine.instruct(RUN_ID, 2, "Also write lane.txt.")
+        return implementer(turn)
+      }
+      expect(turn.prompt).toContain("Also write lane.txt.")
+      await turn.exec("echo lane > lane.txt && git add lane.txt && git commit -q -m 'Add lane (#2)'")
+      return COMPLETE
+    }
+    h = await host(root, { implementer: agent })
+    h.engine.subscribe((e) => {
+      if (e.kind === "worker.merged") void h?.engine.instruct(RUN_ID, 2, "Too late.")
+    })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    const events = await h.finished
+
+    expect(h.sandbox.calls.map((c) => c.resume)).toEqual([undefined, "fake-session-1"])
+    expect(await git(root, ["ls-tree", "--name-only", LANE])).toMatch(/hello\.txt[\s\S]*lane\.txt/)
+    expect(events.find((e) => e.kind === "instruction.dropped")).toMatchObject({ ticket: 2, text: "Too late." })
+    expect(events.at(-1)).toMatchObject({ kind: "run.finish", reason: "done" })
   })
 })

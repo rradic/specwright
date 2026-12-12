@@ -63,6 +63,22 @@ describe("run-level events and gate results", () => {
     expect(decoded).toMatchObject({ ok: false, error: { reason: "invalid", kind: "gate.result" } })
   })
 
+  test("a lock.takeover line names the dead run and its pid", () => {
+    const line = `{"kind":"lock.takeover","run":"run-1","lane":"spec-1-planning-core","at":"2026-12-11T10:00:00.000Z","previous":"run-0","pid":4242}`
+    expect(decodeEventLine(line)).toEqual({
+      ok: true,
+      event: { kind: "lock.takeover", ...base, previous: "run-0", pid: 4242 }
+    })
+  })
+
+  test("an instruction.dropped line names its ticket and the instruction", () => {
+    const line = `{"kind":"instruction.dropped","run":"run-1","lane":"spec-1-planning-core","at":"2026-12-11T10:00:00.000Z","ticket":9,"text":"Use ISO dates"}`
+    expect(decodeEventLine(line)).toEqual({
+      ok: true,
+      event: { kind: "instruction.dropped", ...base, ticket: 9, text: "Use ISO dates" }
+    })
+  })
+
   test("test.result is no longer a kind", () => {
     const decoded = decodeEventLine(
       `{"kind":"test.result","run":"run-1","lane":"spec-1-x","at":"2026-12-11T10:00:00.000Z","ticket":9,"passed":true}`
@@ -127,7 +143,9 @@ describe("encoding then decoding returns the same event", () => {
     { kind: "worker.failed", ...base, ticket: 3, reason: "BLOCKED: open decision" },
     { kind: "worker.merged", ...base, ticket: 9, commit: "5908bc6" },
     { kind: "decision.raised", ...base, ticket: 9, text: "Which timestamp format?" },
-    { kind: "round.finish", ...base, round: 1 }
+    { kind: "round.finish", ...base, round: 1 },
+    { kind: "lock.takeover", ...base, previous: "run-0", pid: 4242 },
+    { kind: "instruction.dropped", ...base, ticket: 9, text: "Use ISO dates" }
   ]
 
   test("the cases cover every kind", () => {
@@ -144,7 +162,9 @@ describe("encoding then decoding returns the same event", () => {
         "worker.failed",
         "worker.merged",
         "decision.raised",
-        "round.finish"
+        "round.finish",
+        "lock.takeover",
+        "instruction.dropped"
       ])
     )
   })

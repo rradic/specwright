@@ -35,6 +35,47 @@ function recording(answer: (o: RunOptions) => Promise<RunResult> = async () => r
 }
 
 describe("the sandcastle sandbox", () => {
+  test("an agent resumes a session by id and returns its own; a stop reaches sandcastle as the abort signal", async () => {
+    const { calls, run } = recording(async () => ({
+      ...result("Done. <promise>COMPLETE</promise>", "<promise>COMPLETE</promise>"),
+      iterations: [{ sessionId: "s-1" }]
+    }))
+    const session = await sandcastleSandbox({ runtime: "docker", run }).open({
+      worktree: "/repo/.specwright/worktrees/issue-2",
+      image: "specwright-rivet:bb57c7da220a",
+      env: IDENTITY,
+      claude: "sk-ant-oat01-token"
+    })
+    const stop = new AbortController()
+    const answer = await session.agent({
+      role: "implementer",
+      agent: IMPLEMENTER,
+      prompt: "Also log the lane.",
+      signals: [],
+      onOutput: () => {},
+      resume: "s-0",
+      signal: stop.signal
+    })
+    expect(answer.session).toBe("s-1")
+    expect(calls[0]).toMatchObject({ resumeSession: "s-0", prompt: "Also log the lane." })
+    expect(calls[0]?.signal).toBe(stop.signal)
+  })
+
+  test("a killed command rejects with the stop, not a failing exit", async () => {
+    const stop = new AbortController()
+    const { run } = recording(async () => {
+      stop.abort(new Error("stopped by user"))
+      throw new Error("aborted")
+    })
+    const session = await sandcastleSandbox({ runtime: "docker", run }).open({
+      worktree: "/repo/.specwright/worktrees/issue-2",
+      image: "specwright-rivet:bb57c7da220a",
+      env: IDENTITY,
+      claude: "sk-ant-oat01-token"
+    })
+    await expect(session.exec("sleep 100", undefined, stop.signal)).rejects.toThrow("stopped by user")
+  })
+
   test("an agent runs Claude Code headless on the worktree, its stream forwarded, its signal returned", async () => {
     const { calls, run } = recording(async (o) => {
       if (o.logging?.type !== "file") throw new Error("expected file logging")

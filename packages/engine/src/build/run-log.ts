@@ -6,7 +6,7 @@
 import { appendFileSync } from "node:fs"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { encodeEventLine, type RunEvent } from "@specwright/core"
+import { decodeEventLine, encodeEventLine, type RunEvent } from "@specwright/core"
 
 export interface RunLock {
   readonly runId: string
@@ -29,36 +29,47 @@ const alive = (pid: number) => {
   }
 }
 
-/** The lane's lock when its process is still alive; a stale or missing lock is `undefined`. */
-export async function liveLock(root: string, spec: number): Promise<RunLock | undefined> {
-  let lock: RunLock
+const readLock = async (root: string, spec: number): Promise<RunLock | undefined> => {
   try {
-    lock = JSON.parse(await readFile(lockFile(root, spec), "utf8")) as RunLock
+    const lock = JSON.parse(await readFile(lockFile(root, spec), "utf8")) as RunLock
+    return typeof lock === "object" && lock !== null ? lock : undefined
   } catch {
     return undefined
   }
-  return typeof lock.pid === "number" && alive(lock.pid) ? lock : undefined
 }
 
+/** The lane's lock when its process is still alive; a stale or missing lock is `undefined`. */
+export async function liveLock(root: string, spec: number): Promise<RunLock | undefined> {
+  const lock = await readLock(root, spec)
+  return lock && typeof lock.pid === "number" && alive(lock.pid) ? lock : undefined
+}
+
+/** `held`: a live run has the lane. Else the lock is ours, and `took` is the dead run's lock it replaced, if any. */
+export type Acquired = { readonly held: RunLock } | { readonly took: RunLock | undefined }
+
 /**
- * Takes the lane's lock atomically (`wx`): `undefined` when it is ours, else the live lock that won.
- * A stale lock is replaced after re-reading it; a lost race for the replacement refuses too.
+ * Takes the lane's lock atomically (`wx`). A stale lock, whose process died, is replaced after
+ * re-reading it and returned as `took`, so the caller can clean up after the dead run; a lost race
+ * for the replacement refuses too.
  */
-export async function acquireLock(root: string, spec: number, lock: RunLock): Promise<RunLock | undefined> {
+export async function acquireLock(root: string, spec: number, lock: RunLock): Promise<Acquired> {
   await mkdir(specLogDir(root, spec), { recursive: true })
   const file = lockFile(root, spec)
+  let took: RunLock | undefined
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       await writeFile(file, JSON.stringify(lock), { flag: "wx" })
-      return undefined
+      return { took }
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e
     }
     const held = await liveLock(root, spec)
-    if (held) return held
+    if (held) return { held }
+    const stale = await readLock(root, spec)
+    if (stale && typeof stale.runId === "string" && typeof stale.pid === "number") took = stale
     await rm(file, { force: true })
   }
-  return (await liveLock(root, spec)) ?? { runId: "unknown", pid: 0, startedAt: lock.startedAt }
+  return { held: (await liveLock(root, spec)) ?? { runId: "unknown", pid: 0, startedAt: lock.startedAt } }
 }
 
 /** Removes the lock if it is still this run's. */
@@ -99,4 +110,37 @@ export class RunLog {
   output(ticket: number | undefined, role: string, chunk: string): void {
     appendFileSync(join(this.dir, `${ticket ?? "lane"}-${role}.log`), chunk)
   }
+}
+
+/** The lane commits a run's `worker.merged` events name: the merges that passed their gate. */
+export async function mergedCommits(root: string, spec: number, runId: string): Promise<Set<string>> {
+  const text = await readFile(join(specLogDir(root, spec), runId, "events.jsonl"), "utf8").catch(() => "")
+  const commits = new Set<string>()
+  for (const line of text.split("\n").filter(Boolean)) {
+    const decoded = decodeEventLine(line)
+    if (decoded.ok && decoded.event.kind === "worker.merged") commits.add(decoded.event.commit)
+  }
+  return commits
+}
+
+/**
+ * Ends a dead run's `events.jsonl` with the `run.finish` it never wrote (`error`, "process died"),
+ * on the lane its `run.start` names. Nothing when the log is missing or already finished.
+ */
+export async function closeDeadLog(root: string, spec: number, runId: string, lane: string, at: string): Promise<void> {
+  const dir = join(specLogDir(root, spec), runId)
+  const text = await readFile(join(dir, "events.jsonl"), "utf8").catch(() => undefined)
+  if (text === undefined) return
+  const events = text
+    .split("\n")
+    .filter(Boolean)
+    .flatMap((line) => {
+      const decoded = decodeEventLine(line)
+      return decoded.ok ? [decoded.event] : []
+    })
+  if (events.some((e) => e.kind === "run.finish")) return
+  const named = events.find((e) => e.kind === "run.start")?.lane ?? lane
+  const log = await RunLog.open(dir)
+  if (!text.endsWith("\n")) appendFileSync(join(dir, "events.jsonl"), "\n")
+  log.event({ kind: "run.finish", run: runId, lane: named, at, reason: "error", message: "process died" })
 }

@@ -77,8 +77,9 @@ export function sandcastleSandbox(options: SandcastleSandboxOptions): Sandbox {
       // Sandcastle insists on a log file; the engine keeps its own logs, so these are scratch.
       const logs = await mkdtemp(join(tmpdir(), "specwright-sandcastle-"))
       let turn = 0
-      const base = (name: string, onEvent: (event: AgentStreamEvent) => void) =>
+      const base = (name: string, onEvent: (event: AgentStreamEvent) => void, signal: AbortSignal | undefined) =>
         ({
+          ...(signal ? { signal } : {}),
           cwd: worktree,
           sandbox: provider,
           branchStrategy: { type: "head" },
@@ -87,22 +88,29 @@ export function sandcastleSandbox(options: SandcastleSandboxOptions): Sandbox {
           logging: { type: "file", path: join(logs, `${++turn}-${name}.log`), onAgentStreamEvent: onEvent }
         }) as const
       return {
-        async agent({ role, agent, prompt, signals, onOutput }) {
+        async agent({ role, agent, prompt, signals, onOutput, resume, signal }) {
           if (agent.agent !== "claude-code")
             throw new Error(`The sandbox runs claude-code agents only, not ${agent.agent} (agents.${role}).`)
           await refuseSandcastleEnv(worktree)
           const result = await runSandcastle({
-            ...base(role, (event) => {
-              const chunk = readable(event)
-              if (chunk) onOutput(chunk)
-            }),
+            ...base(
+              role,
+              (event) => {
+                const chunk = readable(event)
+                if (chunk) onOutput(chunk)
+              },
+              signal
+            ),
             agent: claudeCode(agent.model),
             prompt,
-            completionSignal: [...signals]
+            completionSignal: [...signals],
+            ...(resume === undefined ? {} : { resumeSession: resume })
           })
-          return { output: result.stdout, signal: result.completionSignal }
+          // claude-code captures its session to the host by default; the last iteration's is the one to resume.
+          const session = result.iterations.at(-1)?.sessionId
+          return { output: result.stdout, signal: result.completionSignal, ...(session ? { session } : {}) }
         },
-        async exec(command, onOutput) {
+        async exec(command, onOutput, signal) {
           let stdout = ""
           let exitCode: number | undefined
           const onEvent = (event: AgentStreamEvent) => {
@@ -117,8 +125,10 @@ export function sandcastleSandbox(options: SandcastleSandboxOptions): Sandbox {
           }
           try {
             await refuseSandcastleEnv(worktree)
-            await runSandcastle({ ...base("exec", onEvent), agent: shell(command), prompt: command })
+            await runSandcastle({ ...base("exec", onEvent, signal), agent: shell(command), prompt: command })
           } catch (e) {
+            // A kill is not a failing command: the caller must see it as the stop it is.
+            if (signal?.aborted) throw signal.reason
             return { exitCode: 1, stdout, stderr: e instanceof Error ? e.message : String(e) }
           }
           return { exitCode: exitCode ?? 1, stdout, stderr: "" }

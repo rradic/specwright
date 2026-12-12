@@ -57,7 +57,7 @@ One start of the build on one lane; it plays rounds until nothing is ready or th
 _Avoid_: job, session
 
 **Run event**:
-One thing that happened in a run (`run.start`, `round.start`, `worker.start`, `step.start`, `step.finish`, `gate.result` (preflight, merge or lane-end, passed or not), `worker.failed`, `worker.merged`, `decision.raised`, `tracker.waiting`, `round.finish`, and `run.finish` with why the run ended: `done`, `nothing-ready`, `round-cap`, `stopped`, `rate-limited`, `lane-conflict` or `error`), naming its run, lane and time; one schema in core, sent over IPC and written as one line of `events.jsonl`.
+One thing that happened in a run (`run.start`, `round.start`, `worker.start`, `step.start`, `step.finish`, `gate.result` (preflight, merge or lane-end, passed or not), `worker.failed`, `worker.merged`, `decision.raised`, `tracker.waiting`, `lock.takeover` (a start took over a dead run's lock), `instruction.dropped` (the worker finished before an instruction reached it), `round.finish`, and `run.finish` with why the run ended: `done`, `nothing-ready`, `round-cap`, `stopped`, `rate-limited`, `lane-conflict` or `error`), naming its run, lane and time; one schema in core, sent over IPC and written as one line of `events.jsonl`.
 _Avoid_: log line, message
 
 **Round**:

@@ -61,6 +61,10 @@ export const WorkerFailed = event("worker.failed", { ...worker, reason: Schema.N
 export const WorkerMerged = event("worker.merged", { ...worker, commit: Schema.NonEmptyString })
 export const DecisionRaised = event("decision.raised", { ...worker, text: Schema.NonEmptyString })
 export const RoundFinish = event("round.finish", { ...common, round: RoundNumber })
+/** This run took over the lane's lock from `previous`, whose process `pid` had died without finishing (spec #19, #29). */
+export const LockTakeover = event("lock.takeover", { ...common, previous: Schema.NonEmptyString, pid: PositiveInt })
+/** An instruction sent to a worker that finished before its next step boundary; it never reached an agent (#29). */
+export const InstructionDropped = event("instruction.dropped", { ...worker, text: Schema.NonEmptyString })
 
 export const RunEvent = Schema.Union([
   RunStart,
@@ -74,7 +78,9 @@ export const RunEvent = Schema.Union([
   WorkerFailed,
   WorkerMerged,
   DecisionRaised,
-  RoundFinish
+  RoundFinish,
+  LockTakeover,
+  InstructionDropped
 ])
 export type RunEvent = typeof RunEvent.Type
 export type RunEventKind = RunEvent["kind"]
