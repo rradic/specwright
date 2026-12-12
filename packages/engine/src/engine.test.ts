@@ -4,9 +4,19 @@ import { dirname, join } from "node:path"
 import { decodeEventLine, type RunEvent } from "@specwright/core"
 import { simpleGit } from "simple-git"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest"
-import { type FakeAgent, fakeSandbox } from "./build/sandbox.fake.js"
+import { type FakeImages, fakeImages } from "./build/image.fake.js"
+import { type FakeAgent, type FakeSandbox, fakeSandbox } from "./build/sandbox.fake.js"
 import { type FakeGitHub, fakeGitHub } from "./github/server.fake.js"
-import { type Credentials, createEngine, type Engine, githubTracker, loadProjectConfig, localTracker, type WorkerOutput } from "./index.js"
+import {
+  type Credentials,
+  createEngine,
+  type Engine,
+  effectiveImage,
+  githubTracker,
+  loadProjectConfig,
+  localTracker,
+  type WorkerOutput
+} from "./index.js"
 
 const SPEC = `---
 id: 1
@@ -83,36 +93,44 @@ const RUN_ID = "2026-12-12T10-30-00Z"
 interface Host {
   readonly root: string
   readonly engine: Engine
+  readonly sandbox: FakeSandbox
   readonly events: RunEvent[]
   readonly output: WorkerOutput[]
   /** Resolves with the events once `run.finish` arrives. */
   readonly finished: Promise<RunEvent[]>
 }
 
-/** The headless test host: an engine over the local tracker and the fake sandbox, collecting both streams. */
+/**
+ * The headless test host: an engine over the local tracker, the fake sandbox and a fake image store
+ * (by default holding the project's image), collecting both streams.
+ */
 async function host(
   root: string,
   agents: Parameters<typeof fakeSandbox>[0] = { implementer },
-  options: { at?: Date; remote?: string } = {}
+  options: { at?: Date; remote?: string; images?: FakeImages } = {}
 ): Promise<Host> {
   const config = await loadProjectConfig(root)
   const tracker = localTracker({ root, specsDir: "specs", base: config.base })
   const at = options.at ?? AT
+  const images = options.images ?? fakeImages([(await effectiveImage(root, config)).tag])
+  const sandbox = fakeSandbox(agents)
   return hostOver(
     root,
     createEngine({
       root,
       config,
       tracker,
-      sandbox: fakeSandbox(agents),
+      sandbox,
+      images,
       clock: () => at,
       ...(options.remote === undefined ? {} : { remote: options.remote })
-    })
+    }),
+    sandbox
   )
 }
 
 /** Collects an engine's two streams. */
-function hostOver(root: string, engine: Engine): Host {
+function hostOver(root: string, engine: Engine, sandbox: FakeSandbox): Host {
   const events: RunEvent[] = []
   const output: WorkerOutput[] = []
   const finished = new Promise<RunEvent[]>((resolve) => {
@@ -122,7 +140,7 @@ function hostOver(root: string, engine: Engine): Host {
     })
   })
   engine.subscribeOutput((o) => output.push(o))
-  return { root, engine, events, output, finished }
+  return { root, engine, sandbox, events, output, finished }
 }
 
 const LANE = "spec-1-ticket-graph"
@@ -464,9 +482,9 @@ describe("the engine", () => {
   })
 
   describe("start refuses, with a reason and no side effects", () => {
-    const refuses = async (root: string, credentials: Credentials, reason: RegExp) => {
+    const refuses = async (root: string, credentials: Credentials, reason: RegExp, images?: FakeImages) => {
       const before = await git(root, ["for-each-ref"])
-      const h = await host(root)
+      const h = await host(root, { implementer }, images ? { images } : {})
       const started = await h.engine.start(1, { credentials })
       expect(started).toEqual({ ok: false, reason: expect.stringMatching(reason) })
       expect(h.events).toEqual([])
@@ -493,6 +511,10 @@ describe("the engine", () => {
       await refuses(await project({}, "source: local\nbase: main\npr: none\n"), CREDENTIALS, /no gates configured/)
     })
 
+    test("the image not built", async () => {
+      await refuses(await project(), CREDENTIALS, /image not built.*specwright-/, fakeImages())
+    })
+
     test("no git user.name", async () => {
       const root = await project()
       await simpleGit(root).raw(["config", "--unset", "user.name"])
@@ -504,6 +526,25 @@ describe("the engine", () => {
       } finally {
         process.env.HOME = home
       }
+    })
+  })
+
+  describe("the image", () => {
+    test("buildImage builds the project's image, streaming its output, and start then goes", async () => {
+      const root = await project({ ".specwright/Dockerfile": "FROM scratch\n" })
+      const images = fakeImages()
+      const h = await host(root, { implementer }, { images })
+      const chunks: string[] = []
+      const built = await h.engine.buildImage((c) => chunks.push(c))
+      const tag = (await effectiveImage(root, {})).tag
+      expect(built).toEqual({ ok: true, image: tag })
+      expect(tag).toMatch(/:bb57c7da220a$/)
+      expect(chunks.join("")).toContain(`building ${tag}`)
+
+      expect(await h.engine.start(1, { credentials: CREDENTIALS })).toEqual({ ok: true, run: RUN_ID })
+      await h.finished
+      // Every sandbox of the run opens on that image.
+      expect(h.sandbox.opened.map((o) => o.image)).toEqual([tag, tag])
     })
   })
 })
@@ -723,7 +764,9 @@ describe("ownership on the GitHub tracker", () => {
     const root = await project({}, GREEN())
     const config = await loadProjectConfig(root)
     const tracker = githubTracker({ repo: "acme/widgets", token: "t0ken", base: "main", apiUrl: fake.url })
-    return hostOver(root, createEngine({ root, config, tracker, sandbox: fakeSandbox({ implementer: perTicket }), clock: () => AT }))
+    const images = fakeImages([(await effectiveImage(root, config)).tag])
+    const sandbox = fakeSandbox({ implementer: perTicket })
+    return hostOver(root, createEngine({ root, config, tracker, sandbox, images, clock: () => AT }), sandbox)
   }
 
   test("another's ticket is skipped and an unowned one is claimed and built", async () => {

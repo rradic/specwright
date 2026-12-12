@@ -1,7 +1,16 @@
 /** The build engine and the trackers; see docs/specs-to-grill.md (specs 2 to 4). */
 export const PACKAGE = "@specwright/engine"
 
-export { type Credentials, createEngine, type Engine, type EngineOptions, type Started, type WorkerOutput } from "./build/engine.js"
+export {
+  type Credentials,
+  createEngine,
+  type Engine,
+  type EngineOptions,
+  type ImageBuilt,
+  type Started,
+  type WorkerOutput
+} from "./build/engine.js"
+export { containerImages, DEFAULT_DOCKERFILE, effectiveImage, type Image, type Images } from "./build/image.js"
 export type { AgentRequest, AgentResult, ExecResult, OpenSandbox, Sandbox, SandboxSession } from "./build/sandbox.js"
 export {
   type AgentConfig,
