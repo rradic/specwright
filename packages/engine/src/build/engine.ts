@@ -7,7 +7,8 @@
  * A run plays rounds (#27): each builds the round plan's tickets side by side, each worker on its own
  * `issue-<n>`, while every write to the lane (merge, gate, revert, close, comment) goes one at a time.
  * A failed ticket gets a comment saying why, keeps its claim, labels and branch, and isn't dispatched
- * again this run; the next `start` continues from its branch. Review comes with a later ticket.
+ * again this run; the next `start` continues from its branch. After the implementer, a review with one
+ * fix pass for its hard and judgement findings, its decisions recorded on the lane (#26).
  *
  * #28 adds the gates and branch hygiene around it: the lane synced with the base and a preflight gate
  * before any ticket, a fix pass for a red merge or lane-end gate, the lane-end gate, and a ticket that
@@ -22,21 +23,29 @@
 import { access } from "node:fs/promises"
 import { join } from "node:path"
 import {
+  closeDecision,
+  type Decision,
+  type Finding,
   type FinishReason,
   frontier,
   type Gate,
   idleFinish,
+  isOpen,
+  needsFix,
   ownedByOther,
+  parseReview,
   planRound,
   prioritize,
   type RoundPlan,
   type RunEvent,
+  raiseDecisions,
   type Ticket
 } from "@specwright/core"
 import { type AgentRole, NO_GATES, type ProjectConfig } from "../config.js"
 import { findLane } from "../local/lane.js"
 import { renderPrompt } from "../prompts/render.js"
-import type { Tracker } from "../tracker.js"
+import { Invalid, NotFound, type Tracker } from "../tracker.js"
+import { readDecisions, updateDecisions } from "./decisions.js"
 import { addWorktree, commitWip, conflictBranch, Git, gitIdentity, isAncestor, laneName, removeWorktree, unmergedFiles } from "./git.js"
 import { effectiveImage, type Images } from "./image.js"
 import { implementPrompt, instructionPrompt, instructionsFinding } from "./prompts.js"
@@ -95,6 +104,13 @@ export interface Engine {
   instruct(run: string, ticket: number, text: string): Promise<void>
   /** Builds the sandbox image from the effective Dockerfile (the project's, else the default), streaming the build's output. */
   buildImage(onOutput: (chunk: string) => void): Promise<ImageBuilt>
+  /** The spec's lane's decisions, open and closed, in the order they were raised. */
+  decisions(spec: number): Promise<readonly Decision[]>
+  /**
+   * Closes an open decision with a person's answer, signed with the host's git `user.name` and the
+   * time; returns it closed. `NotFound` when the lane has no decision `id`, `Invalid` when it is already closed.
+   */
+  closeDecision(spec: number, id: number, answer: string): Promise<Decision>
   subscribe(onEvent: (event: RunEvent) => void): () => void
   subscribeOutput(onOutput: (output: WorkerOutput) => void): () => void
 }
@@ -116,6 +132,12 @@ export const COMPLETE = "<promise>COMPLETE</promise>"
 export const BLOCKED = "<promise>BLOCKED</promise>"
 /** Why a stopped worker's ticket failed. */
 export const STOPPED = "stopped by user"
+/** How many times a reviewer's session is resumed when its `<review>` block is missing or malformed. */
+export const REVIEW_RETRIES = 2
+
+const renderFinding = (f: Finding) => `- **${f.severity}** \`${f.where}\`: ${f.finding}\n  Source: ${f.source}`
+const renderDecision = (d: Decision) =>
+  `- ${d.raisedBy === "lane" ? "the lane" : `#${d.raisedBy}`} \`${d.where}\`: ${d.text}\n  Source: ${d.source}`
 
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -434,7 +456,7 @@ export function createEngine(options: EngineOptions): Engine {
     const { run, lane, emit, onLane } = r
     const n = ticket.number
     const common = () => ({ run, lane, at: clock().toISOString(), ticket: n })
-    const step = async <A>(name: "implement" | "merge", body: () => Promise<A>) => {
+    const step = async <A>(name: "implement" | "review" | "fix" | "merge", body: () => Promise<A>) => {
       emit({ kind: "step.start", ...common(), step: name })
       const a = await body()
       emit({ kind: "step.finish", ...common(), step: name })
@@ -468,6 +490,7 @@ export function createEngine(options: EngineOptions): Engine {
       const [{ value: item }, { value: specItem }] = await Promise.all([tracker.item(n), tracker.spec(r.spec)])
       const work = { n, branch, issue: item.body, spec: specItem.body }
       let failure = await implement(r, w, work, opened, step, laneGit, previous)
+      if (failure === undefined) failure = await reviewAndFix(r, w, work, tree, opened, step, laneGit)
       if (failure === undefined) {
         const result = await onLane(() => mergeIntoLane(r, w, work, tree, laneTree, laneBox, step))
         merged = result.merged
@@ -511,7 +534,7 @@ export function createEngine(options: EngineOptions): Engine {
     return merged
   }
 
-  type Step = <A>(name: "implement" | "merge", body: () => Promise<A>) => Promise<A>
+  type Step = <A>(name: "implement" | "review" | "fix" | "merge", body: () => Promise<A>) => Promise<A>
 
   /** The ticket a worker builds: its number, branch, and the bodies its prompts quote. */
   interface Work {
@@ -573,6 +596,47 @@ export function createEngine(options: EngineOptions): Engine {
     if (implemented.signal !== COMPLETE) return "The implementer did not finish."
     const ahead = Number((await laneGit.raw(["rev-list", "--count", `${r.lane}..${branch}`])).trim())
     return ahead === 0 ? "The implementer made no commits." : undefined
+  }
+
+  /**
+   * Reviews the implemented branch; hard or judgement findings get one fix pass on `issue-<n>`, its
+   * leftovers committed. The reason it failed, or nothing when the branch is ready to merge.
+   */
+  const reviewAndFix = async (
+    r: Run,
+    w: Worker,
+    work: Work,
+    tree: string,
+    box: SandboxSession,
+    step: Step,
+    laneGit: Git
+  ): Promise<string | undefined> => {
+    const { n, branch } = work
+    const reviewed = await step("review", () => review(r, n, { issue: work.issue, spec: work.spec, base: r.lane }, box, w.signal))
+    if ("error" in reviewed) return reviewed.error
+    if (!needsFix(reviewed.findings)) return undefined
+    await step("fix", async () => {
+      const commits = await laneGit.raw(["log", `${r.lane}..${branch}`, "--format=%h %s%n%b"])
+      const prompt = await renderPrompt(root, config, {
+        role: "fixer",
+        issue: work.issue,
+        spec: work.spec,
+        branch,
+        base: r.lane,
+        commits,
+        findings: reviewed.findings.map(renderFinding).join("\n")
+      })
+      await box.agent({
+        role: "fixer",
+        agent: config.agents.fixer,
+        prompt: prompt.text,
+        signals: [COMPLETE],
+        onOutput: r.output(n, "fixer"),
+        signal: w.signal
+      })
+      await commitLeftovers(tree, `Commit the fix pass's uncommitted work on ${branch}`, r.run)
+    })
+    return undefined
   }
 
   /**
@@ -778,6 +842,67 @@ export function createEngine(options: EngineOptions): Engine {
     }
   }
 
+  /**
+   * The reviewer reads the ticket's change and ends on a `<review>` block. A missing or malformed
+   * block resumes its session with why, up to REVIEW_RETRIES times; still unreadable, the ticket
+   * fails rather than merging unreviewed. Its decision findings are recorded on the lane and raised.
+   */
+  const review = async (
+    r: Run,
+    n: number,
+    work: { readonly issue: string; readonly spec: string; readonly base: string },
+    box: SandboxSession,
+    signal: AbortSignal
+  ): Promise<{ readonly findings: readonly Finding[] } | { readonly error: string }> => {
+    const others = (await readDecisions(root, r.spec)).filter((d) => isOpen(d) && d.raisedBy !== n)
+    const prompt = await renderPrompt(root, config, {
+      role: "reviewer",
+      ...work,
+      decisions: others.map(renderDecision).join("\n") || "None yet."
+    })
+    const ask = (text: string, resume?: string) =>
+      box.agent({
+        role: "reviewer",
+        agent: config.agents.reviewer,
+        prompt: text,
+        signals: [COMPLETE],
+        onOutput: r.output(n, "reviewer"),
+        resume,
+        signal
+      })
+    let answer = await ask(prompt.text)
+    let parsed = parseReview(answer.output)
+    let retries = 0
+    while ("error" in parsed && retries < REVIEW_RETRIES && answer.session) {
+      retries++
+      answer = await ask(
+        `The orchestrator could not read your review: ${parsed.error}. Change no file. Re-emit only the <review> block the prompt describes, then ${COMPLETE}.`,
+        answer.session
+      )
+      parsed = parseReview(answer.output)
+    }
+    if ("error" in parsed) {
+      const why = answer.session ? `after ${retries} retries` : "and its session was not available to resume"
+      return { error: `The reviewer gave no readable review ${why}: ${parsed.error}.` }
+    }
+    const { findings } = parsed
+    const raised = await updateDecisions(root, r.spec, (existing) => {
+      const next = raiseDecisions(existing, { raisedBy: n, run: r.run, findings })
+      return { decisions: next.decisions, result: next.raised }
+    })
+    for (const d of raised)
+      r.emit({ kind: "decision.raised", run: r.run, lane: r.lane, at: clock().toISOString(), ticket: n, text: d.text })
+    return { findings }
+  }
+
+  /** Commits what an agent left uncommitted in `tree`, so removing the worktree loses nothing. */
+  const commitLeftovers = async (tree: string, subject: string, run: string) => {
+    const git = new Git(tree)
+    if (!(await git.raw(["status", "--porcelain"])).trim()) return
+    await git.raw(["add", "-A"])
+    await git.raw(["commit", "-m", subject, "-m", `Specwright-Run: ${run}`])
+  }
+
   const liveRun = (run: string): Run => {
     const r = live.get(run)
     if (!r) throw new Error(`No run ${run} is live.`)
@@ -820,6 +945,21 @@ export function createEngine(options: EngineOptions): Engine {
       } catch (e) {
         return { ok: false, reason: why(e) }
       }
+    },
+    decisions: (spec) => readDecisions(root, spec),
+    async closeDecision(spec, id, answer) {
+      const { name } = await gitIdentity(root)
+      if (!name) throw new Invalid("No git user.name: set it so a closed decision says who answered it.")
+      const closed = { by: name, answer, at: clock().toISOString() }
+      return updateDecisions(root, spec, (decisions) => {
+        const after = closeDecision(decisions, id, closed)
+        if ("error" in after) {
+          throw after.error === "not-found"
+            ? new NotFound(`Spec #${spec}'s lane has no decision ${id}.`)
+            : new Invalid(`Decision ${id} on spec #${spec}'s lane is already closed.`)
+        }
+        return { decisions: after.decisions, result: after.closed }
+      })
     },
     subscribe(onEvent) {
       eventListeners.add(onEvent)
