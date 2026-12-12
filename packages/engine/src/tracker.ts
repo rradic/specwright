@@ -28,6 +28,8 @@ export type DiagnosticKind =
   | "unknown-blocker"
   | "cycle"
   | "duplicate"
+  /** GitHub: a blocker in another repo; it counts as done once closed (a warning), and until then holds the ticket out (an error). */
+  | "external-blocker"
 
 /** A read's result, together with every diagnostic found on the way. */
 export interface Read<A> {

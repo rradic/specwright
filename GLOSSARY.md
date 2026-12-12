@@ -31,7 +31,7 @@ A ticket (or spec) that must be done before another can start.
 _Avoid_: dependency, prerequisite
 
 **Diagnostic**:
-A problem the source found while reading a project's specs and tickets (a malformed file, a duplicate number, a missing parent, a blocker cycle), reported with the file and the reason instead of stopping the read. An item with an error-level diagnostic is left out of every build.
+A problem the source found while reading a project's specs and tickets (a malformed file, a duplicate number, a missing parent, a blocker cycle, a blocker in another repo), reported with the file and the reason instead of stopping the read. An item with an error-level diagnostic is left out of every build.
 _Avoid_: error, warning (as the noun for the record), lint
 
 **Frontier**:

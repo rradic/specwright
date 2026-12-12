@@ -11,6 +11,7 @@ export {
   NO_GATES,
   type ProjectConfig
 } from "./config.js"
+export { type GitHubTrackerOptions, githubTracker } from "./github/tracker.js"
 export { type LocalTrackerOptions, localTracker } from "./local/tracker.js"
 export {
   type Change,
