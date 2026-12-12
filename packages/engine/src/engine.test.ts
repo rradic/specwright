@@ -219,6 +219,30 @@ describe("the engine", () => {
     )
   })
 
+  test("a red merge gate reverts the merge on the lane and fails the ticket", async () => {
+    const root = await project({}, GATES.replace("test -f hello.txt", "false"))
+    const h = await host(root)
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    const events = await h.finished
+
+    const kinds = events.map((e) => e.kind)
+    expect(kinds).toContain("worker.failed")
+    expect(kinds).not.toContain("worker.merged")
+    // The merge stays in history, followed by its revert: hello.txt is gone from the lane's tip.
+    const subjects = (await git(root, ["log", "--first-parent", "--format=%s", `main..${LANE}`])).trim().split("\n")
+    expect(subjects[0]).toMatch(/^Revert "?Merge issue-2|^Revert merge of issue-2/)
+    expect(subjects.some((s) => s.startsWith("Merge issue-2"))).toBe(true)
+    expect(await git(root, ["ls-tree", "--name-only", LANE])).not.toContain("hello.txt")
+  })
+
+  test("two starts on one lane: exactly one gets the lock", async () => {
+    const root = await project()
+    const h = await host(root)
+    const [a, b] = await Promise.all([h.engine.start(1, { credentials: CREDENTIALS }), h.engine.start(1, { credentials: CREDENTIALS })])
+    await h.finished
+    expect([a.ok, b.ok].sort()).toEqual([false, true])
+  })
+
   describe("start refuses, with a reason and no side effects", () => {
     const refuses = async (root: string, credentials: Credentials, reason: RegExp) => {
       const before = await git(root, ["for-each-ref"])

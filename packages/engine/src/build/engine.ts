@@ -8,13 +8,22 @@
  * close on the lane. Review, parallel rounds, sync and failures' comments come with later tickets.
  */
 import { join } from "node:path"
-import { type FinishReason, frontier, planRound, prioritize, type RoundPlan, type RunEvent, type Ticket } from "@specwright/core"
+import {
+  type FinishReason,
+  frontier,
+  idleFinish,
+  planRound,
+  prioritize,
+  type RoundPlan,
+  type RunEvent,
+  type Ticket
+} from "@specwright/core"
 import { type AgentRole, NO_GATES, type ProjectConfig } from "../config.js"
 import { findLane } from "../local/lane.js"
 import type { Tracker } from "../tracker.js"
 import { addWorktree, Git, gitIdentity, laneName, removeWorktree } from "./git.js"
 import { implementPrompt } from "./prompts.js"
-import { acquireLock, ignoreRunFiles, liveLock, RunLog, releaseLock, runIdOf, specLogDir } from "./run-log.js"
+import { acquireLock, ignoreRunFiles, liveLock, type RunLock, RunLog, releaseLock, runIdOf, specLogDir } from "./run-log.js"
 import type { Sandbox, SandboxSession } from "./sandbox.js"
 
 /** What the host hands in on `start`; the engine never reads the keychain or the environment. */
@@ -69,34 +78,52 @@ export function createEngine(options: EngineOptions): Engine {
     return { plan, waiting }
   }
 
-  /** Why `start` must refuse, before anything is written; `undefined` when it may go. */
-  const refusal = async (spec: number, credentials: Credentials) => {
+  const running = (spec: number, lock: RunLock) => `A run is already running on spec #${spec}'s lane (run ${lock.runId}, pid ${lock.pid}).`
+
+  /** Why `start` must refuse, before anything is written, or the claude credential and git identity it needs. */
+  const refusal = async (
+    spec: number,
+    credentials: Credentials
+  ): Promise<{ refused: string } | { claude: string; env: Readonly<Record<string, string>> }> => {
     const lock = await liveLock(root, spec)
-    if (lock) return `A run is already running on spec #${spec}'s lane (run ${lock.runId}, pid ${lock.pid}).`
-    if (!credentials.claude) return "No Claude credential: add one in Settings → Accounts."
-    if (config.build.gates === NO_GATES) return `${NO_GATES}: set build.gates in .specwright/project.yaml.`
+    if (lock) return { refused: running(spec, lock) }
+    if (!credentials.claude) return { refused: "No Claude credential: add one in Settings → Accounts." }
+    if (config.build.gates === NO_GATES) return { refused: `${NO_GATES}: set build.gates in .specwright/project.yaml.` }
     const identity = await gitIdentity(root)
-    if (!identity.name) return "No git user.name: set it so the engine's and the agents' commits are signed."
-    return undefined
+    if (!identity.name) return { refused: "No git user.name: set it so the engine's and the agents' commits are signed." }
+    return { claude: credentials.claude, env: identity.env }
   }
 
   const start: Engine["start"] = async (spec, { credentials }) => {
     let lane: string
-    let refused: string | undefined
+    let go: { claude: string; env: Readonly<Record<string, string>> }
     try {
-      refused = await refusal(spec, credentials)
+      const checked = await refusal(spec, credentials)
+      if ("refused" in checked) return { ok: false, reason: checked.refused }
+      go = checked
       const { value: specItem } = await tracker.spec(spec)
       lane = (await findLane(root, spec)) ?? laneName(spec, specItem.ticket.title)
     } catch (e) {
       return { ok: false, reason: why(e) }
     }
-    if (refused) return { ok: false, reason: refused }
 
     const startedAt = clock()
     const run = runIdOf(startedAt)
-    await ignoreRunFiles(root)
-    await acquireLock(root, spec, { runId: run, pid: process.pid, startedAt: startedAt.toISOString() })
-    const log = await RunLog.open(join(specLogDir(root, spec), run))
+    let log: RunLog
+    try {
+      await ignoreRunFiles(root)
+      // The atomic write is the real check: another start may have passed `refusal` at the same time.
+      const held = await acquireLock(root, spec, { runId: run, pid: process.pid, startedAt: startedAt.toISOString() })
+      if (held) return { ok: false, reason: running(spec, held) }
+    } catch (e) {
+      return { ok: false, reason: why(e) }
+    }
+    try {
+      log = await RunLog.open(join(specLogDir(root, spec), run))
+    } catch (e) {
+      await releaseLock(root, spec, run).catch(() => undefined)
+      return { ok: false, reason: why(e) }
+    }
     const emit = (event: RunEvent) => {
       log.event(event)
       for (const listener of eventListeners) listener(event)
@@ -105,16 +132,8 @@ export function createEngine(options: EngineOptions): Engine {
       log.output(ticket, role, chunk)
       for (const listener of outputListeners) listener({ run, ticket, role, chunk })
     }
-    const identity = await gitIdentity(root)
-    void play({
-      spec,
-      lane,
-      run,
-      emit,
-      output,
-      env: identity.env,
-      claude: credentials.claude as string
-    })
+    // `play` settles its own failures; a throw out of its cleanup must not become an unhandled rejection.
+    void play({ spec, lane, run, emit, output, env: go.env, claude: go.claude }).catch(() => undefined)
     return { ok: true, run }
   }
 
@@ -137,17 +156,17 @@ export function createEngine(options: EngineOptions): Engine {
     let laneBox: SandboxSession | undefined
     let finish: { reason: FinishReason; message?: string } = { reason: "error", message: "The run ended unexpectedly." }
     try {
+      emit({ kind: "run.start", ...common(), spec })
       if (!(await git.hasBranch(lane))) await git.raw(["branch", lane, config.base])
       await addWorktree(root, laneTree, lane)
       laneBox = await sandbox.open({ worktree: laneTree, env: r.env, claude: r.claude })
-      emit({ kind: "run.start", ...common(), spec })
       const failed = new Set<number>()
       finish = { reason: "round-cap" }
       for (let round = 1; round <= config.build.maxRounds; round++) {
         const { plan, waiting } = await planFor(spec, failed)
         const going = plan.goes[0]?.ticket
         if (!going) {
-          finish = { reason: waiting.length || failed.size ? "nothing-ready" : "done" }
+          finish = { reason: idleFinish({ waiting: waiting.length, failed: failed.size }) }
           break
         }
         emit({ kind: "round.start", ...common(), round, tickets: [going.number] })
@@ -160,8 +179,11 @@ export function createEngine(options: EngineOptions): Engine {
     } finally {
       await laneBox?.close().catch(() => undefined)
       await removeWorktree(laneTree).catch(() => undefined)
-      emit({ kind: "run.finish", ...common(), ...finish })
-      await releaseLock(root, spec, run)
+      try {
+        emit({ kind: "run.finish", ...common(), ...finish })
+      } finally {
+        await releaseLock(root, spec, run).catch(() => undefined)
+      }
     }
   }
 
@@ -185,14 +207,18 @@ export function createEngine(options: EngineOptions): Engine {
     const tree = join(root, ".specwright", "worktrees", branch)
     const laneGit = new Git(laneTree)
     emit({ kind: "worker.start", ...common() })
-    await tracker.claim(n)
-    await addWorktree(root, tree, branch, lane)
-    const box = await sandbox.open({ worktree: tree, env: r.env, claude: r.claude })
+    let box: SandboxSession | undefined
+    let treeAdded = false
     let merged = false
     try {
+      await tracker.claim(n)
+      await addWorktree(root, tree, branch, lane)
+      treeAdded = true
+      const opened = await sandbox.open({ worktree: tree, env: r.env, claude: r.claude })
+      box = opened
       const [{ value: item }, { value: specItem }] = await Promise.all([tracker.item(n), tracker.spec(r.spec)])
       const implemented = await step("implement", () =>
-        box.agent({
+        opened.agent({
           role: "implementer",
           agent: config.agents.implementer,
           prompt: implementPrompt({ issue: item.body, spec: specItem.body, branch, base: lane, complete: COMPLETE, blocked: BLOCKED }),
@@ -221,7 +247,8 @@ export function createEngine(options: EngineOptions): Engine {
       const passed = await mergeGate(laneBox, before, r.output(n, "gate"))
       emit({ kind: "gate.result", run, lane, at: clock().toISOString(), gate: "merge", passed })
       if (!passed) {
-        await laneGit.raw(["reset", "--hard", before])
+        await laneGit.raw(["revert", "--no-commit", "-m", "1", "HEAD"])
+        await laneGit.raw(["commit", "-m", `Revert merge of ${branch}: the merge gate failed`, "-m", `Specwright-Run: ${run}`])
         return await fail("The merge gate failed.")
       }
       const commit = (await laneGit.raw(["rev-parse", "HEAD"])).trim()
@@ -229,10 +256,13 @@ export function createEngine(options: EngineOptions): Engine {
       emit({ kind: "worker.merged", ...common(), commit })
       merged = true
       return true
+    } catch (e) {
+      if (merged) throw e
+      return await fail(why(e) || "The worker failed unexpectedly.").catch(() => false)
     } finally {
-      await box.close().catch(() => undefined)
-      await removeWorktree(tree)
-      if (merged) await new Git(root).raw(["branch", "-D", branch])
+      await box?.close().catch(() => undefined)
+      if (treeAdded) await removeWorktree(tree).catch(() => undefined)
+      if (merged) await new Git(root).raw(["branch", "-D", branch]).catch(() => undefined)
     }
   }
 

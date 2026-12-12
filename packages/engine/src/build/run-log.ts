@@ -40,9 +40,25 @@ export async function liveLock(root: string, spec: number): Promise<RunLock | un
   return typeof lock.pid === "number" && alive(lock.pid) ? lock : undefined
 }
 
-export async function acquireLock(root: string, spec: number, lock: RunLock): Promise<void> {
+/**
+ * Takes the lane's lock atomically (`wx`): `undefined` when it is ours, else the live lock that won.
+ * A stale lock is replaced after re-reading it; a lost race for the replacement refuses too.
+ */
+export async function acquireLock(root: string, spec: number, lock: RunLock): Promise<RunLock | undefined> {
   await mkdir(specLogDir(root, spec), { recursive: true })
-  await writeFile(lockFile(root, spec), JSON.stringify(lock))
+  const file = lockFile(root, spec)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await writeFile(file, JSON.stringify(lock), { flag: "wx" })
+      return undefined
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e
+    }
+    const held = await liveLock(root, spec)
+    if (held) return held
+    await rm(file, { force: true })
+  }
+  return (await liveLock(root, spec)) ?? { runId: "unknown", pid: 0, startedAt: lock.startedAt }
 }
 
 /** Removes the lock if it is still this run's. */
