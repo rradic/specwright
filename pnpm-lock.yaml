@@ -198,6 +198,9 @@ importers:
       '@specwright/core':
         specifier: workspace:*
         version: link:../core
+      effect:
+        specifier: 4.0.3
+        version: 4.0.3
       simple-git:
         specifier: ^4.3.0
         version: 4.3.0
