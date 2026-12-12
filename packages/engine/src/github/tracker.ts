@@ -1,0 +1,231 @@
+/**
+ * The GitHub tracker (spec #19, ticket #22): specs and tickets as issues of one repo, read over the
+ * REST API with `fetch` (ADR 0003). A spec is an issue labelled `spec`; its tickets are its
+ * sub-issues, their blockers GitHub's native blocked-by, the owner the assignee, the Touches the
+ * body's. Built from plain data: it reads no keychain and no environment.
+ *
+ * Only the reads are built; the writes, `claim`, `release`, `landed` and `subscribe` fail with
+ * `Unavailable` until their tickets land.
+ */
+import { blockerCycles, laneDone, parseTouches, type Ticket } from "@specwright/core"
+import type { Diagnostic, Item, Read, Tracker } from "../tracker.js"
+import { Invalid, NotFound, Unavailable } from "../tracker.js"
+import { type Rest, rest } from "./http.js"
+
+export interface GitHubTrackerOptions {
+  /** `owner/name`. */
+  readonly repo: string
+  /** A token that can read the repo's issues; it stays in this process. */
+  readonly token: string
+  /** The base branch. */
+  readonly base: string
+  /** The REST API root; GitHub.com's by default. */
+  readonly apiUrl?: string
+}
+
+const SPEC_LABEL = "spec"
+
+/** The fields of a REST issue the tracker reads (https://docs.github.com/en/rest/issues/issues#get-an-issue). */
+interface Issue {
+  readonly number: number
+  readonly title: string
+  readonly state: "open" | "closed"
+  readonly labels: readonly string[]
+  readonly assignee: string | undefined
+  readonly body: string
+  readonly updatedAt: string
+  /** `owner/name`, from `repository_url`. */
+  readonly repo: string
+  readonly pullRequest: boolean
+}
+
+const record = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {})
+
+function toIssue(raw: unknown): Issue {
+  const r = record(raw)
+  if (typeof r.number !== "number" || typeof r.title !== "string") throw new Unavailable("GitHub sent an issue without a number or title.")
+  const login = record(r.assignee).login
+  return {
+    number: r.number,
+    title: r.title,
+    state: r.state === "closed" ? "closed" : "open",
+    // A label is an object with a `name`, or a bare string.
+    labels: (Array.isArray(r.labels) ? r.labels : []).flatMap((l) => {
+      const name = typeof l === "string" ? l : record(l).name
+      return typeof name === "string" ? [name] : []
+    }),
+    assignee: typeof login === "string" ? login : undefined,
+    body: typeof r.body === "string" ? r.body : "",
+    updatedAt: typeof r.updated_at === "string" ? r.updated_at : "",
+    repo: typeof r.repository_url === "string" ? r.repository_url.split("/").slice(-2).join("/").toLowerCase() : "",
+    pullRequest: r.pull_request !== undefined && r.pull_request !== null
+  }
+}
+
+const isSpec = (issue: Issue) => issue.labels.includes(SPEC_LABEL)
+
+export function githubTracker(options: GitHubTrackerOptions): Tracker {
+  const { repo, base } = options
+  const here = repo.toLowerCase()
+  const api: Rest = rest(options.apiUrl ?? "https://api.github.com", options.token)
+  const path = `/repos/${repo}`
+  const where = (number: number) => `${repo}#${number}`
+
+  /** An issue of this repo, not a pull request; `undefined` when there is none. */
+  async function issue(number: number): Promise<Issue | undefined> {
+    const raw = await api.get(`${path}/issues/${number}`)
+    if (raw === undefined) return undefined
+    const found = toIssue(raw)
+    return found.pullRequest ? undefined : found
+  }
+
+  async function specIssue(spec: number): Promise<Issue> {
+    const found = await issue(spec)
+    if (!found || !isSpec(found)) throw new NotFound(`No spec #${spec}.`)
+    return found
+  }
+
+  /** The issue's parent, when it has one in this repo. */
+  async function parent(number: number): Promise<Issue | undefined> {
+    const raw = await api.get(`${path}/issues/${number}/parent`)
+    if (raw === undefined) return undefined
+    const found = toIssue(raw)
+    return found.repo === here ? found : undefined
+  }
+
+  /**
+   * The issue as a ticket of `spec`, with its blockers in this repo. A blocker in another repo
+   * isn't a number of this repo, so it is left out of `blockedBy` with an `external-blocker`
+   * diagnostic: closed, it counts as done (a warning); open, the ticket is left out of builds
+   * until it closes (an error).
+   */
+  async function ticketOf(found: Issue, spec: number | undefined): Promise<Read<Ticket>> {
+    const raw = (await api.list(`${path}/issues/${found.number}/dependencies/blocked_by`)) ?? []
+    const blockers = raw.map(toIssue)
+    const diagnostics: Diagnostic[] = blockers
+      .filter((b) => b.repo !== here)
+      .map((b) => {
+        const closed = b.state === "closed"
+        return {
+          file: where(found.number),
+          item: found.number,
+          level: closed ? "warning" : "error",
+          kind: "external-blocker",
+          reason: closed
+            ? `Blocked by ${b.repo}#${b.number} in another repo, which is closed; it counts as done.`
+            : `Blocked by ${b.repo}#${b.number} in another repo, which is open; the ticket is left out of builds until it closes.`
+        }
+      })
+    const ticket: Ticket = {
+      number: found.number,
+      title: found.title,
+      spec,
+      open: found.state === "open",
+      labels: found.labels,
+      blockedBy: blockers
+        .filter((b) => b.repo === here)
+        .map((b) => b.number)
+        .sort((a, b) => a - b),
+      owner: found.assignee,
+      touches: isSpec(found) ? undefined : parseTouches(found.body)
+    }
+    return { value: ticket, diagnostics }
+  }
+
+  const asItem = (found: Issue, ticket: Ticket): Item => ({ ticket, body: found.body, hash: found.updatedAt })
+
+  async function readTickets(spec: number): Promise<Read<readonly Ticket[]>> {
+    await specIssue(spec)
+    const subs = ((await api.list(`${path}/issues/${spec}/sub_issues`)) ?? [])
+      .map(toIssue)
+      .filter((i) => i.repo === here && !i.pullRequest)
+      .sort((a, b) => a.number - b.number)
+    const reads = await Promise.all(subs.map((s) => ticketOf(s, spec)))
+    const tickets = reads.map((r) => r.value)
+    const diagnostics = reads.flatMap((r) => r.diagnostics)
+    for (const [number, cycle] of [...blockerCycles(tickets)].sort(([a], [b]) => a - b)) {
+      diagnostics.push({
+        file: where(number),
+        item: number,
+        level: "warning",
+        kind: "cycle",
+        reason: `In a blocked-by cycle, ${cycle.map((n) => `#${n}`).join(" → ")}; it stays Blocked until the cycle is broken.`
+      })
+    }
+    return { value: tickets, diagnostics }
+  }
+
+  /** The spec's lane, `spec-<n>-<slug>` (ADR 0002); `Invalid` when two branches match. */
+  async function lane(spec: number): Promise<string | undefined> {
+    const refs = ((await api.get(`${path}/git/matching-refs/heads/spec-${spec}-`)) ?? []) as unknown[]
+    const names = (Array.isArray(refs) ? refs : []).flatMap((r) => {
+      const ref = record(r).ref
+      return typeof ref === "string" ? [ref.replace(/^refs\/heads\//, "")] : []
+    })
+    if (names.length > 1) throw new Invalid(`Spec #${spec} has more than one lane: ${names.join(", ")}.`)
+    return names[0]
+  }
+
+  /** Whether the branch's tip is in the base branch: compared to it, the branch is behind or the same. */
+  async function inBase(branch: string): Promise<boolean> {
+    const status = record(await api.get(`${path}/compare/${encodeURIComponent(base)}...${encodeURIComponent(branch)}`)).status
+    return status === "behind" || status === "identical"
+  }
+
+  /**
+   * Another spec's ticket is in the base branch when its spec's lane is: merged, or gone (deleted
+   * after its PR merged, or never made). A ticket with no spec has no lane.
+   */
+  async function closedOnBase(number: number): Promise<boolean> {
+    const found = await issue(number)
+    if (found?.state !== "closed") return false
+    const spec = await parent(number)
+    if (!spec) return true
+    const branch = await lane(spec.number)
+    return branch === undefined || inBase(branch)
+  }
+
+  const notYet = (what: string) => async (): Promise<never> => {
+    throw new Unavailable(`The GitHub tracker can't ${what} yet.`)
+  }
+
+  return {
+    async spec(spec) {
+      const found = await specIssue(spec)
+      const { value, diagnostics } = await ticketOf(found, undefined)
+      return { value: asItem(found, value), diagnostics }
+    },
+    tickets: readTickets,
+    async item(number) {
+      const found = await issue(number)
+      if (!found) throw new NotFound(`No spec or ticket #${number}.`)
+      const spec = isSpec(found) ? undefined : await parent(number)
+      if (spec && isSpec(spec)) {
+        // Read through the spec, so diagnostics that need its other tickets (cycles) are found.
+        const read = await readTickets(spec.number)
+        const ticket = read.value.find((t) => t.number === number)
+        if (ticket) return { value: asItem(found, ticket), diagnostics: read.diagnostics.filter((d) => d.item === number) }
+      }
+      const { value, diagnostics } = await ticketOf(found, spec?.number)
+      return { value: asItem(found, value), diagnostics }
+    },
+    async done(spec) {
+      const { value: tickets } = await readTickets(spec)
+      const own = new Set(tickets.map((t) => t.number))
+      const others = [...new Set(tickets.flatMap((t) => t.blockedBy))].filter((n) => !own.has(n))
+      const closed = await Promise.all(others.map(async (n) => [n, await closedOnBase(n)] as const))
+      return laneDone({ own: tickets, closedOnBase: new Set(closed.filter(([, c]) => c).map(([n]) => n)) })
+    },
+    comment: notYet("comment"),
+    setLabels: notYet("set labels"),
+    close: notYet("close an issue"),
+    editBody: notYet("edit a body"),
+    claim: notYet("claim a ticket"),
+    release: notYet("release a ticket"),
+    landed: notYet("tell whether a lane landed"),
+    subscribe: notYet("report changes"),
+    renumber: async () => {
+      throw new Invalid("GitHub numbers its issues: two can't share a number, so nothing is renumbered.")
+    }
+  }
+}
