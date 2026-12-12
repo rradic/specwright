@@ -12,6 +12,7 @@ import type { Diagnostic, Item, Read, Tracker } from "../tracker.js"
 import { Invalid, NotFound, Unavailable } from "../tracker.js"
 import { branchNumbers, leadingNumber, withNumber } from "./branches.js"
 import { type ItemFile, parseItemFile, rewriteFrontmatter } from "./format.js"
+import { closedOn, findLane, isLanded } from "./lane.js"
 
 /** What the local tracker needs, as plain data; it doesn't read `.specwright/project.yaml`. */
 export interface LocalTrackerOptions {
@@ -239,7 +240,22 @@ const repoint = (from: number, to: number) => (doc: Document) => {
 
 const unavailable = (what: string) => () => Promise.reject(new Unavailable(`The local tracker can't ${what} yet.`))
 
+/** The spec an item belongs to, whose lane overlays its status: a spec's own, a ticket's parent spec. */
+const specOf = (scan: Scan, found: Found): number | undefined => {
+  if (found.isSpec) return found.file.id
+  const parent = found.file.parent
+  return parent !== undefined && scan.items.get(parent)?.isSpec ? parent : undefined
+}
+
+const withOpen = (item: Item, open: boolean): Item => (item.ticket.open === open ? item : { ...item, ticket: { ...item.ticket, open } })
+
 export function localTracker(options: LocalTrackerOptions): Tracker {
+  const { root, specsDir, base } = options
+  /** The items closed on the spec's lane tip; empty with no lane. */
+  const closedOnLane = async (spec: number | undefined): Promise<ReadonlySet<number>> => {
+    const lane = spec === undefined ? undefined : await findLane(root, spec)
+    return lane ? closedOn(root, specsDir, lane) : new Set()
+  }
   const found = async (number: number, specOnly: boolean): Promise<{ scan: Scan; found: Found }> => {
     const result = await scan(options)
     const item = result.items.get(number)
@@ -249,9 +265,22 @@ export function localTracker(options: LocalTrackerOptions): Tracker {
     if (!item || (specOnly && !item.isSpec)) throw new NotFound(`No ${specOnly ? "spec" : "spec or ticket"} #${number}.`)
     return { scan: result, found: item }
   }
+  /** The spec's own items: the spec and its tickets, closed if closed in the working tree or on its lane. */
+  const own = async (spec: number) => {
+    const { scan, found: specItem } = await found(spec, true)
+    const closed = await closedOnLane(spec)
+    const items = [...scan.items.values()]
+      .filter((f) => specOf(scan, f) === spec)
+      .map((f) => withOpen(f.item, f.item.ticket.open && !closed.has(f.file.id)))
+    return { scan, specItem, items }
+  }
   const readItem = async (number: number, specOnly: boolean): Promise<Read<Item>> => {
     const { scan, found: item } = await found(number, specOnly)
-    return { value: item.item, diagnostics: scan.diagnostics.filter((d) => d.item === number) }
+    const closed = await closedOnLane(specOf(scan, item))
+    return {
+      value: withOpen(item.item, item.item.ticket.open && !closed.has(number)),
+      diagnostics: scan.diagnostics.filter((d) => d.item === number)
+    }
   }
 
   return {
@@ -268,9 +297,10 @@ export function localTracker(options: LocalTrackerOptions): Tracker {
       }
       if (specItem && !specItem.isSpec) throw new NotFound(`No spec #${spec}.`)
       const folders = new Set(specs.map((s) => s.folder))
+      const closed = await closedOnLane(spec)
       const tickets = [...scanned.items.values()]
         .filter((f) => !f.isSpec && f.file.parent === spec && (specItem !== undefined || folders.has(f.folder)))
-        .map((f) => f.item.ticket)
+        .map((f) => withOpen(f.item, f.item.ticket.open && !closed.has(f.file.id)).ticket)
         .sort((a, b) => a.number - b.number)
       const numbers = new Set([spec, ...tickets.map((t) => t.number)])
       const diagnostics = scanned.diagnostics.filter(
@@ -278,13 +308,24 @@ export function localTracker(options: LocalTrackerOptions): Tracker {
       )
       return { value: tickets, diagnostics }
     },
+    async done(spec) {
+      const { items } = await own(spec)
+      const mine = new Set(items.map((i) => i.ticket.number))
+      const done = new Set(items.filter((i) => !i.ticket.open).map((i) => i.ticket.number))
+      for (const n of await closedOn(root, specsDir, base)) if (!mine.has(n)) done.add(n)
+      return done
+    },
+    async landed(spec) {
+      await found(spec, true)
+      const lane = await findLane(root, spec)
+      return lane !== undefined && isLanded(root, lane, base)
+    },
     comment: unavailable("comment"),
     setLabels: unavailable("set labels"),
     close: unavailable("close"),
     editBody: unavailable("edit a body"),
     claim: unavailable("claim"),
     release: unavailable("release"),
-    landed: unavailable("tell whether a lane landed"),
     async renumber(number, file) {
       const result = await scan(options)
       const candidates = result.shared.get(number) ?? [result.items.get(number)].filter((f) => f !== undefined)
