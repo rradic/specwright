@@ -173,4 +173,40 @@ describe("the IPC adapter", () => {
     expect(received).toEqual([{ kind: "call", id: 0 }])
     expect(port.sent).toEqual([{ kind: "result", id: 0 }])
   })
+
+  test("an Electron message port is started when listened on", () => {
+    let started = 0
+    const port = Object.assign(new EventEmitter(), { postMessage: () => undefined, start: () => started++ })
+    electronPortEndpoint(port).listen(() => undefined)
+    expect(started).toBe(1)
+  })
+
+  test("an unknown request kind is answered with an error", async () => {
+    const scripted = scriptedEngine()
+    const { port1, port2 } = new MessageChannel()
+    open.push(serveEngine(scripted.engine, portEndpoint(port1)), port1, port2)
+    const replies: unknown[] = []
+    port2.on("message", (m) => replies.push(m))
+
+    port2.postMessage({ kind: "bogus", id: 5 })
+
+    await expect.poll(() => replies.length).toBe(1)
+    expect(replies[0]).toMatchObject({ kind: "error", id: 5 })
+  })
+
+  test("a closed server sends no reply for a call still running", async () => {
+    const scripted = scriptedEngine()
+    const { port1, port2 } = new MessageChannel()
+    const server = serveEngine(scripted.engine, portEndpoint(port1))
+    open.push(port1, port2)
+    const replies: unknown[] = []
+    port2.on("message", (m) => replies.push(m))
+
+    port2.postMessage({ kind: "call", id: 1, method: "plan", args: [7] })
+    server.close()
+    port2.postMessage({ kind: "call", id: 2, method: "plan", args: [7] })
+    await new Promise((r) => setTimeout(r, 50))
+
+    expect(replies).toEqual([])
+  })
 })

@@ -20,7 +20,11 @@ export interface Endpoint {
   listen(onMessage: (message: unknown) => void): () => void
 }
 
-/** A side that is listening on an endpoint; `close` stops it and leaves the endpoint open. */
+/**
+ * A side that is listening on an endpoint; `close` stops it and leaves the endpoint open. A server
+ * sends nothing more after `close`, even for a call still running. A client cannot tell that the
+ * other process died: the host must call `close()` when it exits, which rejects every pending call.
+ */
 export interface Closeable {
   close(): void
 }
@@ -53,7 +57,10 @@ const STREAMS: ReadonlySet<string> = new Set<Streams>(["subscribe", "subscribeOu
 
 /** Serves `engine` on `endpoint`: answers every call and forwards every run event and worker output. */
 export function serveEngine(engine: Engine, endpoint: Endpoint): Closeable {
-  const post = (reply: Reply) => endpoint.post(reply)
+  let closed = false
+  const post = (reply: Reply) => {
+    if (!closed) endpoint.post(reply)
+  }
   const offEvents = engine.subscribe((event) => post({ kind: "run.event", event }))
   const offOutput = engine.subscribeOutput((output) => post({ kind: "worker.output", output }))
 
@@ -67,6 +74,7 @@ export function serveEngine(engine: Engine, endpoint: Endpoint): Closeable {
 
   const offRequests = endpoint.listen((message) => {
     const request = message as Request
+    if (closed) return
     if (request.kind === "buildImage") {
       void answer(request.id, () => engine.buildImage((chunk) => post({ kind: "image.output", id: request.id, chunk })))
     } else if (request.kind === "call") {
@@ -74,11 +82,17 @@ export function serveEngine(engine: Engine, endpoint: Endpoint): Closeable {
         const method = callable(engine, request.method)
         return method.call(engine, ...request.args)
       })
+    } else {
+      const unknown = request as { id?: unknown; kind?: unknown }
+      if (typeof unknown.id === "number") {
+        post({ kind: "error", id: unknown.id, message: `The engine has no request kind ${String(unknown.kind)}.` })
+      }
     }
   })
 
   return {
     close() {
+      closed = true
       offRequests()
       offEvents()
       offOutput()
@@ -162,11 +176,14 @@ export function portEndpoint(port: MessagePort): Endpoint {
 }
 
 /**
- * An Electron port (the utility process's `process.parentPort`, or a `MessagePortMain`) as an
- * endpoint, typed by shape so nothing here imports Electron: it delivers `{ data }` events.
+ * An Electron port as an endpoint, typed by shape so nothing here imports Electron: it delivers
+ * `{ data }` events. `process.parentPort` (the utility-process side) needs no `start`; a
+ * `MessagePortMain` holds its messages until `start()`, which `listen` calls when the port has it.
+ * The main process's `UtilityProcess` object is not covered: it emits the message itself, not `{ data }`.
  */
 export function electronPortEndpoint(port: {
   postMessage(message: unknown): void
+  start?(): void
   on(event: "message", listener: (event: { data: unknown }) => void): unknown
   off(event: "message", listener: (event: { data: unknown }) => void): unknown
 }): Endpoint {
@@ -175,6 +192,7 @@ export function electronPortEndpoint(port: {
     listen(onMessage) {
       const listener = (event: { data: unknown }) => onMessage(event.data)
       port.on("message", listener)
+      port.start?.()
       return () => port.off("message", listener)
     }
   }
