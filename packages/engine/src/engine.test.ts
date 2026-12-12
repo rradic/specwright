@@ -44,7 +44,7 @@ base: main
 pr: none
 build:
   gates:
-    merge: ["test -f hello.txt"]
+    merge: ["test ! -f red.txt"]
 `
 
 /** A tmpdir repo on `main`, committed by Ada: one local spec (#1, "Ticket graph") with one ready ticket (#2). */
@@ -75,6 +75,7 @@ const implementer: FakeAgent = async ({ exec, say }) => {
   return "Done. <promise>COMPLETE</promise>"
 }
 
+const COMPLETE = "<promise>COMPLETE</promise>"
 const CREDENTIALS: Credentials = { claude: "claude-secret" }
 const AT = new Date("2026-12-12T10:30:00.123Z")
 const RUN_ID = "2026-12-12T10-30-00Z"
@@ -89,10 +90,25 @@ interface Host {
 }
 
 /** The headless test host: an engine over the local tracker and the fake sandbox, collecting both streams. */
-async function host(root: string, agents: Parameters<typeof fakeSandbox>[0] = { implementer }, at = AT): Promise<Host> {
+async function host(
+  root: string,
+  agents: Parameters<typeof fakeSandbox>[0] = { implementer },
+  options: { at?: Date; remote?: string } = {}
+): Promise<Host> {
   const config = await loadProjectConfig(root)
   const tracker = localTracker({ root, specsDir: "specs", base: config.base })
-  return hostOver(root, createEngine({ root, config, tracker, sandbox: fakeSandbox(agents), clock: () => at }))
+  const at = options.at ?? AT
+  return hostOver(
+    root,
+    createEngine({
+      root,
+      config,
+      tracker,
+      sandbox: fakeSandbox(agents),
+      clock: () => at,
+      ...(options.remote === undefined ? {} : { remote: options.remote })
+    })
+  )
 }
 
 /** Collects an engine's two streams. */
@@ -112,6 +128,9 @@ function hostOver(root: string, engine: Engine): Host {
 const LANE = "spec-1-ticket-graph"
 const runDir = (root: string) => join(root, ".specwright", "logs", "spec-1", RUN_ID)
 const git = (root: string, args: string[]) => simpleGit(root).raw(args)
+/** Whether `ancestor` is in `ref`'s history (simple-git resolves `merge-base --is-ancestor`'s exit 1). */
+const contains = async (dir: string, ancestor: string, ref: string) =>
+  (await simpleGit(dir).raw(["merge-base", ancestor, ref])) === (await simpleGit(dir).raw(["rev-parse", ancestor]))
 const exists = (path: string) =>
   access(path).then(
     () => true,
@@ -148,6 +167,7 @@ describe("the engine", () => {
     const kinds = events.map((e) => (e.kind === "step.start" || e.kind === "step.finish" ? `${e.kind}:${e.step}` : e.kind))
     expect(kinds).toEqual([
       "run.start",
+      "gate.result",
       "round.start",
       "worker.start",
       "step.start:implement",
@@ -157,10 +177,15 @@ describe("the engine", () => {
       "gate.result",
       "worker.merged",
       "round.finish",
+      "gate.result",
       "run.finish"
     ])
     expect(events[0]).toMatchObject({ kind: "run.start", run: RUN_ID, lane: LANE, spec: 1 })
-    expect(events.find((e) => e.kind === "gate.result")).toMatchObject({ gate: "merge", passed: true })
+    expect(events.filter((e) => e.kind === "gate.result")).toMatchObject([
+      { gate: "preflight", passed: true },
+      { gate: "merge", passed: true },
+      { gate: "lane-end", passed: true }
+    ])
     expect(events.at(-1)).toMatchObject({ kind: "run.finish", reason: "done" })
 
     // The same events, in the same order, in events.jsonl.
@@ -172,7 +197,7 @@ describe("the engine", () => {
     const parents = (await git(root, ["rev-list", "--parents", "-n", "1", (merge as { commit: string }).commit])).trim().split(" ")
     expect(parents).toHaveLength(3)
     expect(await git(root, ["log", "-1", "--format=%s", parents[2] as string])).toBe("Add hello (#2)\n")
-    expect(await git(root, ["merge-base", "--is-ancestor", (merge as { commit: string }).commit, LANE])).toBe("")
+    expect(await contains(root, (merge as { commit: string }).commit, LANE)).toBe(true)
 
     // The ticket is closed by a commit on the lane, after the merge; main still has it open.
     const close = (await git(root, ["log", "-1", "--format=%s", LANE])).trim()
@@ -224,21 +249,210 @@ describe("the engine", () => {
     )
   })
 
-  test("a red merge gate reverts the merge on the lane and fails the ticket", async () => {
-    const root = await project({}, GATES.replace("test -f hello.txt", "false"))
-    const h = await host(root)
-    await h.engine.start(1, { credentials: CREDENTIALS })
-    const events = await h.finished
+  describe("gates", () => {
+    /** The implementer also leaves `red.txt`, which the merge gate (`test ! -f red.txt`) rejects. */
+    const redImplementer: FakeAgent = async ({ exec }) => {
+      await exec("echo hello > hello.txt && echo red > red.txt && git add . && git commit -q -m 'Add hello (#2)'")
+      return COMPLETE
+    }
 
-    const kinds = events.map((e) => e.kind)
-    expect(kinds).toContain("worker.failed")
-    expect(kinds).not.toContain("worker.merged")
-    // The merge stays in history, followed by its revert and the failure's comment: hello.txt is gone from the lane's tip.
-    const subjects = (await git(root, ["log", "--first-parent", "--format=%s", `main..${LANE}`])).trim().split("\n")
-    expect(subjects[0]).toBe("Log on #2: Read the DAG")
-    expect(subjects[1]).toMatch(/^Revert "?Merge issue-2|^Revert merge of issue-2/)
-    expect(subjects.some((s) => s.startsWith("Merge issue-2"))).toBe(true)
-    expect(await git(root, ["ls-tree", "--name-only", LANE])).not.toContain("hello.txt")
+    test("a red preflight dispatches no ticket and ends the run as error with the gate's output", async () => {
+      const root = await project({}, GATES.replace("test ! -f red.txt", "echo lint says no; exit 3"))
+      const h = await host(root)
+      await h.engine.start(1, { credentials: CREDENTIALS })
+      const events = await h.finished
+
+      expect(events.map((e) => e.kind)).toEqual(["run.start", "gate.result", "run.finish"])
+      expect(events[1]).toMatchObject({ gate: "preflight", passed: false })
+      expect(events[2]).toMatchObject({ reason: "error", message: expect.stringContaining("lint says no") })
+      // Nothing was claimed or built: the lane is main and no ticket branch exists.
+      expect(await git(root, ["rev-parse", LANE])).toBe(await git(root, ["rev-parse", "main"]))
+      expect(await git(root, ["branch", "--list", "issue-*"])).toBe("")
+    })
+
+    test("a merge gate the fix pass turns green keeps the merge", async () => {
+      const root = await project()
+      const fixer: FakeAgent = async ({ exec, prompt }) => {
+        expect(prompt).toContain("red.txt")
+        await exec("git rm -q red.txt && git commit -q -m 'Remove red.txt'")
+        return "fixed"
+      }
+      const h = await host(root, { implementer: redImplementer, fixer })
+      await h.engine.start(1, { credentials: CREDENTIALS })
+      const events = await h.finished
+
+      expect(events.filter((e) => e.kind === "gate.result")).toMatchObject([
+        { gate: "preflight", passed: true },
+        { gate: "merge", passed: true },
+        { gate: "lane-end", passed: true }
+      ])
+      expect(events.map((e) => e.kind)).toContain("worker.merged")
+      const files = await git(root, ["ls-tree", "--name-only", LANE])
+      expect(files).toContain("hello.txt")
+      expect(files).not.toContain("red.txt")
+    })
+
+    test("a merge gate still red after the fix pass reverts the merge and fails the ticket", async () => {
+      const root = await project()
+      const fixer: FakeAgent = async () => "I could not fix it."
+      const h = await host(root, { implementer: redImplementer, fixer })
+      await h.engine.start(1, { credentials: CREDENTIALS })
+      const events = await h.finished
+
+      const kinds = events.map((e) => e.kind)
+      expect(kinds).toContain("worker.failed")
+      expect(kinds).not.toContain("worker.merged")
+      expect(events.filter((e) => e.kind === "gate.result")).toMatchObject([
+        { gate: "preflight", passed: true },
+        { gate: "merge", passed: false }
+      ])
+      // The merge stays in history, followed by its revert and the failure's comment: the lane's code is main's again.
+      const subjects = (await git(root, ["log", "--first-parent", "--format=%s", `main..${LANE}`])).trim().split("\n")
+      expect(subjects).toEqual(["Log on #2: Read the DAG", "Revert merge of issue-2: the merge gate failed", `Merge issue-2 into ${LANE}`])
+      expect(await git(root, ["rev-parse", `${LANE}~1^{tree}`])).toBe(await git(root, ["rev-parse", "main^{tree}"]))
+    })
+
+    test("a red lane-end gate gets one fix pass", async () => {
+      const root = await project(
+        {},
+        GATES.replace('merge: ["test ! -f red.txt"]', 'merge: ["true"]\n    lane_end: ["test -f checked.txt"]')
+      )
+      const fixer: FakeAgent = async ({ exec, say }) => {
+        say("adding checked.txt\n")
+        await exec("echo ok > checked.txt")
+        return "fixed"
+      }
+      const h = await host(root, { implementer, fixer })
+      await h.engine.start(1, { credentials: CREDENTIALS })
+      const events = await h.finished
+
+      expect(events.filter((e) => e.kind === "gate.result").at(-1)).toMatchObject({ gate: "lane-end", passed: true })
+      // The fixer's uncommitted change is committed on the lane, and its output has no ticket.
+      expect(await git(root, ["ls-tree", "--name-only", LANE])).toContain("checked.txt")
+      expect(h.output).toContainEqual({ run: RUN_ID, role: "fixer", chunk: "adding checked.txt\n" })
+      expect(await readFile(join(runDir(root), "lane-fixer.log"), "utf8")).toBe("adding checked.txt\n")
+    })
+  })
+
+  describe("syncing the lane with the base", () => {
+    /** An existing lane with one commit of its own, and a main that moved on since. */
+    async function drifted(config: string, laneFile = "lane.txt"): Promise<string> {
+      const root = await project({}, config)
+      await git(root, ["checkout", "-q", "-b", LANE])
+      await writeFile(join(root, laneFile), "from the lane\n")
+      await git(root, ["add", "."])
+      await git(root, ["commit", "-q", "-m", "Lane work"])
+      await git(root, ["checkout", "-q", "main"])
+      await writeFile(join(root, "main.txt"), "from main\n")
+      await writeFile(join(root, laneFile === "lane.txt" ? "other.txt" : laneFile), "from main\n")
+      await git(root, ["add", "."])
+      await git(root, ["commit", "-q", "-m", "Main work"])
+      return root
+    }
+
+    test("merge brings the base in with a --no-ff merge commit", async () => {
+      const root = await drifted(GATES)
+      const laneBefore = (await git(root, ["rev-parse", LANE])).trim()
+      const h = await host(root)
+      await h.engine.start(1, { credentials: CREDENTIALS })
+      await h.finished
+
+      const log = (await git(root, ["log", "--first-parent", "--format=%H %P|%s", `main..${LANE}`])).trim().split("\n")
+      const merge = log.find((l) => l.endsWith(`|Merge main into ${LANE}`)) ?? ""
+      expect(merge.split("|")[0]?.split(" ").slice(1)).toEqual([laneBefore, (await git(root, ["rev-parse", "main"])).trim()])
+    })
+
+    test("rebase replays the lane onto the base and keeps the ticket merges' --no-ff shape", async () => {
+      const root = await project({}, GATES.replace("build:", "build:\n  sync: rebase"))
+      const first = await host(root)
+      await first.engine.start(1, { credentials: CREDENTIALS })
+      await first.finished
+      await writeFile(join(root, "main.txt"), "from main\n")
+      await git(root, ["add", "main.txt"])
+      await git(root, ["commit", "-q", "-m", "Main work"])
+
+      const second = await host(root, { implementer }, { at: new Date("2026-12-12T11:00:00Z") })
+      await second.engine.start(1, { credentials: CREDENTIALS })
+      await second.finished
+
+      expect(await contains(root, "main", LANE)).toBe(true)
+      expect(await git(root, ["log", "--merges", "--format=%s", `main..${LANE}`])).toBe(`Merge issue-2 into ${LANE}\n`)
+      const merge = (await git(root, ["log", "--merges", "--format=%H", `main..${LANE}`])).trim()
+      expect(await git(root, ["log", "-1", "--format=%s", `${merge}^2`])).toBe("Add hello (#2)\n")
+      expect(await git(root, ["rev-parse", `${merge}^1`])).toBe(await git(root, ["rev-parse", "main"]))
+    })
+
+    test("rebase force-pushes the lane with a lease when the remote has it", async () => {
+      const remote = await mkdtemp(join(tmpdir(), "specwright-remote-"))
+      await simpleGit(remote).init(["--bare", "-b", "main"])
+      const config = GATES.replace("pr: none", "pr: github\ngithub:\n  repo: ada/project").replace("build:", "build:\n  sync: rebase")
+      const root = await drifted(config)
+      await git(root, ["push", "-q", remote, "main", LANE])
+      const h = await host(root, { implementer }, { remote })
+      await h.engine.start(1, { credentials: CREDENTIALS })
+      await h.finished
+
+      const pushed = (await simpleGit(remote).raw(["rev-parse", LANE])).trim()
+      expect(await contains(remote, "main", pushed)).toBe(true)
+      expect(await simpleGit(remote).raw(["log", "-1", "--format=%s", pushed])).toBe("Lane work\n")
+    })
+
+    test.each(["merge", "rebase"])(
+      "a base that conflicts with the lane ends the run as lane-conflict, the lane as it was (%s)",
+      async (sync) => {
+        const root = await drifted(GATES.replace("build:", `build:\n  sync: ${sync}`), "shared.txt")
+        const before = await git(root, ["for-each-ref", "refs/heads"])
+        const h = await host(root)
+        await h.engine.start(1, { credentials: CREDENTIALS })
+        const events = await h.finished
+
+        expect(events.map((e) => e.kind)).toEqual(["run.start", "run.finish"])
+        expect(events[1]).toMatchObject({ reason: "lane-conflict", message: expect.stringContaining("shared.txt") })
+        expect(await git(root, ["for-each-ref", "refs/heads"])).toBe(before)
+      }
+    )
+  })
+
+  describe("a ticket that conflicts with the lane tip", () => {
+    test("fails with the files in its comment, keeps its work on issue-<n>-conflict-<runId>, and is rebuilt from the lane tip next run", async () => {
+      const root = await project()
+      // An earlier attempt left issue-2 with its own hello.txt; main has since written another.
+      await git(root, ["checkout", "-q", "-b", "issue-2"])
+      await writeFile(join(root, "hello.txt"), "earlier attempt\n")
+      await git(root, ["add", "hello.txt"])
+      await git(root, ["commit", "-q", "-m", "Earlier attempt (#2)"])
+      await git(root, ["checkout", "-q", "main"])
+      await writeFile(join(root, "hello.txt"), "main's\n")
+      await git(root, ["add", "hello.txt"])
+      await git(root, ["commit", "-q", "-m", "Main's hello"])
+      const attempt = (await git(root, ["rev-parse", "issue-2"])).trim()
+
+      const first = await host(root)
+      await first.engine.start(1, { credentials: CREDENTIALS })
+      const events = await first.finished
+
+      expect(events.find((e) => e.kind === "worker.failed")).toMatchObject({ ticket: 2, reason: expect.stringContaining("hello.txt") })
+      const ticket = await git(root, ["show", `${LANE}:specs/0001-ticket-graph/tickets/0002-read-the-dag.md`])
+      expect(ticket).toMatch(/conflicts with .*hello\.txt/)
+      expect(await git(root, ["branch", "--list", "issue-2*", "--format=%(refname:short)"])).toBe(`issue-2-conflict-${RUN_ID}\n`)
+      // The work survives: the earlier attempt and this run's commit, nothing rewritten.
+      expect(await git(root, ["log", "--format=%s", `main..issue-2-conflict-${RUN_ID}`])).toBe("Add hello (#2)\nEarlier attempt (#2)\n")
+      expect(await contains(root, attempt, `issue-2-conflict-${RUN_ID}`)).toBe(true)
+
+      const prompts: string[] = []
+      const fresh: FakeAgent = async ({ exec, prompt }) => {
+        prompts.push(prompt)
+        await exec("echo resolved > hello.txt && git add hello.txt && git commit -q -m 'Add hello (#2)'")
+        return COMPLETE
+      }
+      const second = await host(root, { implementer: fresh }, { at: new Date("2026-12-12T11:00:00Z") })
+      await second.engine.start(1, { credentials: CREDENTIALS })
+      const again = await second.finished
+
+      expect(prompts[0]).toContain(`issue-2-conflict-${RUN_ID}`)
+      expect(again.map((e) => e.kind)).toContain("worker.merged")
+      expect(await git(root, ["show", `${LANE}:hello.txt`])).toBe("resolved\n")
+    })
   })
 
   test("two starts on one lane: exactly one gets the lock", async () => {
@@ -421,7 +635,7 @@ describe("failures and resume", () => {
       found = await exists(join(turn.worktree, "wip.txt"))
       return implementer(turn)
     }
-    const second = await host(root, { implementer: resumed }, LATER)
+    const second = await host(root, { implementer: resumed }, { at: LATER })
     await second.engine.start(1, { credentials: CREDENTIALS })
     const again = await second.finished
     expect(found).toBe(true)
@@ -455,7 +669,7 @@ describe("failures and resume", () => {
       base = (await turn.exec("git rev-parse HEAD")).stdout.trim()
       return implementer(turn)
     }
-    const second = await host(root, { implementer: fresh }, LATER)
+    const second = await host(root, { implementer: fresh }, { at: LATER })
     await second.engine.start(1, { credentials: CREDENTIALS })
     await second.finished
     expect(wip).toBe(false)
