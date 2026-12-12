@@ -8,7 +8,7 @@ Already settled for every spec: `docs/brief.md`, `GLOSSARY.md`, `docs/adr/0001`â
 
 ## v0.1: headless core and engine
 
-### 2. Local tracker
+### ~~2. Local tracker~~ (#11)
 
 `packages/engine`: specs and tickets read from and written to files in the repo.
 

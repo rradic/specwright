@@ -12,5 +12,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "effect": "4.0.3"
   }
 }
