@@ -1,4 +1,5 @@
 /** The engine's git on the host (spec #19): lanes, worktrees under `.specwright/worktrees/`, the host's identity. */
+import { execFile } from "node:child_process"
 import { rm } from "node:fs/promises"
 import { simpleGit } from "simple-git"
 
@@ -6,6 +7,18 @@ export class Git {
   constructor(private readonly dir: string) {}
   raw(args: readonly string[]): Promise<string> {
     return simpleGit(this.dir).raw([...args])
+  }
+  /**
+   * Runs git and reports its exit code. Not simple-git, which resolves a non-zero exit whose
+   * stderr is empty: a conflicted merge or `merge-base --is-ancestor` saying no.
+   */
+  exit(args: readonly string[]): Promise<{ readonly code: number; readonly output: string }> {
+    return new Promise((resolve) => {
+      execFile("git", [...args], { cwd: this.dir, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
+        const code = error === null ? 0 : typeof error.code === "number" ? error.code : 1
+        resolve({ code, output: `${stdout}${stderr}` })
+      })
+    })
   }
   async hasBranch(branch: string): Promise<boolean> {
     return (await this.raw(["branch", "--list", branch])).trim() !== ""
@@ -60,4 +73,21 @@ export async function addWorktree(root: string, path: string, branch: string, fr
 export async function removeWorktree(path: string): Promise<void> {
   await new Git(path).raw(["checkout", "--detach"])
   await rm(path, { recursive: true, force: true })
+}
+
+/** The files a merge or rebase stopped on, unresolved. */
+export async function unmergedFiles(dir: string): Promise<string[]> {
+  const out = await new Git(dir).raw(["diff", "--name-only", "--diff-filter=U"])
+  return out.split("\n").filter(Boolean)
+}
+
+/** Whether `ancestor` is reachable from `ref`: then merging it brings nothing. */
+export async function isAncestor(dir: string, ancestor: string, ref: string): Promise<boolean> {
+  return (await new Git(dir).exit(["merge-base", "--is-ancestor", ancestor, ref])).code === 0
+}
+
+/** The newest `issue-<n>-conflict-<runId>` branch a conflict left, `undefined` when none did (run ids sort by time). */
+export async function conflictBranch(root: string, n: number): Promise<string | undefined> {
+  const out = await new Git(root).raw(["for-each-ref", "--format=%(refname:short)", `refs/heads/issue-${n}-conflict-*`])
+  return out.split("\n").filter(Boolean).sort().at(-1)
 }

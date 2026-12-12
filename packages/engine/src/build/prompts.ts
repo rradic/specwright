@@ -9,6 +9,8 @@ export function implementPrompt(args: {
   readonly base: string
   readonly complete: string
   readonly blocked: string
+  /** The branch an earlier attempt left when it conflicted with the lane, to reuse what still applies. */
+  readonly previous?: string
 }): string {
   return `# TASK
 
@@ -28,6 +30,12 @@ ${args.spec}
 
 </spec>
 
-When the ticket is done and committed, output ${args.complete}. If you can't finish, output ${args.blocked} followed by why.
+${
+  args.previous === undefined
+    ? ""
+    : `An earlier attempt at this ticket conflicted with \`${args.base}\` and was set aside on branch \`${args.previous}\`. Start from \`${args.base}\`'s tip and reuse what still applies from it (\`git diff ${args.base}...${args.previous}\`).
+
+`
+}When the ticket is done and committed, output ${args.complete}. If you can't finish, output ${args.blocked} followed by why.
 `
 }

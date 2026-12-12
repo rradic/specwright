@@ -95,7 +95,8 @@ export class RunLog {
     appendFileSync(join(this.dir, "events.jsonl"), `${encodeEventLine(event)}\n`)
   }
 
-  output(ticket: number, role: string, chunk: string): void {
-    appendFileSync(join(this.dir, `${ticket}-${role}.log`), chunk)
+  /** `<ticket>-<role>.log`, or `lane-<role>.log` for output no ticket owns (the preflight and lane-end gates and their fix passes). */
+  output(ticket: number | undefined, role: string, chunk: string): void {
+    appendFileSync(join(this.dir, `${ticket ?? "lane"}-${role}.log`), chunk)
   }
 }
