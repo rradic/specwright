@@ -14,6 +14,7 @@ import {
   type FinishReason,
   frontier,
   idleFinish,
+  ownedByOther,
   planRound,
   prioritize,
   type RoundPlan,
@@ -99,7 +100,7 @@ export function createEngine(options: EngineOptions): Engine {
     if (lock) return { refused: running(spec, lock) }
     const [{ value: specItem }, me] = await Promise.all([tracker.spec(spec), tracker.me()])
     const owner = specItem.ticket.owner
-    if (owner !== undefined && owner !== me) return { refused: `Spec #${spec} is owned by ${owner}: only they can build its lane.` }
+    if (ownedByOther(owner, me)) return { refused: `Spec #${spec} is owned by ${owner}: only they can build its lane.` }
     if (!credentials.claude) return { refused: "No Claude credential: add one in Settings → Accounts." }
     if (config.build.gates === NO_GATES) return { refused: `${NO_GATES}: set build.gates in .specwright/project.yaml.` }
     const identity = await gitIdentity(root)
@@ -190,12 +191,15 @@ export function createEngine(options: EngineOptions): Engine {
       for (let round = 1; ; round++) {
         const { plan, waiting } = await planFor(spec, r.failed)
         const going = plan.goes.map((g) => g.ticket)
-        if (going.length === 0) {
-          finish = { reason: idleFinish({ waiting: waiting.length, failed: r.failed.size }) }
-          break
-        }
-        if (round > config.build.maxRounds) {
-          finish = { reason: "round-cap" }
+        const ending = idleFinish({
+          going: going.length,
+          round,
+          maxRounds: config.build.maxRounds,
+          waiting: waiting.length,
+          failed: r.failed.size
+        })
+        if (ending) {
+          finish = { reason: ending }
           break
         }
         emit({ kind: "round.start", ...common(), round, tickets: going.map((t) => t.number) })
@@ -247,57 +251,19 @@ export function createEngine(options: EngineOptions): Engine {
     let treeAdded = false
     let merged = false
     try {
-      const failure = await (async (): Promise<string | undefined> => {
-        await tracker.claim(n)
-        await onLane(() => addWorktree(root, tree, branch, lane))
-        treeAdded = true
-        const opened = await sandbox.open({ worktree: tree, env: r.env, claude: r.claude })
-        box = opened
-        const [{ value: item }, { value: specItem }] = await Promise.all([tracker.item(n), tracker.spec(r.spec)])
-        const implemented = await step("implement", () =>
-          opened.agent({
-            role: "implementer",
-            agent: config.agents.implementer,
-            prompt: implementPrompt({ issue: item.body, spec: specItem.body, branch, base: lane, complete: COMPLETE, blocked: BLOCKED }),
-            signals: [COMPLETE, BLOCKED],
-            onOutput: r.output(n, "implementer")
-          })
-        )
-        if (implemented.signal === BLOCKED) {
-          const said = implemented.output.slice(implemented.output.indexOf(BLOCKED) + BLOCKED.length).trim()
-          return said ? `The implementer is blocked: ${said}` : "The implementer is blocked and gave no reason."
-        }
-        if (implemented.signal !== COMPLETE) return "The implementer did not finish."
-        const ahead = Number((await laneGit.raw(["rev-list", "--count", `${lane}..${branch}`])).trim())
-        if (ahead === 0) return "The implementer made no commits."
-
-        return onLane(async () => {
-          const before = (await laneGit.raw(["rev-parse", "HEAD"])).trim()
-          const mergedOk = await step("merge", async () => {
-            try {
-              await laneGit.raw(["merge", "--no-ff", "-m", `Merge ${branch} into ${lane}`, "-m", `Specwright-Run: ${run}`, branch])
-              return true
-            } catch {
-              await laneGit.raw(["merge", "--abort"]).catch(() => undefined)
-              return false
-            }
-          })
-          if (!mergedOk) return `Merging ${branch} into ${lane} failed.`
-
-          const passed = await mergeGate(laneBox, before, r.output(n, "gate"))
-          emit({ kind: "gate.result", run, lane, at: clock().toISOString(), gate: "merge", passed })
-          if (!passed) {
-            await laneGit.raw(["revert", "--no-commit", "-m", "1", "HEAD"])
-            await laneGit.raw(["commit", "-m", `Revert merge of ${branch}: the merge gate failed`, "-m", `Specwright-Run: ${run}`])
-            return "The merge gate failed."
-          }
-          const commit = (await laneGit.raw(["rev-parse", "HEAD"])).trim()
-          await tracker.close(n, { worktree: laneTree, run })
-          emit({ kind: "worker.merged", ...common(), commit })
-          merged = true
-          return undefined
+      await tracker.claim(n)
+      await onLane(() => addWorktree(root, tree, branch, lane))
+      treeAdded = true
+      const opened = await sandbox.open({ worktree: tree, env: r.env, claude: r.claude })
+      box = opened
+      let failure = await implement(r, n, opened, branch, step, laneGit)
+      if (failure === undefined) {
+        failure = await onLane(async () => {
+          const result = await mergeIntoLane(r, n, branch, laneTree, laneBox, step)
+          merged = result.merged
+          return result.failure
         })
-      })()
+      }
       if (failure !== undefined) await fail(failure)
     } catch (e) {
       if (merged) throw e
@@ -308,6 +274,72 @@ export function createEngine(options: EngineOptions): Engine {
       if (treeAdded) await removeWorktree(tree).catch(() => undefined)
       if (merged) await onLane(() => new Git(root).raw(["branch", "-D", branch])).catch(() => undefined)
     }
+  }
+
+  type Step = <A>(name: "implement" | "merge", body: () => Promise<A>) => Promise<A>
+
+  /** Runs the implementer on `branch`; the reason it failed, or nothing when it committed work. */
+  const implement = async (
+    r: Run,
+    n: number,
+    box: SandboxSession,
+    branch: string,
+    step: Step,
+    laneGit: Git
+  ): Promise<string | undefined> => {
+    const [{ value: item }, { value: specItem }] = await Promise.all([tracker.item(n), tracker.spec(r.spec)])
+    const implemented = await step("implement", () =>
+      box.agent({
+        role: "implementer",
+        agent: config.agents.implementer,
+        prompt: implementPrompt({ issue: item.body, spec: specItem.body, branch, base: r.lane, complete: COMPLETE, blocked: BLOCKED }),
+        signals: [COMPLETE, BLOCKED],
+        onOutput: r.output(n, "implementer")
+      })
+    )
+    if (implemented.signal === BLOCKED) {
+      const said = implemented.output.slice(implemented.output.lastIndexOf(BLOCKED) + BLOCKED.length).trim()
+      return said ? `The implementer is blocked: ${said}` : "The implementer is blocked and gave no reason."
+    }
+    if (implemented.signal !== COMPLETE) return "The implementer did not finish."
+    const ahead = Number((await laneGit.raw(["rev-list", "--count", `${r.lane}..${branch}`])).trim())
+    return ahead === 0 ? "The implementer made no commits." : undefined
+  }
+
+  /** Merges `branch` into the lane and gates it (call inside `onLane`); `merged` once the ticket is closed on the lane. */
+  const mergeIntoLane = async (
+    r: Run,
+    n: number,
+    branch: string,
+    laneTree: string,
+    laneBox: SandboxSession,
+    step: Step
+  ): Promise<{ merged: boolean; failure?: string }> => {
+    const { run, lane, emit } = r
+    const laneGit = new Git(laneTree)
+    const before = (await laneGit.raw(["rev-parse", "HEAD"])).trim()
+    const mergedOk = await step("merge", async () => {
+      try {
+        await laneGit.raw(["merge", "--no-ff", "-m", `Merge ${branch} into ${lane}`, "-m", `Specwright-Run: ${run}`, branch])
+        return true
+      } catch {
+        await laneGit.raw(["merge", "--abort"]).catch(() => undefined)
+        return false
+      }
+    })
+    if (!mergedOk) return { merged: false, failure: `Merging ${branch} into ${lane} failed.` }
+
+    const passed = await mergeGate(laneBox, before, r.output(n, "gate"))
+    emit({ kind: "gate.result", run, lane, at: clock().toISOString(), gate: "merge", passed })
+    if (!passed) {
+      await laneGit.raw(["revert", "--no-commit", "-m", "1", "HEAD"])
+      await laneGit.raw(["commit", "-m", `Revert merge of ${branch}: the merge gate failed`, "-m", `Specwright-Run: ${run}`])
+      return { merged: false, failure: "The merge gate failed." }
+    }
+    const commit = (await laneGit.raw(["rev-parse", "HEAD"])).trim()
+    await tracker.close(n, { worktree: laneTree, run })
+    emit({ kind: "worker.merged", run, lane, at: clock().toISOString(), ticket: n, commit })
+    return { merged: true }
   }
 
   /** `build.install`, then each merge gate command with `{base}` set to the lane before the merge; red on the first failure. */

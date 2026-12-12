@@ -51,10 +51,15 @@ export function frontier({ tickets, done, me, skip }: FrontierInput): Frontier {
   return { ready, waiting }
 }
 
+/** Whether `owner` is someone other than `me`: an unowned item is nobody else's. */
+export function ownedByOther(owner: string | undefined, me: string | undefined): owner is string {
+  return owner !== undefined && owner !== me
+}
+
 function waitReasons(ticket: Ticket, done: ReadonlySet<number>, me: string | undefined): WaitReason[] {
   const reasons: WaitReason[] = []
   if (!ticket.labels.includes(READY_FOR_AGENT)) reasons.push({ kind: "not-ready", sentence: `not ${READY_FOR_AGENT}` })
-  if (ticket.owner !== undefined && ticket.owner !== me) {
+  if (ownedByOther(ticket.owner, me)) {
     reasons.push({ kind: "owned", owner: ticket.owner, sentence: `owned by ${ticket.owner}` })
   }
   const blockers = [...new Set(ticket.blockedBy.filter((b) => !done.has(b)))].sort((a, b) => a - b)
