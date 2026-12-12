@@ -10,7 +10,7 @@ import { blockerCycles, parseTouches, type Ticket } from "@specwright/core"
 import { type Document, isSeq, type Scalar } from "yaml"
 import type { Diagnostic, Item, Read, Tracker } from "../tracker.js"
 import { Invalid, NotFound, Unavailable } from "../tracker.js"
-import { branchNumbers, leadingNumber } from "./branches.js"
+import { branchNumbers, leadingNumber, withNumber } from "./branches.js"
 import { type ItemFile, parseItemFile, rewriteFrontmatter } from "./format.js"
 
 /** What the local tracker needs, as plain data; it doesn't read `.specwright/project.yaml`. */
@@ -164,7 +164,12 @@ async function scan({ root, specsDir }: LocalTrackerOptions): Promise<Scan> {
 
   for (const found of items.values()) {
     const { path, isSpec, file } = found
-    if (!isSpec && (file.parent === undefined || !items.get(file.parent)?.isSpec)) {
+    // A ticket whose parent number is shared still has a known parent when the spec in its own
+    // folder is one of the items sharing it: only the clashing items are left out, not the tickets.
+    const parentKnown =
+      file.parent !== undefined &&
+      (items.get(file.parent)?.isSpec === true || shared.get(file.parent)?.some((s) => s.isSpec && s.folder === found.folder) === true)
+    if (!isSpec && !parentKnown) {
       const why =
         file.parent === undefined
           ? "has no `parent`"
@@ -232,9 +237,6 @@ const repoint = (from: number, to: number) => (doc: Document) => {
   }
 }
 
-/** The name with its leading number replaced by `to`, padded to the same width; the slug stays. */
-const renamed = (name: string, to: number) => name.replace(/^(\d+)-/, (_, digits: string) => `${String(to).padStart(digits.length, "0")}-`)
-
 const unavailable = (what: string) => () => Promise.reject(new Unavailable(`The local tracker can't ${what} yet.`))
 
 export function localTracker(options: LocalTrackerOptions): Tracker {
@@ -256,14 +258,24 @@ export function localTracker(options: LocalTrackerOptions): Tracker {
     spec: (spec) => readItem(spec, true),
     item: (number) => readItem(number, false),
     async tickets(spec) {
-      const { scan, found: specItem } = await found(spec, true)
-      const tickets = [...scan.items.values()]
-        .filter((f) => !f.isSpec && f.file.parent === spec)
+      const scanned = await scan(options)
+      const specItem = scanned.items.get(spec)
+      // A shared number is still read: its tickets are those in the folders of the specs sharing it.
+      const specs = specItem ? [specItem] : (scanned.shared.get(spec) ?? []).filter((f) => f.isSpec)
+      if (specs.length === 0) {
+        if (scanned.shared.has(spec)) throw new Invalid(`#${spec} is the number of more than one item; renumber one of them first.`)
+        throw new NotFound(`No spec #${spec}.`)
+      }
+      if (specItem && !specItem.isSpec) throw new NotFound(`No spec #${spec}.`)
+      const folders = new Set(specs.map((s) => s.folder))
+      const tickets = [...scanned.items.values()]
+        .filter((f) => !f.isSpec && f.file.parent === spec && (specItem !== undefined || folders.has(f.folder)))
         .map((f) => f.item.ticket)
         .sort((a, b) => a.number - b.number)
       const numbers = new Set([spec, ...tickets.map((t) => t.number)])
-      const folder = `${posix.dirname(specItem.path)}/`
-      const diagnostics = scan.diagnostics.filter((d) => d.file.startsWith(folder) || (d.item !== undefined && numbers.has(d.item)))
+      const diagnostics = scanned.diagnostics.filter(
+        (d) => [...folders].some((folder) => d.file.startsWith(`${folder}/`)) || (d.item !== undefined && numbers.has(d.item))
+      )
       return { value: tickets, diagnostics }
     },
     comment: unavailable("comment"),
@@ -289,13 +301,27 @@ export function localTracker(options: LocalTrackerOptions): Tracker {
         doc.set("id", next)
         repoint(number, next)(doc)
       })
-      for (const [f, edit] of rewrites) {
-        const text = rewriteFrontmatter(f.text, edit)
-        if (text !== undefined) await writeFile(join(options.root, f.path), text)
+      const written: Found[] = []
+      let renamedFrom: { from: string; to: string } | undefined
+      try {
+        for (const [f, edit] of rewrites) {
+          const text = rewriteFrontmatter(f.text, edit)
+          if (text === undefined) continue
+          await writeFile(join(options.root, f.path), text)
+          written.push(f)
+        }
+        const from = target.isSpec ? target.folder : target.path
+        const to = posix.join(posix.dirname(from), withNumber(posix.basename(from), next))
+        if (to !== from) {
+          await rename(join(options.root, from), join(options.root, to))
+          renamedFrom = { from, to }
+        }
+      } catch (e) {
+        // Put back what was written, so a failure part-way leaves the files as they were.
+        for (const f of written) await writeFile(join(options.root, f.path), f.text).catch(() => undefined)
+        if (renamedFrom) await rename(join(options.root, renamedFrom.to), join(options.root, renamedFrom.from)).catch(() => undefined)
+        throw new Unavailable(`Can't renumber #${number}: ${e instanceof Error ? e.message : String(e)}`)
       }
-      const from = target.isSpec ? target.folder : target.path
-      const to = posix.join(posix.dirname(from), renamed(posix.basename(from), next))
-      if (to !== from) await rename(join(options.root, from), join(options.root, to))
       return next
     },
     subscribe: unavailable("watch for changes")

@@ -16,6 +16,10 @@ export const leadingNumber = (name: string): number | undefined => {
   return m ? Number(m[1]) : undefined
 }
 
+/** The name with its leading number replaced by `to`, padded to the same width; the slug stays. */
+export const withNumber = (name: string, to: number): string =>
+  name.replace(LEADING_NUMBER, (_, digits: string) => `${String(to).padStart(digits.length, "0")}-`)
+
 /**
  * Where a path (relative to the root) sits in the layout: `<specsDir>/<dir>/spec.md` is a spec,
  * `<specsDir>/<dir>/tickets/<name>.md` a ticket; anything else is not an item file.
@@ -36,10 +40,12 @@ function catFiles(root: string, shas: readonly string[]): Promise<string[]> {
   return new Promise((resolve, reject) => {
     const git = spawn("git", ["cat-file", "--batch"], { cwd: root, stdio: ["pipe", "pipe", "pipe"] })
     const chunks: Buffer[] = []
+    const errors: Buffer[] = []
     git.stdout.on("data", (chunk: Buffer) => chunks.push(chunk))
+    git.stderr.on("data", (chunk: Buffer) => errors.push(chunk))
     git.on("error", reject)
     git.on("close", (code) => {
-      if (code !== 0) return reject(new Error(`git cat-file exited with ${code}`))
+      if (code !== 0) return reject(new Error(`git cat-file exited with ${code}: ${Buffer.concat(errors).toString("utf8").trim()}`))
       const out = Buffer.concat(chunks)
       const texts: string[] = []
       let at = 0

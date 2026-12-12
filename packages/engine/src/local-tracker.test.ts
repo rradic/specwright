@@ -262,6 +262,33 @@ describe("local tracker: renumber", () => {
     expect(status.deleted).toEqual(["specs/0001-graph/tickets/0002-read.md"])
   })
 
+  test("a spec number two specs share: tickets() still returns the tickets and the duplicate diagnostics", async () => {
+    const t = await tracker({
+      "specs/0001-graph/spec.md": SPEC,
+      "specs/0001-graph/tickets/0002-it.md": ticket(2),
+      "specs/0001-board/spec.md": SPEC.replace("Ticket graph", "Board")
+    })
+    const { value, diagnostics } = await t.tickets(1)
+    expect(value.map((x) => x.number)).toEqual([2])
+    expect(pick(diagnostics)).toEqual([
+      { file: "specs/0001-board/spec.md", level: "error", kind: "duplicate" },
+      { file: "specs/0001-graph/spec.md", level: "error", kind: "duplicate" }
+    ])
+  })
+
+  test("a filesystem failure while renumbering is Unavailable and leaves the files as they were", async () => {
+    const root = await repo({ "specs/0001-graph/spec.md": SPEC, "specs/0001-graph/tickets/0002-it.md": ticket(2) })
+    const t = localTracker({ root, specsDir: "specs", base: "main" })
+    await chmod(join(root, "specs/0001-graph/tickets"), 0o555)
+    try {
+      if (process.getuid?.() === 0) return
+      expect(await tagOf(t.renumber(2))).toBe("Unavailable")
+      expect((await t.item(2)).value.ticket.title).toBe("Ticket 2")
+    } finally {
+      await chmod(join(root, "specs/0001-graph/tickets"), 0o755)
+    }
+  })
+
   test("renumbering a spec renames its folder and repoints its tickets' parent and every blocker", async () => {
     const root = await repo(
       {
