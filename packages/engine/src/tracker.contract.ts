@@ -304,5 +304,46 @@ export function trackerContract(source: string, seed: SeedTracker, { numbering }
         expect(await tagOf(tracker.landed(1))).toBe("Invalid")
       })
     })
+
+    test("close closes an item; setLabels replaces its labels", async () => {
+      const tracker = await seed(ALL)
+      await tracker.close(2)
+      await tracker.setLabels(2, ["ticket", "needs-info"])
+      const { value } = await tracker.item(2)
+      expect(value.ticket.open).toBe(false)
+      expect(value.ticket.labels).toEqual(["ticket", "needs-info"])
+    })
+
+    test("claim and release succeed and change nothing", async () => {
+      const tracker = await seed(ALL)
+      const before = await tracker.item(2)
+      await tracker.claim(2)
+      await tracker.release(2)
+      expect(await tracker.item(2)).toEqual(before)
+    })
+
+    test("editBody with the hash from the read replaces the body", async () => {
+      const tracker = await seed(ALL)
+      const { value } = await tracker.item(2)
+      await tracker.editBody(2, "## What to build\n\nRead it twice.\n", value.hash)
+      expect((await tracker.item(2)).value.body.trim()).toBe("## What to build\n\nRead it twice.")
+    })
+
+    test("editBody after the item changed is a Conflict and writes nothing", async () => {
+      const tracker = await seed(ALL)
+      const { value } = await tracker.item(2)
+      await tracker.setLabels(2, ["ticket"])
+      const changed = await tracker.item(2)
+      expect(await tagOf(tracker.editBody(2, "Mine.\n", value.hash))).toBe("Conflict")
+      expect(await tracker.item(2)).toEqual(changed)
+    })
+
+    test("writes to a number nothing has are NotFound", async () => {
+      const tracker = await seed(ALL)
+      expect(await tagOf(tracker.close(99))).toBe("NotFound")
+      expect(await tagOf(tracker.comment(99, "hi"))).toBe("NotFound")
+      expect(await tagOf(tracker.setLabels(99, []))).toBe("NotFound")
+      expect(await tagOf(tracker.editBody(99, "", ""))).toBe("NotFound")
+    })
   })
 }

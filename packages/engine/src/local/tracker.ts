@@ -7,11 +7,12 @@ import { createHash } from "node:crypto"
 import { readdir, readFile, rename, writeFile } from "node:fs/promises"
 import { join, posix } from "node:path"
 import { blockerCycles, laneDone, parseTouches, type Ticket } from "@specwright/core"
+import { simpleGit } from "simple-git"
 import { type Document, isSeq, type Scalar } from "yaml"
-import type { Diagnostic, Item, Read, Tracker } from "../tracker.js"
-import { Invalid, NotFound, Unavailable } from "../tracker.js"
+import type { Diagnostic, Item, Read, Tracker, WriteTarget } from "../tracker.js"
+import { Conflict, Invalid, NotFound, Unavailable } from "../tracker.js"
 import { branchNumbers, leadingNumber, withNumber } from "./branches.js"
-import { type ItemFile, parseItemFile, rewriteFrontmatter } from "./format.js"
+import { appendLog, closeItem, type ItemFile, parseItemFile, replaceBody, rewriteFrontmatter, setItemLabels } from "./format.js"
 import { closedOn, findLane, isLanded } from "./lane.js"
 
 /** What the local tracker needs, as plain data; it doesn't read `.specwright/project.yaml`. */
@@ -25,8 +26,9 @@ export interface LocalTrackerOptions {
 }
 
 interface Found extends Located {
-  readonly text: string
   readonly file: ItemFile
+  /** The file's text as read, which writes rewrite. */
+  readonly text: string
   readonly hash: string
   readonly item: Item
 }
@@ -49,6 +51,8 @@ interface Located {
   readonly expected: number | undefined
 }
 
+const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
 const isMissing = (e: unknown) => (e as { code?: unknown }).code === "ENOENT"
 
 /** The entries of a folder; a missing folder is empty only when `optional`, else it is `Unavailable`. */
@@ -57,7 +61,7 @@ async function entries(dir: string, optional: boolean) {
     return await readdir(dir, { withFileTypes: true })
   } catch (e) {
     if (optional && isMissing(e)) return []
-    throw new Unavailable(`Can't read ${dir}: ${e instanceof Error ? e.message : String(e)}`)
+    throw new Unavailable(`Can't read ${dir}: ${why(e)}`)
   }
 }
 
@@ -100,8 +104,13 @@ async function scan({ root, specsDir }: LocalTrackerOptions): Promise<Scan> {
     try {
       text = await readFile(join(root, path), "utf8")
     } catch (e) {
-      const why = e instanceof Error ? e.message : String(e)
-      diagnostics.push({ file: path, item: expected, level: "error", kind: "unreadable", reason: `Skipped: can't read the file (${why}).` })
+      diagnostics.push({
+        file: path,
+        item: expected,
+        level: "error",
+        kind: "unreadable",
+        reason: `Skipped: can't read the file (${why(e)}).`
+      })
       continue
     }
     const parsed = parseItemFile(text)
@@ -238,6 +247,28 @@ const repoint = (from: number, to: number) => (doc: Document) => {
   }
 }
 
+async function save(root: string, path: string, text: string): Promise<void> {
+  try {
+    await writeFile(join(root, path), text)
+  } catch (e) {
+    throw new Unavailable(`Can't write ${path}: ${why(e)}`)
+  }
+}
+
+/** The git `user.name` a person's `## Log` entries are signed with. */
+async function userName(root: string): Promise<string> {
+  const name = await simpleGit(root)
+    .getConfig("user.name")
+    .then(
+      (c) => c.value?.trim(),
+      (e: unknown) => {
+        throw new Unavailable(`Can't read git user.name: ${why(e)}`)
+      }
+    )
+  if (!name) throw new Unavailable("Set git user.name to sign comments.")
+  return name
+}
+
 const unavailable = (what: string) => () => Promise.reject(new Unavailable(`The local tracker can't ${what} yet.`))
 
 /** The spec an item belongs to, whose lane overlays its status: a spec's own, a ticket's parent spec. */
@@ -249,6 +280,9 @@ const specOf = (scan: Scan, found: Found): number | undefined => {
 
 const withOpen = (item: Item, open: boolean): Item => (item.ticket.open === open ? item : { ...item, ticket: { ...item.ticket, open } })
 
+/** The engine's author name in `## Log`; a person's is their git `user.name`. */
+const ENGINE = "engine"
+
 export function localTracker(options: LocalTrackerOptions): Tracker {
   const { root, specsDir, base } = options
   /** The items closed on the spec's lane tip; empty with no lane. */
@@ -256,8 +290,8 @@ export function localTracker(options: LocalTrackerOptions): Tracker {
     const lane = spec === undefined ? undefined : await findLane(root, spec)
     return lane ? closedOn(root, specsDir, lane) : new Set()
   }
-  const found = async (number: number, specOnly: boolean): Promise<{ scan: Scan; found: Found }> => {
-    const result = await scan(options)
+  const found = async (number: number, specOnly: boolean, root = options.root): Promise<{ scan: Scan; found: Found }> => {
+    const result = await scan({ ...options, root })
     const item = result.items.get(number)
     if (!item && result.shared.has(number)) {
       throw new Invalid(`#${number} is the number of more than one item; renumber one of them first.`)
@@ -280,6 +314,24 @@ export function localTracker(options: LocalTrackerOptions): Tracker {
     return {
       value: withOpen(item.item, item.item.ticket.open && !closed.has(number)),
       diagnostics: scan.diagnostics.filter((d) => d.item === number)
+    }
+  }
+
+  /**
+   * Rewrites one item's file. Without a target it lands in the working tree uncommitted; with one,
+   * in that worktree, committed with a message naming the item.
+   */
+  const write = async (number: number, change: (text: string) => string, target: WriteTarget | undefined, verb: string) => {
+    const root = target?.worktree ?? options.root
+    const { found: item } = await found(number, false, root)
+    const next = change(item.text)
+    if (next === item.text) return
+    await save(root, item.path, next)
+    if (!target) return
+    try {
+      await simpleGit(root).add(item.path).commit(`${verb} #${number}: ${item.file.title}`, [item.path])
+    } catch (e) {
+      throw new Unavailable(`Can't commit ${item.path} in ${root}: ${why(e)}`)
     }
   }
 
@@ -319,12 +371,22 @@ export function localTracker(options: LocalTrackerOptions): Tracker {
       const lane = await findLane(root, spec)
       return lane !== undefined && isLanded(root, lane, base)
     },
-    comment: unavailable("comment"),
-    setLabels: unavailable("set labels"),
-    close: unavailable("close"),
-    editBody: unavailable("edit a body"),
-    claim: unavailable("claim"),
-    release: unavailable("release"),
+    comment: async (number, text, target) => {
+      await found(number, false, target?.worktree)
+      const author = target ? ENGINE : await userName(options.root)
+      await write(number, (old) => appendLog(old, { time: new Date(), author, text }), target, "Log on")
+    },
+    setLabels: (number, labels) => write(number, (old) => setItemLabels(old, labels), undefined, "Update"),
+    close: (number, target) => write(number, closeItem, target, "Close"),
+    async editBody(number, body, hash) {
+      const { found: item } = await found(number, false)
+      const ours = replaceBody(item.text, body)
+      if (item.hash !== hash) throw new Conflict(`#${number} changed since it was read.`, ours, item.text)
+      await save(options.root, item.path, ours)
+    },
+    // The local source has no owner: every item is unowned, so there is nothing to claim.
+    claim: async () => {},
+    release: async () => {},
     async renumber(number, file) {
       const result = await scan(options)
       const candidates = result.shared.get(number) ?? [result.items.get(number)].filter((f) => f !== undefined)
@@ -346,7 +408,6 @@ export function localTracker(options: LocalTrackerOptions): Tracker {
       try {
         for (const [f, edit] of rewrites) {
           const text = rewriteFrontmatter(f.text, edit)
-          if (text === undefined) continue
           await writeFile(join(options.root, f.path), text)
           written.push(f)
         }
