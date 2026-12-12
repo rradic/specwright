@@ -187,24 +187,28 @@ export function githubTracker(options: GitHubTrackerOptions): Tracker {
   }
 
   /** A write's answer: `NotFound` when GitHub has no such issue. */
+  const noIssue = (number: number) => new NotFound(`No spec or ticket #${number}.`)
+
   async function written(number: number, answer: Promise<unknown>): Promise<unknown> {
     const got = await answer
-    if (got === undefined) throw new NotFound(`No spec or ticket #${number}.`)
+    if (got === undefined) throw noIssue(number)
     return got
   }
 
   /** The token's user's login, asked once per tracker (https://docs.github.com/en/rest/users/users#get-the-authenticated-user). */
   let me: Promise<string> | undefined
   function login(): Promise<string> {
-    me ??= api.get("/user").then((raw) => {
+    if (me) return me
+    const asked = api.get("/user").then((raw) => {
       const name = record(raw).login
       if (typeof name !== "string") throw new Unavailable("GitHub named no user for the token.")
       return name
     })
-    me.catch(() => {
-      me = undefined
+    asked.catch(() => {
+      if (me === asked) me = undefined
     })
-    return me
+    me = asked
+    return asked
   }
 
   /** Whether a pull request from the lane was merged (https://docs.github.com/en/rest/pulls/pulls#list-pull-requests). */
@@ -260,7 +264,7 @@ export function githubTracker(options: GitHubTrackerOptions): Tracker {
      */
     async editBody(number, body, hash) {
       const found = await issue(number)
-      if (!found) throw new NotFound(`No spec or ticket #${number}.`)
+      if (!found) throw noIssue(number)
       if (found.updatedAt !== hash) throw new Conflict(`#${number} changed since it was read.`, body, found.body)
       await written(number, api.send("PATCH", `${path}/issues/${number}`, { body }))
     },

@@ -84,7 +84,7 @@ export interface Tracker {
 
   claim(number: number): Promise<void>
   release(number: number): Promise<void>
-  /** Whether the spec's lane is already in the base branch: its tip is an ancestor of it; no lane is `false`. */
+  /** Whether the spec's lane is already in the base branch: its tip is an ancestor of it, or (GitHub) its pull request was merged; no lane is `false`. */
   landed(spec: number): Promise<boolean>
   /**
    * Gives the item the next number and rewrites every `parent` and `blocked_by` that pointed at it;

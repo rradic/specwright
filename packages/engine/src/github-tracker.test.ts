@@ -158,13 +158,16 @@ describe("GitHub tracker", () => {
     test("claim assigns the user GET /user names; release removes only that user", async () => {
       specWithTicket()
       fake.login = "grace"
-      fake.issue(2).assignees = ["ada"]
-      const github = tracker()
-      await github.claim(2)
-      expect(fake.issue(2).assignees).toEqual(["ada", "grace"])
-      await github.release(2)
-      expect(fake.issue(2).assignees).toEqual(["ada"])
-      fake.login = "ada"
+      try {
+        fake.issue(2).assignees = ["ada"]
+        const github = tracker()
+        await github.claim(2)
+        expect(fake.issue(2).assignees).toEqual(["ada", "grace"])
+        await github.release(2)
+        expect(fake.issue(2).assignees).toEqual(["ada"])
+      } finally {
+        fake.login = "ada"
+      }
     })
 
     test("renumber is Invalid: GitHub numbers can't collide", async () => {
