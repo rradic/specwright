@@ -50,7 +50,12 @@ export interface WriteTarget {
 }
 
 /** What `subscribe` reports changed outside the IDE. */
-export type Change = { readonly kind: "items" } | { readonly kind: "lane"; readonly spec: number }
+export interface Change {
+  /** Something under the specs folder changed. */
+  readonly files: boolean
+  /** A local branch or `HEAD` moved. */
+  readonly refs: boolean
+}
 
 export interface Tracker {
   /** A spec; `NotFound` when no spec has this number. */

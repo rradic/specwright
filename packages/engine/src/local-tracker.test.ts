@@ -2,8 +2,8 @@ import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { simpleGit } from "simple-git"
-import { describe, expect, test } from "vitest"
-import { type Conflict, type Diagnostic, localTracker, type Tracker } from "./index.js"
+import { describe, expect, test, vi } from "vitest"
+import { type Change, type Conflict, type Diagnostic, localTracker, type Tracker } from "./index.js"
 import { type SeedItem, type SeedLane, trackerContract } from "./tracker.contract.js"
 
 /**
@@ -270,10 +270,64 @@ describe("local tracker", () => {
     expect((await t.done(1)).has(2)).toBe(true)
     expect((await t.done(4)).has(2)).toBe(false)
   })
+})
 
-  test("methods later tickets implement fail with Unavailable", async () => {
-    const t = await tracker({ "specs/0001-graph/spec.md": SPEC })
-    expect(await tagOf(t.subscribe(() => {}))).toBe("Unavailable")
+describe("local tracker: subscribe", () => {
+  const watchers = () => process.getActiveResourcesInfo().filter((r) => r === "FSEventWrap").length
+  const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+  /** Subscribes, runs `act`, and returns every notification up to well past the debounce. */
+  async function notifications(root: string, act: () => Promise<void>): Promise<Change[]> {
+    const t = localTracker({ root, specsDir: "specs", base: "main" })
+    const seen: Change[] = []
+    const unsubscribe = await t.subscribe((c) => seen.push(c))
+    try {
+      await act()
+      await vi.waitFor(() => expect(seen.length).toBeGreaterThan(0), { timeout: 3000 })
+      await settle(400)
+      return seen
+    } finally {
+      unsubscribe()
+    }
+  }
+
+  test("editing a ticket file outside the IDE is one notification, of files", async () => {
+    const root = await repo({ "specs/0001-graph/spec.md": SPEC, "specs/0001-graph/tickets/0002-it.md": ticket(2) })
+    const seen = await notifications(root, async () => {
+      // A burst: an editor that saves twice, 30 ms apart.
+      await writeFile(join(root, "specs/0001-graph/tickets/0002-it.md"), ticket(2, "", "## What to build\n\nMore.\n"))
+      await settle(30)
+      await writeFile(join(root, "specs/0001-graph/tickets/0002-it.md"), ticket(2, "", "## What to build\n\nMore still.\n"))
+    })
+    expect(seen).toEqual([{ files: true, refs: false }])
+  })
+
+  test("a commit on a lane branch is one notification, of refs", async () => {
+    const root = await repo({ "specs/0001-graph/spec.md": SPEC, "specs/0001-graph/tickets/0002-it.md": ticket(2) })
+    const lane = await mkdtemp(join(tmpdir(), "specwright-lane-"))
+    await simpleGit(root).raw(["worktree", "add", "-b", "spec-1-graph", lane])
+    await settle(100)
+    const seen = await notifications(root, async () => {
+      await writeFile(join(lane, "specs/0001-graph/tickets/0002-it.md"), ticket(2).replace("status: open", "status: closed"))
+      await simpleGit(lane).add(".").commit("Close #2")
+    })
+    expect(seen).toEqual([{ files: false, refs: true }])
+  })
+
+  test("unsubscribe closes every watcher, and no notification follows it", async () => {
+    const root = await repo({ "specs/0001-graph/spec.md": SPEC })
+    const before = watchers()
+    const t = localTracker({ root, specsDir: "specs", base: "main" })
+    const seen: Change[] = []
+    const unsubscribe = await t.subscribe((c) => seen.push(c))
+    expect(watchers()).toBeGreaterThan(before)
+    await writeFile(join(root, "specs/0001-graph/spec.md"), `${SPEC}\nEdited.\n`)
+    unsubscribe()
+    // libuv frees a closed handle on a later turn of the loop, so give it a moment, not forever.
+    await vi.waitFor(() => expect(watchers()).toBe(before), { timeout: 1000 })
+    await settle(300)
+    expect(watchers()).toBe(before)
+    expect(seen).toEqual([])
   })
 })
 

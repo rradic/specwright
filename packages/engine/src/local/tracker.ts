@@ -14,6 +14,7 @@ import { Conflict, Invalid, NotFound, Unavailable } from "../tracker.js"
 import { branchNumbers, leadingNumber, withNumber } from "./branches.js"
 import { appendLog, closeItem, type ItemFile, parseItemFile, replaceBody, rewriteFrontmatter, setItemLabels } from "./format.js"
 import { closedOn, findLane, isLanded } from "./lane.js"
+import { watch } from "./watch.js"
 
 /** What the local tracker needs, as plain data; it doesn't read `.specwright/project.yaml`. */
 export interface LocalTrackerOptions {
@@ -269,8 +270,6 @@ async function userName(root: string): Promise<string> {
   return name
 }
 
-const unavailable = (what: string) => () => Promise.reject(new Unavailable(`The local tracker can't ${what} yet.`))
-
 /** The spec an item belongs to, whose lane overlays its status: a spec's own, a ticket's parent spec. */
 const specOf = (scan: Scan, found: Found): number | undefined => {
   if (found.isSpec) return found.file.id
@@ -425,6 +424,6 @@ export function localTracker(options: LocalTrackerOptions): Tracker {
       }
       return next
     },
-    subscribe: unavailable("watch for changes")
+    subscribe: (onChange) => watch(options.root, options.specsDir, onChange)
   }
 }
