@@ -41,27 +41,45 @@ const leadingNumber = (name: string): number | undefined => {
   return m ? Number(m[1]) : undefined
 }
 
-async function list(dir: string, ofDirs: boolean): Promise<string[]> {
+interface Located {
+  readonly path: string
+  readonly isSpec: boolean
+  readonly expected: number | undefined
+}
+
+const isMissing = (e: unknown) => (e as { code?: unknown }).code === "ENOENT"
+
+/** The entries of a folder; a missing folder is empty only when `optional`, else it is `Unavailable`. */
+async function entries(dir: string, optional: boolean) {
   try {
-    const entries = await readdir(dir, { withFileTypes: true })
-    return entries
-      .filter((e) => (ofDirs ? e.isDirectory() : e.isFile() && e.name.endsWith(".md")))
-      .map((e) => e.name)
-      .sort()
-  } catch {
-    return []
+    return await readdir(dir, { withFileTypes: true })
+  } catch (e) {
+    if (optional && isMissing(e)) return []
+    throw new Unavailable(`Can't read ${dir}: ${e instanceof Error ? e.message : String(e)}`)
   }
 }
 
+const subfolders = async (dir: string, optional = false) =>
+  (await entries(dir, optional))
+    .filter((e) => e.isDirectory())
+    .map((e) => e.name)
+    .sort()
+
+const markdownFiles = async (dir: string, optional = false) =>
+  (await entries(dir, optional))
+    .filter((e) => e.isFile() && e.name.endsWith(".md"))
+    .map((e) => e.name)
+    .sort()
+
 /** Every spec and ticket file under the specs folder, as paths relative to the root. */
-async function paths(root: string, specsDir: string): Promise<{ path: string; isSpec: boolean; expected: number | undefined }[]> {
-  const found: { path: string; isSpec: boolean; expected: number | undefined }[] = []
-  for (const dir of await list(join(root, specsDir), true)) {
+async function paths(root: string, specsDir: string): Promise<Located[]> {
+  const found: Located[] = []
+  for (const dir of await subfolders(join(root, specsDir))) {
     const specDir = posix.join(specsDir, dir)
-    if ((await list(join(root, specDir), false)).includes("spec.md")) {
+    if ((await markdownFiles(join(root, specDir))).includes("spec.md")) {
       found.push({ path: posix.join(specDir, "spec.md"), isSpec: true, expected: leadingNumber(dir) })
     }
-    for (const name of await list(join(root, specDir, "tickets"), false)) {
+    for (const name of await markdownFiles(join(root, specDir, "tickets"), true)) {
       found.push({ path: posix.join(specDir, "tickets", name), isSpec: false, expected: leadingNumber(name) })
     }
   }
@@ -71,22 +89,39 @@ async function paths(root: string, specsDir: string): Promise<{ path: string; is
 async function scan({ root, specsDir }: LocalTrackerOptions): Promise<Scan> {
   const diagnostics: Diagnostic[] = []
   const items = new Map<number, Found>()
-  const report = (path: string, item: number | undefined, level: Diagnostic["level"], kind: Diagnostic["kind"], reason: string) =>
-    diagnostics.push({ file: path, item, level, kind, reason })
 
   for (const { path, isSpec, expected } of await paths(root, specsDir)) {
-    const text = await readFile(join(root, path), "utf8")
+    let text: string
+    try {
+      text = await readFile(join(root, path), "utf8")
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e)
+      diagnostics.push({ file: path, item: expected, level: "error", kind: "unreadable", reason: `Skipped: can't read the file (${why}).` })
+      continue
+    }
     const parsed = parseItemFile(text)
     if (!parsed.ok) {
-      report(path, expected, "error", "malformed", `Skipped: ${parsed.reason}.`)
+      diagnostics.push({ file: path, item: expected, level: "error", kind: "malformed", reason: `Skipped: ${parsed.reason}.` })
       continue
     }
     const { file } = parsed
     for (const key of file.unknownKeys) {
-      report(path, file.id, "warning", "unknown-key", `Unknown key \`${key}\`; it is kept on rewrite.`)
+      diagnostics.push({
+        file: path,
+        item: file.id,
+        level: "warning",
+        kind: "unknown-key",
+        reason: `Unknown key \`${key}\`; it is kept on rewrite.`
+      })
     }
     if (expected !== undefined && expected !== file.id) {
-      report(path, file.id, "warning", "id-mismatch", `\`id\` is ${file.id} but the file name says ${expected}; the \`id\` wins.`)
+      diagnostics.push({
+        file: path,
+        item: file.id,
+        level: "warning",
+        kind: "id-mismatch",
+        reason: `\`id\` is ${file.id} but the file name says ${expected}; the \`id\` wins.`
+      })
     }
     // Duplicate numbers get their own diagnostic in a later ticket; until then the first path wins.
     if (items.has(file.id)) continue
@@ -108,11 +143,23 @@ async function scan({ root, specsDir }: LocalTrackerOptions): Promise<Scan> {
     const { path, isSpec, file } = found
     if (!isSpec && (file.parent === undefined || !items.get(file.parent)?.isSpec)) {
       const why = file.parent === undefined ? "has no `parent`" : `has \`parent\` ${file.parent}, which is not a spec`
-      report(path, file.id, "error", "orphan", `Orphan: the ticket ${why}; it is left out of every build.`)
+      diagnostics.push({
+        file: path,
+        item: file.id,
+        level: "error",
+        kind: "orphan",
+        reason: `Orphan: the ticket ${why}; it is left out of every build.`
+      })
     }
     for (const blocker of file.blockedBy) {
       if (!items.has(blocker)) {
-        report(path, file.id, "warning", "unknown-blocker", `Blocked by #${blocker}, which doesn't exist; it counts as not done.`)
+        diagnostics.push({
+          file: path,
+          item: file.id,
+          level: "warning",
+          kind: "unknown-blocker",
+          reason: `Blocked by #${blocker}, which doesn't exist; it counts as not done.`
+        })
       }
     }
   }

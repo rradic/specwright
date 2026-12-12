@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { simpleGit } from "simple-git"
@@ -113,6 +113,19 @@ describe("local tracker", () => {
     ])
     for (const d of diagnostics) expect(d.reason).not.toBe("")
     expect(await tagOf(t.item(2))).toBe("NotFound")
+  })
+
+  test("an unreadable file is skipped with an error diagnostic; the rest still read", async () => {
+    const root = await repo({
+      "specs/0001-graph/spec.md": SPEC,
+      "specs/0001-graph/tickets/0002-locked.md": ticket(2),
+      "specs/0001-graph/tickets/0003-fine.md": ticket(3)
+    })
+    await chmod(join(root, "specs/0001-graph/tickets/0002-locked.md"), 0o000)
+    const t = localTracker({ root, specsDir: "specs", base: "main" })
+    const { value, diagnostics } = await t.tickets(1)
+    expect(value.map((x) => x.number)).toEqual([3])
+    expect(pick(diagnostics)).toEqual([{ file: "specs/0001-graph/tickets/0002-locked.md", level: "error", kind: "unreadable" }])
   })
 
   test("an unknown key is a warning; the item still reads", async () => {

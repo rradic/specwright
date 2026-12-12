@@ -18,7 +18,7 @@ export interface Diagnostic {
   readonly reason: string
 }
 
-export type DiagnosticKind = "malformed" | "unknown-key" | "id-mismatch" | "orphan" | "unknown-blocker"
+export type DiagnosticKind = "malformed" | "unreadable" | "unknown-key" | "id-mismatch" | "orphan" | "unknown-blocker"
 
 /** A read's result, together with every diagnostic found on the way. */
 export interface Read<A> {
