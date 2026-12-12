@@ -1,8 +1,10 @@
 /**
- * The minimal `.specwright/project.yaml` loader (spec #11). It reads `source`, `base` and
- * `paths.specs` and ignores every other key, so later specs can add theirs (spec 4 extends it).
+ * The `.specwright/project.yaml` loader. Spec #11 gave it `source`, `base` and `paths.specs`;
+ * #21 adds what a build needs (`pr`, `github.repo`, `sandbox`, `build.*`, `agents.<role>`), each
+ * defaulting to the brief's value (docs/brief.md §8). Every other key is ignored, so later specs
+ * can add theirs.
  */
-import { readFile } from "node:fs/promises"
+import { access, readFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { Data, Result, Schema, type SchemaIssue } from "effect"
 import { parse } from "yaml"
@@ -10,18 +12,76 @@ import { parse } from "yaml"
 export const CONFIG_FILE = join(".specwright", "project.yaml")
 const DEFAULT_SPECS = "specs/"
 
+const PACKAGE_FILE = "package.json"
+
+/** What `build.gates` holds when neither `project.yaml` nor `package.json` gives a gate: `start` refuses on it. */
+export const NO_GATES = "no gates configured"
+
+/** The commands a merge must pass: `merge` after each ticket merges into the lane, `laneEnd` once before the PR. */
+export interface GateCommands {
+  readonly merge: ReadonlyArray<string>
+  readonly laneEnd: ReadonlyArray<string>
+}
+
+/** Which agent and model play a role. */
+export interface AgentConfig {
+  readonly agent: string
+  readonly model: string
+}
+
+export type AgentRole = "implementer" | "reviewer" | "fixer"
+
 /** The project's config, with `paths.specs` resolved to an absolute path under the root. */
 export interface ProjectConfig {
   readonly source: "local" | "github"
   readonly base: string
   readonly paths: { readonly specs: string }
+  /** Where a lane goes when its run ends: a draft PR on `github.repo`, or `pr-body.md` in the run's logs. */
+  readonly pr: "github" | "none"
+  /** Present whenever `pr` is `github`. */
+  readonly github?: { readonly repo: string }
+  readonly sandbox: "docker" | "podman"
+  readonly build: {
+    /** Commands run before any gate. Derived from the lockfile when absent and the repo has a `package.json`. */
+    readonly install: ReadonlyArray<string>
+    readonly gates: GateCommands | typeof NO_GATES
+    readonly sync: "merge" | "rebase"
+    readonly maxParallel: number
+    readonly maxRounds: number
+  }
+  readonly agents: { readonly [R in AgentRole]: AgentConfig }
 }
+
+const DEFAULT_AGENTS: ProjectConfig["agents"] = {
+  implementer: { agent: "claude-code", model: "claude-opus-5-5" },
+  reviewer: { agent: "claude-code", model: "claude-opus-5-5" },
+  fixer: { agent: "claude-code", model: "claude-sonnet-5-5" }
+}
+
+const Commands = Schema.Array(Schema.NonEmptyString)
+const Count = Schema.Int.check(Schema.isGreaterThan(0))
+const AgentYaml = Schema.optionalKey(
+  Schema.Struct({ agent: Schema.optionalKey(Schema.NonEmptyString), model: Schema.optionalKey(Schema.NonEmptyString) })
+)
 
 /** Unknown keys are stripped, not rejected: Schema's default for excess properties is "ignore". */
 const ProjectYaml = Schema.Struct({
   source: Schema.Literals(["local", "github"]),
   base: Schema.NonEmptyString,
-  paths: Schema.optionalKey(Schema.Struct({ specs: Schema.optionalKey(Schema.NonEmptyString) }))
+  paths: Schema.optionalKey(Schema.Struct({ specs: Schema.optionalKey(Schema.NonEmptyString) })),
+  pr: Schema.optionalKey(Schema.Literals(["github", "none"])),
+  github: Schema.optionalKey(Schema.Struct({ repo: Schema.optionalKey(Schema.NonEmptyString) })),
+  sandbox: Schema.optionalKey(Schema.Literals(["docker", "podman"])),
+  build: Schema.optionalKey(
+    Schema.Struct({
+      install: Schema.optionalKey(Schema.Union([Schema.NonEmptyString, Commands])),
+      gates: Schema.optionalKey(Schema.Struct({ merge: Schema.optionalKey(Commands), lane_end: Schema.optionalKey(Commands) })),
+      sync: Schema.optionalKey(Schema.Literals(["merge", "rebase"])),
+      max_parallel: Schema.optionalKey(Count),
+      max_rounds: Schema.optionalKey(Count)
+    })
+  ),
+  agents: Schema.optionalKey(Schema.Struct({ implementer: AgentYaml, reviewer: AgentYaml, fixer: AgentYaml }))
 })
 const decodeProjectYaml = Schema.decodeUnknownResult(ProjectYaml)
 
@@ -60,8 +120,98 @@ export async function loadProjectConfig(root: string): Promise<ProjectConfig> {
       message: `Invalid ${field ?? "config"} in ${file}: ${decoded.failure.message}`
     })
   }
-  const { source, base, paths } = decoded.success
-  return { source, base, paths: { specs: resolve(root, paths?.specs ?? DEFAULT_SPECS) } }
+  const { source, base, paths, github, agents } = decoded.success
+  const pr = decoded.success.pr ?? "github"
+  const repo = github?.repo
+  if (pr === "github" && repo === undefined) {
+    throw new ConfigError({
+      reason: "invalid",
+      file,
+      field: "github.repo",
+      message: `Missing github.repo in ${file}: pr is github${decoded.success.pr === undefined ? " (the default)" : ""}, so the lane needs a repo to push to. Set github.repo, or set pr: none.`
+    })
+  }
+  const build = decoded.success.build ?? {}
+  const pkg = build.gates === undefined ? await readPackage(root) : undefined
+  const install = build.install === undefined ? [] : typeof build.install === "string" ? [build.install] : build.install
+  const gates = build.gates === undefined ? derivedGates(pkg) : configuredGates(build.gates.merge ?? [], build.gates.lane_end ?? [])
+  const role = (r: AgentRole): AgentConfig => ({ ...DEFAULT_AGENTS[r], ...agents?.[r] })
+  return {
+    source,
+    base,
+    paths: { specs: resolve(root, paths?.specs ?? DEFAULT_SPECS) },
+    pr,
+    ...(repo === undefined ? {} : { github: { repo } }),
+    sandbox: decoded.success.sandbox ?? "docker",
+    build: {
+      install,
+      gates,
+      sync: build.sync ?? "merge",
+      maxParallel: build.max_parallel ?? 4,
+      maxRounds: build.max_rounds ?? 12
+    },
+    agents: { implementer: role("implementer"), reviewer: role("reviewer"), fixer: role("fixer") }
+  }
+}
+
+type PackageManager = "pnpm" | "npm" | "yarn"
+
+/** The repo's `package.json` scripts and its package manager, from the lockfile beside it; `undefined` without a `package.json`. */
+async function readPackage(root: string): Promise<{ pm: PackageManager; locked: boolean; scripts: Record<string, unknown> } | undefined> {
+  const file = resolve(root, PACKAGE_FILE)
+  let text: string
+  try {
+    text = await readFile(file, "utf8")
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined
+    throw new ConfigError({ reason: "unreadable", file, message: `Cannot read ${file}: ${(e as Error).message}` })
+  }
+  let json: unknown
+  try {
+    json = JSON.parse(text)
+  } catch (e) {
+    throw new ConfigError({ reason: "invalid", file, message: `Invalid JSON in ${file}: ${(e as Error).message}` })
+  }
+  const scripts = typeof json === "object" && json !== null && "scripts" in json ? json.scripts : undefined
+  const lock = await lockfile(root)
+  return {
+    pm: lock ?? "npm",
+    locked: lock !== undefined,
+    scripts: typeof scripts === "object" && scripts !== null ? (scripts as Record<string, unknown>) : {}
+  }
+}
+
+const LOCKFILES: ReadonlyArray<readonly [string, PackageManager]> = [
+  ["pnpm-lock.yaml", "pnpm"],
+  ["yarn.lock", "yarn"],
+  ["package-lock.json", "npm"]
+]
+
+async function lockfile(root: string): Promise<PackageManager | undefined> {
+  for (const [name, pm] of LOCKFILES) {
+    if (await exists(resolve(root, name))) return pm
+  }
+  return undefined
+}
+
+async function exists(path: string): Promise<boolean> {
+  return access(path).then(
+    () => true,
+    () => false
+  )
+}
+
+function configuredGates(merge: ReadonlyArray<string>, laneEnd: ReadonlyArray<string>): GateCommands | typeof NO_GATES {
+  return merge.length === 0 && laneEnd.length === 0 ? NO_GATES : { merge, laneEnd }
+}
+
+/** Merge = the `check` and `build` scripts that exist; lane-end = those plus `test`. `<pm> run` because `yarn check` is a yarn built-in. */
+function derivedGates(pkg: Awaited<ReturnType<typeof readPackage>>): GateCommands | typeof NO_GATES {
+  if (pkg === undefined) return NO_GATES
+  const run = (names: ReadonlyArray<string>) =>
+    names.filter((name) => typeof pkg.scripts[name] === "string").map((name) => `${pkg.pm} run ${name}`)
+  const laneEnd = run(["check", "build", "test"])
+  return laneEnd.length === 0 ? NO_GATES : { merge: run(["check", "build"]), laneEnd }
 }
 
 /** The dotted path of the first field an issue points at, e.g. `paths.specs`. */
