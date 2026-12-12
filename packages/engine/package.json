@@ -12,5 +12,10 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "@specwright/core": "workspace:*",
+    "simple-git": "^4.3.0",
+    "yaml": "^2.9.1"
   }
 }
