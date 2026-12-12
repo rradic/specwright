@@ -9,12 +9,14 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { AgentRole, ProjectConfig } from "../config.js"
-import { NO_GATES } from "../config.js"
+import { NO_GATES, PROJECT_DIR } from "../config.js"
 
-const PROJECT_DIR = ".specwright"
 const DEFAULTS = fileURLToPath(new URL("./defaults/", import.meta.url))
 
-/** What the run gives a role's prompt. Each value is inserted as written, never scanned for placeholders. */
+/**
+ * What the run gives a role's prompt. Each value is inserted as written, never scanned for placeholders.
+ * `gateBase` is the lane commit before the merge, which a gate's `{base}` stands for; it defaults to `base`.
+ */
 export type PromptRun =
   | {
       readonly role: "implementer"
@@ -23,6 +25,7 @@ export type PromptRun =
       readonly branch: string
       /** The branch the work merges into: the lane. */
       readonly base: string
+      readonly gateBase?: string
       /** The commits already on `branch` past `base`, as the prompt shows them. */
       readonly commits: string
     }
@@ -31,6 +34,7 @@ export type PromptRun =
       readonly issue: string
       readonly spec: string
       readonly base: string
+      readonly gateBase?: string
       /** The decisions other reviews on the lane already raised. */
       readonly decisions: string
     }
@@ -40,6 +44,7 @@ export type PromptRun =
       readonly spec: string
       readonly branch: string
       readonly base: string
+      readonly gateBase?: string
       readonly commits: string
       /** The review findings or failing checks to resolve. */
       readonly findings: string
@@ -61,23 +66,21 @@ export interface Prompt {
   readonly unknown: ReadonlyArray<UnknownPlaceholder>
 }
 
-const PLACEHOLDER = /\{\{([A-Z][A-Z0-9_]*)\}\}/g
+const PLACEHOLDER = /\{\{([^{}]*)\}\}/g
 
 /** The role's prompt for one step of a run, from the project's file when present, else the default. */
 export async function renderPrompt(root: string, config: ProjectConfig, run: PromptRun): Promise<Prompt> {
   const prompt = await resolveFile(root, join("prompts", `${run.role}.md`))
-  const fromConfig = configValues(config, run.base)
-  const unknown: Array<UnknownPlaceholder> = []
+  const fromConfig = configValues(config, run.gateBase ?? run.base)
   const values: Record<string, string> = { ...fromConfig, ...runValues(run) }
+  const rulesUnknown: Array<UnknownPlaceholder> = []
   if (usesPlaceholder(prompt.text, "RULES")) {
     const rules = await resolveFile(root, "rules.md")
-    const rulesUnknown: Array<UnknownPlaceholder> = []
     values.RULES = fill(rules.text.trim(), fromConfig, rules.file, rulesUnknown)
-    const text = fill(prompt.text, values, prompt.file, unknown)
-    return { role: run.role, text, from: prompt.from, file: prompt.file, unknown: [...unknown, ...rulesUnknown] }
   }
+  const unknown: Array<UnknownPlaceholder> = []
   const text = fill(prompt.text, values, prompt.file, unknown)
-  return { role: run.role, text, from: prompt.from, file: prompt.file, unknown }
+  return { role: run.role, text, from: prompt.from, file: prompt.file, unknown: [...unknown, ...rulesUnknown] }
 }
 
 function usesPlaceholder(text: string, name: string): boolean {
@@ -94,7 +97,7 @@ function fill(text: string, values: Readonly<Record<string, string>>, file: stri
   })
 }
 
-/** The values `project.yaml` gives every prompt and `rules.md`. A gate's `{base}` is the branch the work merges into. */
+/** The values `project.yaml` gives every prompt and `rules.md`. A gate's `{base}` is the lane commit before the merge. */
 function configValues(config: ProjectConfig, base: string): Record<string, string> {
   const gates = config.build.gates === NO_GATES ? { merge: [], laneEnd: [] } : config.build.gates
   const list = (commands: ReadonlyArray<string>) =>

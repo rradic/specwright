@@ -10,7 +10,9 @@ import { join, resolve } from "node:path"
 import { Data, Result, Schema, type SchemaIssue } from "effect"
 import { parse } from "yaml"
 
-export const CONFIG_FILE = join(".specwright", "project.yaml")
+/** The project folder, relative to the project root. */
+export const PROJECT_DIR = ".specwright"
+export const CONFIG_FILE = join(PROJECT_DIR, "project.yaml")
 const DEFAULT_SPECS = "specs/"
 const DEFAULT_ADR = "docs/adr/"
 const DEFAULT_GLOSSARY = "GLOSSARY.md"

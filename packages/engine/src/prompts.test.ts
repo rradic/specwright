@@ -104,6 +104,11 @@ describe("renderPrompt with the defaults", () => {
     expect(prompt.text).not.toMatch(/\{\{/)
   })
 
+  it("fills a gate's {base} from gateBase, the lane commit before the merge", async () => {
+    const own = await renderPrompt(root, await pythonProject(), { ...implementer, gateBase: "abc1234" })
+    expect(own.text).toContain("- `git diff --stat abc1234`")
+  })
+
   it("derives the gates of a JS project from its package.json, and says when a gate is empty", async () => {
     await write("package.json", JSON.stringify({ scripts: { lint: "eslint .", test: "vitest run" } }))
     await write("package-lock.json", "{}")
@@ -146,6 +151,13 @@ describe("renderPrompt with a project's files", () => {
     const prompt = await renderPrompt(root, await pythonProject(), fixer)
     expect(prompt.text).toContain("these rules:\n\n- Keep migrations in `architecture/decisions/`'s order.\n")
     expect(prompt.text).not.toContain("**Precedent first.**")
+  })
+
+  it("reports anything shaped like a placeholder that nothing fills", async () => {
+    await write(".specwright/prompts/reviewer.md", "{{issue}} {{ ISSUE }} {{Nope}}")
+    const prompt = await renderPrompt(root, await pythonProject(), reviewer)
+    expect(prompt.text).toBe("{{issue}} {{ ISSUE }} {{Nope}}")
+    expect(prompt.unknown.map((u) => u.name)).toEqual(["issue", " ISSUE ", "Nope"])
   })
 
   it("leaves an unknown placeholder visible and reports it with its file", async () => {

@@ -52,10 +52,14 @@ The merge gate:
 
 {{MERGE_GATE}}
 
+The lane-end gate:
+
+{{LANE_END_GATE}}
+
 Cap all output with `2>&1 | tail -30`. Your test scope is the test files covering what you fix,
-run with the project's test runner; the lane-end gate runs once, at the lane's end. Before
-committing, run your test scope and the merge gate once each, in the foreground, and make them
-pass. Commit before you signal you are done: whatever is uncommitted when you stop is committed
+run with the project's test runner; the lane-end gate runs once, at the lane's end, and gets its own fix pass. Before
+committing, run your test scope and the gate the findings came from (the merge gate unless they
+name the lane-end gate) once each, in the foreground, and make them pass. Commit before you signal you are done: whatever is uncommitted when you stop is committed
 for you, unchecked. If you change a dependency, commit its lockfile.
 
 # COMMIT
