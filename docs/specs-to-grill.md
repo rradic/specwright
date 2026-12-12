@@ -12,7 +12,7 @@ Already settled for every spec: `docs/brief.md`, `GLOSSARY.md`, `docs/adr/0001`â
 
 ### ~~Local tracker~~ (#11)
 
-### A. GitHub tracker and build engine
+### ~~A. GitHub tracker and build engine~~ (#19)
 
 `packages/engine`: the `Tracker` interface from #11 over the GitHub REST API, and the run loop ported from `.sandcastle/main.ts` onto Planning core and both trackers.
 
@@ -66,6 +66,8 @@ Already settled for every spec: `docs/brief.md`, `GLOSSARY.md`, `docs/adr/0001`â
 - Tabs ("like Warp, coloured, `+`"): what a tab holds (a project? a screen?).
 - Several projects open at once: one window or many; one engine per project?
 - App state in SQLite at `~/.specwright/`: schema owner, migrations, which SQLite library.
+- Settings â†’ Accounts (decided in A): the GitHub account and the Claude build token are global per user, kept in the keychain, and shown, replaced and removed there. Onboarding only fills them the first time. The engine is handed them on `start` and refuses without them. What the screen looks like is still open.
+- The GitHub tracker's ETag cache (from A): A keeps it in memory only, so a restart starts cold. Decide whether the desktop backs it with SQLite through a `cache` port the tracker accepts.
 - Packaging and auto-update; signing on macOS.
 - The GitHub OAuth App: whose, which scopes, what the device-flow screen looks like.
 - Capturing the token from `claude setup-token`: confirm its output format, and what to do when it changes. (The built-in terminal arrives in C: what onboarding uses before it.)

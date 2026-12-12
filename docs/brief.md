@@ -81,7 +81,7 @@ One generic engine (ADR 0001), ported from SchInternal's `.sandcastle/main.ts`, 
 - **Trackers**: `local` and `github`. GitHub is REST only, called directly (no `gh`; SchInternal found GraphQL times out).
 - **Sandbox**: `docker` or `podman` (`@ai-hero/sandcastle` has both). No build without a sandbox.
 - **Roles**: `agents.<role>: { agent, model }` for implementer, reviewer, fixer (and resolver, rechecker, writer when they return). Defaults: Opus everywhere, Sonnet for the fixer. A "second opinion" is a different agent on the reviewer role.
-- **Prompts** ship with the engine; a project's `.sandcastle/` overrides per file (ADR 0004).
+- **Prompts** ship with the engine; a project's `.specwright/` overrides per file (`prompts/<role>.md`, `rules.md`, `Dockerfile`; ADR 0004). Run logs go to `.specwright/logs/spec-<n>/<runId>/` (gitignored).
 - **Run and round**: a run plays rounds on one lane until nothing is ready or the cap is hit. At most one run per lane; different lanes run side by side. No round queue: a Build button on a lane with a live run is disabled and says why.
 
 ### Round algorithm
@@ -124,7 +124,7 @@ Specwright never merges a lane itself.
 - **GitHub**: "Open PR on GitHub"; the merge happens there, and the IDE picks it up on its next pull.
 - **Local**: "Merge with agent" (a chat session with the task prepared: `git merge --no-ff` with `pr-body.md` as message, then close the spec) or "Open terminal" with the command pre-filled.
 - Disabled, with the reason, while tickets are open, decisions are open or the lane-end gate is red. Unverified notes only warn.
-- With `pr: none`, the loop writes the PR body to `.sandcastle/logs/spec-<n>/<run>/pr-body.md`.
+- With `pr: none`, the loop writes the PR body to `.specwright/logs/spec-<n>/<runId>/pr-body.md`.
 
 ## 7. Screens
 
@@ -147,7 +147,7 @@ Before asking, scan the repo: git remote, stack, `CLAUDE.md`, `.claude/skills/`,
 2. **Connect**, each a checkmark and a button:
    - GitHub (if chosen): OAuth device flow, or "Use existing gh login"; the token goes to the OS keychain via `safeStorage`. Needs a GitHub OAuth App client id, registered once by the user.
    - Claude for builds: runs `claude setup-token` in the built-in terminal and captures the token into the keychain; or paste an API key. Chat uses the host's Claude Code login.
-   - Docker or Podman running; the image built ("Build image", output in the terminal panel); rebuilt, after asking, when `.sandcastle/Dockerfile` changes.
+   - Docker or Podman running; the image built ("Build image", output in the terminal panel); rebuilt, after asking, when the project's `.specwright/Dockerfile` (or the engine's default) changes.
 3. **Knowledge**: where ADRs and the glossary live; offer to create them.
 
 Under "Advanced", with defaults: agents per role, parallel (4), skills and rules, who gives `ready-for-agent` (a human).

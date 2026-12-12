@@ -57,7 +57,7 @@ One start of the build on one lane; it plays rounds until nothing is ready or th
 _Avoid_: job, session
 
 **Run event**:
-One thing that happened in a run (`round.start`, `worker.start`, `step.start`, `step.finish`, `test.result`, `worker.failed`, `worker.merged`, `decision.raised`, `round.finish`), naming its run, lane and time; one schema in core, sent over IPC and written as one line of `events.jsonl`.
+One thing that happened in a run (`run.start`, `round.start`, `worker.start`, `step.start`, `step.finish`, `gate.result`, `worker.failed`, `worker.merged`, `decision.raised`, `tracker.waiting`, `round.finish`, `run.finish`), naming its run, lane and time; one schema in core, sent over IPC and written as one line of `events.jsonl`.
 _Avoid_: log line, message
 
 **Round**:
