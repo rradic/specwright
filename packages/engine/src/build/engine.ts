@@ -872,14 +872,19 @@ export function createEngine(options: EngineOptions): Engine {
       })
     let answer = await ask(prompt.text)
     let parsed = parseReview(answer.output)
-    for (let retry = 1; "error" in parsed && retry <= REVIEW_RETRIES && answer.session; retry++) {
+    let retries = 0
+    while ("error" in parsed && retries < REVIEW_RETRIES && answer.session) {
+      retries++
       answer = await ask(
         `The orchestrator could not read your review: ${parsed.error}. Change no file. Re-emit only the <review> block the prompt describes, then ${COMPLETE}.`,
         answer.session
       )
       parsed = parseReview(answer.output)
     }
-    if ("error" in parsed) return { error: `The reviewer gave no readable review after ${REVIEW_RETRIES} retries: ${parsed.error}.` }
+    if ("error" in parsed) {
+      const why = answer.session ? `after ${retries} retries` : "and its session was not available to resume"
+      return { error: `The reviewer gave no readable review ${why}: ${parsed.error}.` }
+    }
     const { findings } = parsed
     const raised = await updateDecisions(root, r.spec, (existing) => {
       const next = raiseDecisions(existing, { raisedBy: n, run: r.run, findings })
@@ -947,11 +952,13 @@ export function createEngine(options: EngineOptions): Engine {
       if (!name) throw new Invalid("No git user.name: set it so a closed decision says who answered it.")
       const closed = { by: name, answer, at: clock().toISOString() }
       return updateDecisions(root, spec, (decisions) => {
-        const target = decisions.find((d) => d.id === id)
-        if (!target) throw new NotFound(`Spec #${spec}'s lane has no decision ${id}.`)
         const after = closeDecision(decisions, id, closed)
-        if (!after) throw new Invalid(`Decision ${id} on spec #${spec}'s lane is already closed.`)
-        return { decisions: after, result: { ...target, closed } }
+        if ("error" in after) {
+          throw after.error === "not-found"
+            ? new NotFound(`Spec #${spec}'s lane has no decision ${id}.`)
+            : new Invalid(`Decision ${id} on spec #${spec}'s lane is already closed.`)
+        }
+        return { decisions: after.decisions, result: after.closed }
       })
     },
     subscribe(onEvent) {

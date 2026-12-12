@@ -80,13 +80,15 @@ export function raiseDecisions(
   return { decisions: [...kept, ...raised], raised }
 }
 
-/** Closes decision `id` with a person's answer; `undefined` when no decision has that id or it is already closed. */
+/** Closes decision `id` with a person's answer; says why it refused when no decision has that id or it is already closed. */
 export function closeDecision(
   decisions: readonly Decision[],
   id: number,
   closed: NonNullable<Decision["closed"]>
-): readonly Decision[] | undefined {
+): { readonly decisions: readonly Decision[]; readonly closed: Decision } | { readonly error: "not-found" | "closed" } {
   const target = decisions.find((d) => d.id === id)
-  if (!target || !isOpen(target)) return undefined
-  return decisions.map((d) => (d.id === id ? { ...d, closed } : d))
+  if (!target) return { error: "not-found" }
+  if (!isOpen(target)) return { error: "closed" }
+  const after = { ...target, closed }
+  return { decisions: decisions.map((d) => (d.id === id ? after : d)), closed: after }
 }

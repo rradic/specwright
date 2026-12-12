@@ -54,13 +54,13 @@ describe("decisions", () => {
   test("closing records who, the answer and when; the decision is no longer open", () => {
     const answer = { by: "Ada", answer: "Use ISO 8601.", at: "2026-12-12T11:00:00.000Z" }
     const after = closeDecision([open, other], 2, answer)
-    expect(after).toEqual([{ ...open, closed: answer }, other])
-    expect(after?.filter(isOpen)).toEqual([other])
+    expect(after).toEqual({ decisions: [{ ...open, closed: answer }, other], closed: { ...open, closed: answer } })
+    expect("error" in after ? [] : after.decisions.filter(isOpen)).toEqual([other])
   })
 
-  test("closing an unknown or already closed decision gives nothing", () => {
+  test("closing an unknown or already closed decision says why", () => {
     const answer = { by: "Ada", answer: "x", at: "2026-12-12T11:00:00.000Z" }
-    expect(closeDecision([open], 9, answer)).toBeUndefined()
-    expect(closeDecision([closed], 1, answer)).toBeUndefined()
+    expect(closeDecision([open], 9, answer)).toEqual({ error: "not-found" })
+    expect(closeDecision([closed], 1, answer)).toEqual({ error: "closed" })
   })
 })
