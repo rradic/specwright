@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { simpleGit } from "simple-git"
 import { describe, expect, test } from "vitest"
-import { type Diagnostic, localTracker, type Tracker } from "./index.js"
+import { type Conflict, type Diagnostic, localTracker, type Tracker } from "./index.js"
 import { type SeedItem, type SeedLane, trackerContract } from "./tracker.contract.js"
 
 /**
@@ -273,12 +273,6 @@ describe("local tracker", () => {
 
   test("methods later tickets implement fail with Unavailable", async () => {
     const t = await tracker({ "specs/0001-graph/spec.md": SPEC })
-    expect(await tagOf(t.comment(1, "hi"))).toBe("Unavailable")
-    expect(await tagOf(t.setLabels(1, []))).toBe("Unavailable")
-    expect(await tagOf(t.close(1))).toBe("Unavailable")
-    expect(await tagOf(t.editBody(1, "", ""))).toBe("Unavailable")
-    expect(await tagOf(t.claim(1))).toBe("Unavailable")
-    expect(await tagOf(t.release(1))).toBe("Unavailable")
     expect(await tagOf(t.subscribe(() => {}))).toBe("Unavailable")
   })
 })
@@ -373,3 +367,135 @@ describe("local tracker: renumber", () => {
 })
 
 const pick = (ds: readonly Diagnostic[]) => ds.map(({ file, level, kind }) => ({ file, level, kind }))
+
+const TICKET_PATH = "specs/0001-graph/tickets/0002-it.md"
+const ISO = "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z"
+
+/** The repo's state a write must leave alone: HEAD's commit and whether the tree is clean. */
+const headAndStatus = async (root: string) => {
+  const git = simpleGit(root)
+  return { head: await git.revparse(["HEAD"]), modified: (await git.status()).modified }
+}
+
+describe("local tracker writes", () => {
+  test("a rewrite keeps key order, comments and unknown keys, and the body byte for byte", async () => {
+    const front = [
+      "# Written by /to-tickets",
+      "id: 2",
+      'title: "Ticket: two"  # the title',
+      "parent: 1",
+      "status: open # until it lands",
+      "owner: ada",
+      "labels: [ticket, ready-for-agent]",
+      "blocked_by: []",
+      "notes:",
+      "  - keep me",
+      ""
+    ].join("\n")
+    const body = "\r\n## What to build  \n\n\tTabs,  trailing spaces   \n\n## Log\n\n### 2026-12-01T10:00:00.000Z · engine\n\nBuilt.\n\n\n"
+    const root = await repo({ "specs/0001-graph/spec.md": SPEC, [TICKET_PATH]: `---\n${front}---${body}` })
+    const t = localTracker({ root, specsDir: "specs", base: "main" })
+    await t.close(2)
+    await t.setLabels(2, ["ticket"])
+    expect(await readFile(join(root, TICKET_PATH), "utf8")).toBe(
+      [
+        "---",
+        "# Written by /to-tickets",
+        "id: 2",
+        'title: "Ticket: two" # the title',
+        "parent: 1",
+        "status: closed # until it lands",
+        "owner: ada",
+        "labels: [ticket]",
+        "blocked_by: []",
+        "notes:",
+        "  - keep me",
+        "---"
+      ].join("\n") + body
+    )
+  })
+
+  test("comment appends a dated entry by git user.name at the end of ## Log, in the working tree, uncommitted", async () => {
+    const text = ticket(2, "", "## What to build\n\nIt.\n\n## Log\n\n### 2026-12-01T10:00:00.000Z · engine\n\nBuilt.\n")
+    const root = await repo({ "specs/0001-graph/spec.md": SPEC, [TICKET_PATH]: text })
+    const before = await headAndStatus(root)
+    const t = localTracker({ root, specsDir: "specs", base: "main" })
+    await t.comment(2, "Looks good.")
+    const written = await readFile(join(root, TICKET_PATH), "utf8")
+    expect(written.startsWith(text)).toBe(true)
+    expect(written.slice(text.length)).toMatch(new RegExp(`^\\n### ${ISO} · Ada\\n\\nLooks good\\.\\n$`))
+    expect(await headAndStatus(root)).toEqual({ head: before.head, modified: [TICKET_PATH] })
+  })
+
+  test("comment creates ## Log as the last section when it is missing", async () => {
+    const text = ticket(2)
+    const root = await repo({ "specs/0001-graph/spec.md": SPEC, [TICKET_PATH]: text })
+    const t = localTracker({ root, specsDir: "specs", base: "main" })
+    await t.comment(2, "First.")
+    const written = await readFile(join(root, TICKET_PATH), "utf8")
+    expect(written.slice(text.length)).toMatch(new RegExp(`^\\n## Log\\n\\n### ${ISO} · Ada\\n\\nFirst\\.\\n$`))
+    expect((await t.item(2)).value.body).toBe("## What to build\n\nIt.\n")
+  })
+
+  test("with a target worktree, close and comment are committed there by the engine, naming the item", async () => {
+    const text = ticket(2)
+    const root = await repo({ "specs/0001-graph/spec.md": SPEC, [TICKET_PATH]: text })
+    const lane = join(await mkdtemp(join(tmpdir(), "specwright-lane-")), "lane")
+    await simpleGit(root).raw(["worktree", "add", "-b", "spec-1-graph", lane])
+    const t = localTracker({ root, specsDir: "specs", base: "main" })
+    const before = await headAndStatus(root)
+
+    await t.close(2, { worktree: lane })
+    await t.comment(2, "Merged.", { worktree: lane })
+
+    expect(await headAndStatus(root)).toEqual(before)
+    expect(await readFile(join(root, TICKET_PATH), "utf8")).toBe(text)
+    const laneGit = simpleGit(lane)
+    expect((await laneGit.status()).isClean()).toBe(true)
+    const log = await laneGit.log({ maxCount: 2 })
+    expect(log.all.map((c) => c.message)).toEqual([expect.stringContaining("#2"), expect.stringContaining("#2")])
+    const written = await readFile(join(lane, TICKET_PATH), "utf8")
+    expect(written).toContain("status: closed")
+    expect(written).toMatch(new RegExp(`\\n## Log\\n\\n### ${ISO} · engine\\n\\nMerged\\.\\n$`))
+  })
+
+  test("a Conflict carries what is there now and what was to be written", async () => {
+    const root = await repo({ "specs/0001-graph/spec.md": SPEC, [TICKET_PATH]: ticket(2) })
+    const t = localTracker({ root, specsDir: "specs", base: "main" })
+    const { value } = await t.item(2)
+    const theirs = ticket(2, "", "## What to build\n\nTheirs.\n")
+    await writeFile(join(root, TICKET_PATH), theirs)
+    const error = await t.editBody(2, "Mine.\n", value.hash).then(
+      () => undefined,
+      (e: unknown) => e as Conflict
+    )
+    expect(error?._tag).toBe("Conflict")
+    expect(error?.theirs).toBe(theirs)
+    expect(error?.ours).toBe(ticket(2, "", "Mine.\n"))
+    expect(await readFile(join(root, TICKET_PATH), "utf8")).toBe(theirs)
+  })
+
+  test("editBody keeps the frontmatter and the ## Log section", async () => {
+    const log = "## Log\n\n### 2026-12-01T10:00:00.000Z · Ada\n\nNoted.\n"
+    const root = await repo({ "specs/0001-graph/spec.md": SPEC, [TICKET_PATH]: ticket(2, "", `Old.\n\n${log}`) })
+    const t = localTracker({ root, specsDir: "specs", base: "main" })
+    await t.editBody(2, "New.\n", (await t.item(2)).value.hash)
+    expect(await readFile(join(root, TICKET_PATH), "utf8")).toBe(ticket(2, "", `New.\n\n${log}`))
+  })
+
+  test("closing a spec whose lane has landed writes status: closed to the working tree, uncommitted", async () => {
+    const root = await repo({ "specs/0001-graph/spec.md": SPEC, [TICKET_PATH]: ticket(2) })
+    const git = simpleGit(root)
+    await git.checkoutLocalBranch("spec-1-graph")
+    await writeFile(join(root, "built.txt"), "built\n")
+    await git.add(".").commit("Build #2")
+    await git.checkout("main")
+    await git.merge(["--no-ff", "spec-1-graph", "-m", "Land spec #1"])
+    const before = await headAndStatus(root)
+
+    await localTracker({ root, specsDir: "specs", base: "main" }).close(1)
+
+    expect(await readFile(join(root, "specs/0001-graph/spec.md"), "utf8")).toBe(SPEC.replace("status: open", "status: closed"))
+    expect(await headAndStatus(root)).toEqual({ head: before.head, modified: ["specs/0001-graph/spec.md"] })
+  })
+})
