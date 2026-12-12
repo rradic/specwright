@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process"
-import { mkdtemp } from "node:fs/promises"
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { RunOptions, RunResult } from "@ai-hero/sandcastle"
@@ -117,5 +117,20 @@ describe("the sandcastle sandbox", () => {
     expect(red).toEqual({ exitCode: 3, stdout: "one\ntwo\n", stderr: "" })
     expect(chunks.join("")).toBe("one\ntwo\n")
     expect(await session.exec("test -d .")).toEqual({ exitCode: 0, stdout: "", stderr: "" })
+    // The last output has no newline: the marker lands on its line, and a green command stays green.
+    expect(await session.exec("printf ok")).toEqual({ exitCode: 0, stdout: "ok\n", stderr: "" })
+  })
+
+  test("refuses to run when the worktree has a .sandcastle/.env that would copy host variables in", async () => {
+    const { calls, run } = recording()
+    const worktree = await mkdtemp(join(tmpdir(), "specwright-sandcastle-"))
+    await mkdir(join(worktree, ".sandcastle"))
+    await writeFile(join(worktree, ".sandcastle", ".env"), "GH_TOKEN=\n")
+    const session = await sandcastleSandbox({ runtime: "docker", run }).open({ worktree, image: "i:1", env: IDENTITY, claude: "k" })
+    await expect(session.agent({ role: "implementer", agent: IMPLEMENTER, prompt: "p", signals: [], onOutput: () => {} })).rejects.toThrow(
+      /\.sandcastle\/\.env/
+    )
+    expect((await session.exec("true")).exitCode).toBe(1)
+    expect(calls).toEqual([])
   })
 })

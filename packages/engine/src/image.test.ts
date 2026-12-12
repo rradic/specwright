@@ -21,8 +21,7 @@ describe("the sandbox image", () => {
     // sha256("FROM scratch\n") = bb57c7da220a8753…
     expect(await effectiveImage(root, RIVET)).toEqual({
       tag: "specwright-rradic-rivet:bb57c7da220a",
-      dockerfile: join(root, ".specwright", "Dockerfile"),
-      context: join(root, ".specwright")
+      dockerfile: join(root, ".specwright", "Dockerfile")
     })
   })
 

@@ -7,8 +7,9 @@
  */
 import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
-import { readFile } from "node:fs/promises"
-import { basename, dirname, join } from "node:path"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { basename, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { PROJECT_DIR, type ProjectConfig } from "../config.js"
 
@@ -20,8 +21,6 @@ export interface Image {
   readonly tag: string
   /** The effective Dockerfile: the project's, else the engine's default. */
   readonly dockerfile: string
-  /** The build context: the Dockerfile's folder. */
-  readonly context: string
 }
 
 const slug = (s: string) =>
@@ -41,7 +40,7 @@ export async function effectiveImage(root: string, config: Pick<ProjectConfig, "
   const text = ownText ?? (await readFile(DEFAULT_DOCKERFILE, "utf8"))
   const hash = createHash("sha256").update(text).digest("hex").slice(0, 12)
   const name = slug(config.github?.repo ?? basename(root)) || "project"
-  return { tag: `specwright-${name}:${hash}`, dockerfile, context: dirname(dockerfile) }
+  return { tag: `specwright-${name}:${hash}`, dockerfile }
 }
 
 /** The container runtime's image store. */
@@ -71,9 +70,11 @@ export function containerImages(runtime: "docker" | "podman"): Images {
     exists: async (tag) => (await spawnRuntime(runtime, ["image", "inspect", tag])) === 0,
     async build(image, onOutput) {
       const ids = [`AGENT_UID=${process.getuid?.() ?? 1000}`, `AGENT_GID=${process.getgid?.() ?? 1000}`]
-      const args = ["build", "-t", image.tag, "-f", image.dockerfile, ...ids.flatMap((a) => ["--build-arg", a]), image.context]
+      // An empty context: the Dockerfile's folder holds worktrees and logs that must not be sent to the daemon.
+      const context = await mkdtemp(join(tmpdir(), "specwright-image-"))
+      const args = ["build", "-t", image.tag, "-f", image.dockerfile, ...ids.flatMap((a) => ["--build-arg", a]), context]
       onOutput(`$ ${runtime} ${args.join(" ")}\n`)
-      const code = await spawnRuntime(runtime, args, onOutput)
+      const code = await spawnRuntime(runtime, args, onOutput).finally(() => rm(context, { recursive: true, force: true }))
       if (code !== 0) throw new Error(`${runtime} build exited with code ${code}.`)
     }
   }

@@ -8,7 +8,7 @@
  * The container's environment is the host's git identity and the Claude credential, nothing
  * else: the GitHub token never reaches `open`.
  */
-import { mkdtemp, rm } from "node:fs/promises"
+import { access, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { type AgentProvider, type AgentStreamEvent, claudeCode, type RunOptions, type RunResult, run } from "@ai-hero/sandcastle"
@@ -35,6 +35,20 @@ const claudeEnv = (credential: string): Record<string, string> =>
   credential.startsWith("sk-ant-api") ? { ANTHROPIC_API_KEY: credential } : { CLAUDE_CODE_OAUTH_TOKEN: credential }
 
 const EXIT = "__specwright_exit__"
+
+/**
+ * Sandcastle copies host env vars (GH_TOKEN, say) into the container for each key listed in a
+ * `.sandcastle/.env` in the repo. The GitHub token must never enter a sandbox (ADR 0003), so a
+ * worktree with that file is refused.
+ */
+async function refuseSandcastleEnv(worktree: string): Promise<void> {
+  const file = join(worktree, ".sandcastle", ".env")
+  const found = await access(file).then(
+    () => true,
+    () => false
+  )
+  if (found) throw new Error(`Refusing to run: ${file} would copy host environment variables into the sandbox. Remove it.`)
+}
 
 const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
 
@@ -76,6 +90,7 @@ export function sandcastleSandbox(options: SandcastleSandboxOptions): Sandbox {
         async agent({ role, agent, prompt, signals, onOutput }) {
           if (agent.agent !== "claude-code")
             throw new Error(`The sandbox runs claude-code agents only, not ${agent.agent} (agents.${role}).`)
+          await refuseSandcastleEnv(worktree)
           const result = await runSandcastle({
             ...base(role, (event) => {
               const chunk = readable(event)
@@ -92,14 +107,16 @@ export function sandcastleSandbox(options: SandcastleSandboxOptions): Sandbox {
           let exitCode: number | undefined
           const onEvent = (event: AgentStreamEvent) => {
             if (event.type !== "raw") return
-            if (event.line.startsWith(EXIT)) {
-              exitCode = Number(event.line.slice(EXIT.length))
-              return
-            }
-            stdout += `${event.line}\n`
-            onOutput?.(`${event.line}\n`)
+            // The marker follows the last output directly when that has no trailing newline.
+            const at = event.line.lastIndexOf(EXIT)
+            const text = at < 0 ? event.line : event.line.slice(0, at)
+            if (at >= 0) exitCode = Number(event.line.slice(at + EXIT.length))
+            if (at >= 0 && text === "") return
+            stdout += `${text}\n`
+            onOutput?.(`${text}\n`)
           }
           try {
+            await refuseSandcastleEnv(worktree)
             await runSandcastle({ ...base("exec", onEvent), agent: shell(command), prompt: command })
           } catch (e) {
             return { exitCode: 1, stdout, stderr: e instanceof Error ? e.message : String(e) }
