@@ -202,7 +202,6 @@ describe("loadProjectConfig: what a build needs", () => {
     await writeConfig(`source: local\nbase: main\n${REPO}`)
     await writePackage({ check: "biome check", build: "tsc", test: "vitest", lint: "eslint" }, "pnpm-lock.yaml")
     const { build } = await loadProjectConfig(root)
-    expect(build.install).toEqual(["pnpm install --frozen-lockfile"])
     expect(build.gates).toEqual({
       merge: ["pnpm run check", "pnpm run build"],
       laneEnd: ["pnpm run check", "pnpm run build", "pnpm run test"]
@@ -213,7 +212,6 @@ describe("loadProjectConfig: what a build needs", () => {
     await writeConfig(`source: local\nbase: main\n${REPO}`)
     await writePackage({ build: "tsc", test: "jest" }, "package-lock.json")
     const { build } = await loadProjectConfig(root)
-    expect(build.install).toEqual(["npm ci"])
     expect(build.gates).toEqual({ merge: ["npm run build"], laneEnd: ["npm run build", "npm run test"] })
   })
 
@@ -221,7 +219,6 @@ describe("loadProjectConfig: what a build needs", () => {
     await writeConfig(`source: local\nbase: main\n${REPO}`)
     await writePackage({ test: "jest" }, "yarn.lock")
     const { build } = await loadProjectConfig(root)
-    expect(build.install).toEqual(["yarn install --frozen-lockfile"])
     expect(build.gates).toEqual({ merge: [], laneEnd: ["yarn run test"] })
   })
 

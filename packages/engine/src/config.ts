@@ -132,8 +132,8 @@ export async function loadProjectConfig(root: string): Promise<ProjectConfig> {
     })
   }
   const build = decoded.success.build ?? {}
-  const pkg = build.install === undefined || build.gates === undefined ? await readPackage(root) : undefined
-  const install = build.install === undefined ? derivedInstall(pkg) : typeof build.install === "string" ? [build.install] : build.install
+  const pkg = build.gates === undefined ? await readPackage(root) : undefined
+  const install = build.install === undefined ? [] : typeof build.install === "string" ? [build.install] : build.install
   const gates = build.gates === undefined ? derivedGates(pkg) : configuredGates(build.gates.merge ?? [], build.gates.lane_end ?? [])
   const role = (r: AgentRole): AgentConfig => ({ ...DEFAULT_AGENTS[r], ...agents?.[r] })
   return {
@@ -199,17 +199,6 @@ async function exists(path: string): Promise<boolean> {
     () => true,
     () => false
   )
-}
-
-const INSTALL: Record<PackageManager, string> = {
-  pnpm: "pnpm install --frozen-lockfile",
-  npm: "npm ci",
-  yarn: "yarn install --frozen-lockfile"
-}
-
-function derivedInstall(pkg: Awaited<ReturnType<typeof readPackage>>): ReadonlyArray<string> {
-  if (pkg === undefined) return []
-  return [pkg.locked ? INSTALL[pkg.pm] : `${pkg.pm} install`]
 }
 
 function configuredGates(merge: ReadonlyArray<string>, laneEnd: ReadonlyArray<string>): GateCommands | typeof NO_GATES {
