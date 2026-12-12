@@ -7,6 +7,7 @@ import { Result, Schema } from "effect"
 const PositiveInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
 const TicketNumber = PositiveInt
 const RoundNumber = PositiveInt
+const SpecNumber = PositiveInt
 
 /** An ISO 8601 UTC instant, as `Date.prototype.toISOString` writes it. */
 const Timestamp = Schema.String.check(
@@ -28,9 +29,26 @@ const worker = { ...common, ticket: TicketNumber }
 export const Step = Schema.Literals(["implement", "review", "fix", "merge"])
 export type Step = typeof Step.Type
 
+/** Why a run ended (spec #19): every run ends with exactly one of these. */
+export const FinishReason = Schema.Literals(["done", "nothing-ready", "round-cap", "stopped", "rate-limited", "lane-conflict", "error"])
+export type FinishReason = typeof FinishReason.Type
+
+/** The gate a result is for: preflight before any ticket, merge after each ticket, lane-end before the PR. */
+export const Gate = Schema.Literals(["preflight", "merge", "lane-end"])
+export type Gate = typeof Gate.Type
+
 const event = <const K extends string, const F extends Schema.Struct.Fields>(kind: K, fields: F) =>
   Schema.Struct({ kind: Schema.Literal(kind), ...fields })
 
+export const RunStart = event("run.start", { ...common, spec: SpecNumber })
+export const RunFinish = event("run.finish", {
+  ...common,
+  reason: FinishReason,
+  message: Schema.optionalKey(Schema.NonEmptyString)
+})
+/** The tracker is waiting out a rate limit until `until`. */
+export const TrackerWaiting = event("tracker.waiting", { ...common, until: Timestamp })
+export const GateResult = event("gate.result", { ...common, gate: Gate, passed: Schema.Boolean })
 export const RoundStart = event("round.start", {
   ...common,
   round: RoundNumber,
@@ -39,18 +57,20 @@ export const RoundStart = event("round.start", {
 export const WorkerStart = event("worker.start", worker)
 export const StepStart = event("step.start", { ...worker, step: Step })
 export const StepFinish = event("step.finish", { ...worker, step: Step })
-export const TestResult = event("test.result", { ...worker, passed: Schema.Boolean })
 export const WorkerFailed = event("worker.failed", { ...worker, reason: Schema.NonEmptyString })
 export const WorkerMerged = event("worker.merged", { ...worker, commit: Schema.NonEmptyString })
 export const DecisionRaised = event("decision.raised", { ...worker, text: Schema.NonEmptyString })
 export const RoundFinish = event("round.finish", { ...common, round: RoundNumber })
 
 export const RunEvent = Schema.Union([
+  RunStart,
+  RunFinish,
+  TrackerWaiting,
+  GateResult,
   RoundStart,
   WorkerStart,
   StepStart,
   StepFinish,
-  TestResult,
   WorkerFailed,
   WorkerMerged,
   DecisionRaised,

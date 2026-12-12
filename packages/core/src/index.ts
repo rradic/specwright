@@ -7,6 +7,8 @@ export {
   decodeEventLine,
   type EventLineError,
   encodeEventLine,
+  FinishReason,
+  Gate,
   RUN_EVENT_KINDS,
   RunEvent,
   type RunEventKind,
