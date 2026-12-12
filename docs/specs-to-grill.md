@@ -45,36 +45,9 @@ Already settled for every spec: `docs/brief.md`, `GLOSSARY.md`, `docs/adr/0001`�
 
 ## v0.2: desktop shell and onboarding
 
-### B. Desktop shell and onboarding
+### ~~B. Desktop shell and onboarding~~ (#35)
 
-`apps/desktop`: Electron main, preload, renderer frame, and the path from an empty window to a project ready to build.
-
-**Decided**
-
-- Electron + React + TypeScript; typed preload bridge; main only wires (CODING_STANDARDS, Boundaries).
-- Top bar, activity bar (Chat, Graph, Kanban, Build, UML, Library, Sessions), status bar (brief §7); English UI through `locales/en.json` with typed keys.
-- Tray: a run outlives a closed window; quitting with a live run asks Stop / Keep in background.
-- Design tokens and fonts (the design prototype; `Specwright-implementacija.md` §6).
-- Onboarding: repo scan first (remote, stack, `CLAUDE.md`, `.claude/skills/`, `docs/adr/`); three steps: Source, Connect, Knowledge; the rest under Advanced (brief §8).
-- GitHub by OAuth device flow, or import an existing `gh` login; Claude for builds by `claude setup-token` in the built-in terminal, or an API key; tokens in the keychain (ADR 0003).
-- Docker or Podman check, "Build image", rebuild after asking when the Dockerfile changes.
-- `project.yaml` shape (brief §8).
-
-**To grill**
-
-- The renderer's state management and how it subscribes to engine events and tracker data.
-- Tabs ("like Warp, coloured, `+`"): what a tab holds (a project? a screen?).
-- Several projects open at once: one window or many; one engine per project?
-- App state in SQLite at `~/.specwright/`: schema owner, migrations, which SQLite library.
-- Settings → Accounts (decided in A): the GitHub account and the Claude build token are global per user, kept in the keychain, and shown, replaced and removed there. Onboarding only fills them the first time. The engine is handed them on `start` and refuses without them. What the screen looks like is still open.
-- The GitHub tracker's ETag cache (from A): A keeps it in memory only, so a restart starts cold. Decide whether the desktop backs it with SQLite through a `cache` port the tracker accepts.
-- Packaging and auto-update; signing on macOS.
-- The GitHub OAuth App: whose, which scopes, what the device-flow screen looks like.
-- Capturing the token from `claude setup-token`: confirm its output format, and what to do when it changes. (The built-in terminal arrives in C: what onboarding uses before it.)
-- Re-onboarding: editing settings later, and a repo that already has `.specwright/project.yaml`.
-- "Make a project from this session" (brief §7): where it enters onboarding.
-- Creating ADR/glossary scaffolding: what files, what content.
-- Screens in the design not covered by A–F (a Settings screen?).
+`apps/desktop`: Electron main, preload, renderer frame, and the path from an empty window to a project ready to build. Onboarding is a form (ADR 0006); one window and one engine per project; app state in `app.db` via `node:sqlite`. B exposes `startOnboarding(folder)` for C's "Make a project from this session"; the decisions counter slot is wired in D; the agent picker's dropdown and notifications arrive in C.
 
 ---
 

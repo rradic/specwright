@@ -145,12 +145,12 @@ Before asking, scan the repo: git remote, stack, `CLAUDE.md`, `.claude/skills/`,
 
 1. **Source**: local or GitHub; PR `github` or `none`; base branch proposed from `origin/HEAD` (or the current branch without a remote).
 2. **Connect**, each a checkmark and a button:
-   - GitHub (if chosen): OAuth device flow, or "Use existing gh login"; the token goes to the OS keychain via `safeStorage`. Needs a GitHub OAuth App client id, registered once by the user.
+   - GitHub (if chosen): OAuth device flow, or "Use existing gh login"; the token goes to the OS keychain via `safeStorage`. Specwright ships one GitHub OAuth App client id (scopes `repo`, `read:org`), replaceable in Settings.
    - Claude for builds: runs `claude setup-token` in the built-in terminal and captures the token into the keychain; or paste an API key. Chat uses the host's Claude Code login.
    - Docker or Podman running; the image built ("Build image", output in the terminal panel); rebuilt, after asking, when the project's `.specwright/Dockerfile` (or the engine's default) changes.
 3. **Knowledge**: where ADRs and the glossary live; offer to create them.
 
-Under "Advanced", with defaults: agents per role, parallel (4), skills and rules, who gives `ready-for-agent` (a human).
+Onboarding is a fixed form in the prototype's layout, not an agent grill (ADR 0006). Under "Skip, use defaults" (changed later in Settings): agents per role, parallel (4), skills and rules, who gives `ready-for-agent` (a human).
 
 ```yaml
 source: github # local | github
@@ -193,7 +193,7 @@ Touches are checked when tickets are written or edited, as warnings, never block
 | Git        | `simple-git` + worktrees                                                                                                                                               |
 | GitHub     | REST, called directly, ETag caching                                                                                                                                    |
 | Secrets    | OS keychain via Electron `safeStorage`                                                                                                                                 |
-| App state  | SQLite in `~/.specwright/` (sessions, cache, run index)                                                                                                                |
+| App state  | SQLite (`node:sqlite`) in `~/.specwright/app.db` (sessions, cache, run index), owned by the engine; forward-only migrations                                                                                                              |
 | i18n       | per-locale JSON, typed keys                                                                                                                                            |
 
 ## 10. Delivery
@@ -208,3 +208,5 @@ Touches are checked when tickets are written or edited, as warnings, never block
 - Engine parity with SchInternal (resolver, rechecker, writer, hooks) and moving SchInternal onto it.
 - More than one agent per run (Claude builds, Codex reviews): how the worker's terminal shows it.
 - Product name, font and icon licences before a public release.
+- Persistent ETag cache: an `http_cache` table in `app.db`, behind a `cache` port the GitHub tracker accepts, so a restart does not start cold. Not Redis: a desktop app must not need an outside service.
+- Notarization, auto-update and Windows/Linux builds before a public release (v0.2 ships an ad-hoc signed macOS `.dmg`).
