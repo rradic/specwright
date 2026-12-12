@@ -1,0 +1,99 @@
+/**
+ * The `Tracker` interface both sources implement (spec #11): the local tracker reads files in the
+ * repo, the GitHub tracker (spec 3) reads issues. Every method returns a `Promise` and rejects
+ * with a `TrackerError`, tagged `NotFound | Conflict | Invalid | Unavailable`.
+ */
+import type { Ticket } from "@specwright/core"
+
+/** One problem the source found in a project's specs and tickets (GLOSSARY: Diagnostic). */
+export interface Diagnostic {
+  /** The file (local) or issue (GitHub) the problem is in; for files, relative to the project root. */
+  readonly file: string
+  /** The item the problem concerns, when its number is known. */
+  readonly item: number | undefined
+  /** An item with an `error` diagnostic is left out of every build. */
+  readonly level: "error" | "warning"
+  readonly kind: DiagnosticKind
+  /** Why, in one sentence a person reads. */
+  readonly reason: string
+}
+
+export type DiagnosticKind = "malformed" | "unreadable" | "unknown-key" | "id-mismatch" | "orphan" | "unknown-blocker"
+
+/** A read's result, together with every diagnostic found on the way. */
+export interface Read<A> {
+  readonly value: A
+  readonly diagnostics: readonly Diagnostic[]
+}
+
+/** One spec or ticket with its body. */
+export interface Item {
+  readonly ticket: Ticket
+  /** The body an agent is given: no `## Log` section. */
+  readonly body: string
+  /** The content hash taken at read; `editBody` passes it back to refuse a stale edit. */
+  readonly hash: string
+}
+
+/** Where an engine write lands: committed in this worktree (the lane's), not in the user's tree. */
+export interface WriteTarget {
+  readonly worktree: string
+}
+
+/** What `subscribe` reports changed outside the IDE. */
+export type Change = { readonly kind: "items" } | { readonly kind: "lane"; readonly spec: number }
+
+export interface Tracker {
+  /** A spec; `NotFound` when no spec has this number. */
+  spec(spec: number): Promise<Read<Item>>
+  /** A spec's tickets in number order; `NotFound` when no spec has this number. */
+  tickets(spec: number): Promise<Read<readonly Ticket[]>>
+  /** One spec or ticket; `NotFound` when nothing has this number. */
+  item(number: number): Promise<Read<Item>>
+
+  comment(number: number, text: string, target?: WriteTarget): Promise<void>
+  setLabels(number: number, labels: readonly string[]): Promise<void>
+  close(number: number, target?: WriteTarget): Promise<void>
+  /** `Conflict` when the item changed since the read that gave `hash`. */
+  editBody(number: number, body: string, hash: string): Promise<void>
+
+  claim(number: number): Promise<void>
+  release(number: number): Promise<void>
+  /** Whether the spec's lane is already in the base branch. */
+  landed(spec: number): Promise<boolean>
+  /** Gives the item the next number and rewrites every reference to it; returns the new number. */
+  renumber(number: number): Promise<number>
+  /** Reports changes made outside the IDE; resolves to a function that stops the reports. */
+  subscribe(onChange: (change: Change) => void): Promise<() => void>
+}
+
+abstract class TaggedError<T extends string> extends Error {
+  abstract readonly _tag: T
+}
+
+export class NotFound extends TaggedError<"NotFound"> {
+  readonly _tag = "NotFound"
+}
+
+/** The item changed since it was read: `theirs` is what is there now, `ours` what was to be written. */
+export class Conflict extends TaggedError<"Conflict"> {
+  readonly _tag = "Conflict"
+  constructor(
+    message: string,
+    readonly ours: string,
+    readonly theirs: string
+  ) {
+    super(message)
+  }
+}
+
+export class Invalid extends TaggedError<"Invalid"> {
+  readonly _tag = "Invalid"
+}
+
+/** The source can't do this now (unreachable, or not implemented by this source yet). */
+export class Unavailable extends TaggedError<"Unavailable"> {
+  readonly _tag = "Unavailable"
+}
+
+export type TrackerError = NotFound | Conflict | Invalid | Unavailable
