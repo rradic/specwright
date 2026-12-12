@@ -57,7 +57,7 @@ One start of the build on one lane; it plays rounds until nothing is ready or th
 _Avoid_: job, session
 
 **Run event**:
-One thing that happened in a run (`round.start`, `worker.start`, `step.start`, `step.finish`, `test.result`, `worker.failed`, `worker.merged`, `decision.raised`, `round.finish`), naming its run, lane and time; one schema in core, sent over IPC and written as one line of `events.jsonl`.
+One thing that happened in a run (`run.start`, `round.start`, `worker.start`, `step.start`, `step.finish`, `gate.result` (preflight, merge or lane-end, passed or not), `worker.failed`, `worker.merged`, `decision.raised`, `tracker.waiting`, `round.finish`, and `run.finish` with why the run ended: `done`, `nothing-ready`, `round-cap`, `stopped`, `rate-limited`, `lane-conflict` or `error`), naming its run, lane and time; one schema in core, sent over IPC and written as one line of `events.jsonl`.
 _Avoid_: log line, message
 
 **Round**:
@@ -77,7 +77,7 @@ The part an agent plays in a run: implementer, reviewer, fixer, resolver, rechec
 _Avoid_: step (a step is what a worker is doing), persona
 
 **Gate**:
-The checks a merge must pass: the merge gate after each ticket merges into the lane, the lane-end gate once before the PR.
+The checks a lane must pass: the preflight gate (the merge gate without tests) before any ticket is claimed, the merge gate after each ticket merges into the lane, the lane-end gate once before the PR.
 _Avoid_: CI, pipeline
 
 **Not ready**:

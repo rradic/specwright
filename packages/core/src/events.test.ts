@@ -13,6 +13,64 @@ describe("decodeEventLine", () => {
   })
 })
 
+describe("run-level events and gate results", () => {
+  test("a run.start line names the spec and its lane", () => {
+    const line = `{"kind":"run.start","run":"2026-12-12T10-30-00Z","lane":"spec-19-github-tracker","at":"2026-12-12T10:30:00.000Z","spec":19}`
+    expect(decodeEventLine(line)).toEqual({
+      ok: true,
+      event: { kind: "run.start", run: "2026-12-12T10-30-00Z", lane: "spec-19-github-tracker", at: "2026-12-12T10:30:00.000Z", spec: 19 }
+    })
+  })
+
+  test("a run.finish line carries its reason and an optional message", () => {
+    const withMessage = `{"kind":"run.finish","run":"run-1","lane":"spec-1-planning-core","at":"2026-12-11T10:00:00.000Z","reason":"error","message":"process died"}`
+    expect(decodeEventLine(withMessage)).toEqual({
+      ok: true,
+      event: { kind: "run.finish", ...base, reason: "error", message: "process died" }
+    })
+    const without = `{"kind":"run.finish","run":"run-1","lane":"spec-1-planning-core","at":"2026-12-11T10:00:00.000Z","reason":"nothing-ready"}`
+    expect(decodeEventLine(without)).toEqual({ ok: true, event: { kind: "run.finish", ...base, reason: "nothing-ready" } })
+  })
+
+  test("a run.finish with an unknown reason is invalid", () => {
+    const decoded = decodeEventLine(
+      `{"kind":"run.finish","run":"run-1","lane":"spec-1-x","at":"2026-12-11T10:00:00.000Z","reason":"bored"}`
+    )
+    expect(decoded).toMatchObject({ ok: false, error: { reason: "invalid", kind: "run.finish" } })
+    if (!decoded.ok) expect(decoded.error.message).toContain("reason")
+  })
+
+  test("a tracker.waiting line says until when", () => {
+    const line = `{"kind":"tracker.waiting","run":"run-1","lane":"spec-1-planning-core","at":"2026-12-11T10:00:00.000Z","until":"2026-12-11T10:05:00.000Z"}`
+    expect(decodeEventLine(line)).toEqual({
+      ok: true,
+      event: { kind: "tracker.waiting", ...base, until: "2026-12-11T10:05:00.000Z" }
+    })
+  })
+
+  test("a gate.result line names its gate and whether it passed", () => {
+    const line = `{"kind":"gate.result","run":"run-1","lane":"spec-1-planning-core","at":"2026-12-11T10:00:00.000Z","gate":"lane-end","passed":false}`
+    expect(decodeEventLine(line)).toEqual({
+      ok: true,
+      event: { kind: "gate.result", ...base, gate: "lane-end", passed: false }
+    })
+  })
+
+  test("a gate outside preflight, merge and lane-end is invalid", () => {
+    const decoded = decodeEventLine(
+      `{"kind":"gate.result","run":"run-1","lane":"spec-1-x","at":"2026-12-11T10:00:00.000Z","gate":"deploy","passed":true}`
+    )
+    expect(decoded).toMatchObject({ ok: false, error: { reason: "invalid", kind: "gate.result" } })
+  })
+
+  test("test.result is no longer a kind", () => {
+    const decoded = decodeEventLine(
+      `{"kind":"test.result","run":"run-1","lane":"spec-1-x","at":"2026-12-11T10:00:00.000Z","ticket":9,"passed":true}`
+    )
+    expect(decoded).toMatchObject({ ok: false, error: { reason: "unknown-kind", kind: "test.result" } })
+  })
+})
+
 describe("a bad line gives an error value, never a throw", () => {
   test("text that is not JSON is malformed", () => {
     const decoded = decodeEventLine(`{"kind":"round.start",`)
@@ -60,7 +118,12 @@ describe("encoding then decoding returns the same event", () => {
     { kind: "step.finish", ...base, ticket: 9, step: "review" },
     { kind: "step.start", ...base, ticket: 9, step: "fix" },
     { kind: "step.finish", ...base, ticket: 9, step: "merge" },
-    { kind: "test.result", ...base, ticket: 9, passed: false },
+    { kind: "run.start", ...base, spec: 1 },
+    { kind: "gate.result", ...base, gate: "preflight", passed: true },
+    { kind: "gate.result", ...base, gate: "merge", passed: false },
+    { kind: "tracker.waiting", ...base, until: "2026-12-11T11:00:00.000Z" },
+    { kind: "run.finish", ...base, reason: "rate-limited", message: "rate limit resets in 40 minutes" },
+    { kind: "run.finish", ...base, reason: "done" },
     { kind: "worker.failed", ...base, ticket: 3, reason: "BLOCKED: open decision" },
     { kind: "worker.merged", ...base, ticket: 9, commit: "5908bc6" },
     { kind: "decision.raised", ...base, ticket: 9, text: "Which timestamp format?" },
@@ -74,7 +137,10 @@ describe("encoding then decoding returns the same event", () => {
         "worker.start",
         "step.start",
         "step.finish",
-        "test.result",
+        "run.start",
+        "gate.result",
+        "tracker.waiting",
+        "run.finish",
         "worker.failed",
         "worker.merged",
         "decision.raised",
@@ -83,7 +149,12 @@ describe("encoding then decoding returns the same event", () => {
     )
   })
 
-  test.each(events.map((e) => [`${e.kind}${"step" in e ? ` ${e.step}` : ""}`, e] as const))("%s", (_, event) => {
+  test.each(
+    events.map(
+      (e) =>
+        [`${e.kind}${"step" in e ? ` ${e.step}` : ""}${"gate" in e ? ` ${e.gate}` : ""}${"reason" in e ? ` ${e.reason}` : ""}`, e] as const
+    )
+  )("%s", (_, event) => {
     const line = encodeEventLine(event)
     expect(line).not.toContain("\n")
     expect(decodeEventLine(line)).toEqual({ ok: true, event })
