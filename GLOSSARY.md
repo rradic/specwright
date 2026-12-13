@@ -73,7 +73,7 @@ One ticket being built inside a round, in its own sandbox and branch `issue-<n>`
 _Avoid_: job, agent (a worker uses several agents)
 
 **Sandbox image**:
-The container image every sandbox of a project runs: built from the project's `.specwright/Dockerfile`, else the engine's default, and tagged `specwright-<repo-slug>:<hash of the Dockerfile>`, so editing the Dockerfile means building a new image before the next run.
+The container image every sandbox of a project runs: built from the project's `.specwright/Dockerfile`, else the engine's default, and tagged `specwright-<repo-slug>:<hash of the Dockerfile>`, so editing the Dockerfile means building a new image before the next run. While only an earlier Dockerfile's image exists, the image is **stale**: the app says "Dockerfile changed: Rebuild image" and rebuilds only when asked.
 _Avoid_: container (one image runs many containers)
 
 **Role**:

@@ -4,7 +4,7 @@ import { dirname, join } from "node:path"
 import { simpleGit } from "simple-git"
 import { afterEach, describe, expect, it } from "vitest"
 import { loadProjectConfig } from "../config.js"
-import { applyOnboarding, onboardingView, onboardingYaml, projectSettingsView, saveProjectSettings } from "./apply.js"
+import { applyOnboarding, onboardingView, onboardingYaml, projectSandbox, projectSettingsView, saveProjectSettings } from "./apply.js"
 import type { MachineAccounts, QuestionAnswers } from "./plan.js"
 import type { RepoScan } from "./scan.js"
 
@@ -153,6 +153,19 @@ describe("applyOnboarding", () => {
 
     await expect(applyOnboarding(root, { ...answers, glossary }, connected)).rejects.toThrow(/outside the repo/)
     await expect(readFile(join(root, ".specwright/project.yaml"), "utf8")).rejects.toThrow()
+  })
+})
+
+describe("projectSandbox", () => {
+  it("is what project.yaml says, or what onboarding's answers would write: the runtime (Docker by default) and github.repo", async () => {
+    const root = await repo()
+
+    // Nothing answered yet: no github.repo would be written, so the image is named after the folder.
+    expect(await projectSandbox(root, {})).toEqual({ sandbox: "docker" })
+    expect(await projectSandbox(root, { pr: "github" })).toEqual({ sandbox: "docker", github: { repo: "acme/shop" } })
+
+    await write(root, { ".specwright/project.yaml": "source: local\npr: none\nsandbox: podman\n" })
+    expect(await projectSandbox(root, {})).toEqual({ sandbox: "podman" })
   })
 })
 

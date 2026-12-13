@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { onboardingPlan } from "./plan.js"
+import type { SandboxStatus } from "./sandbox.js"
 import type { RepoScan } from "./scan.js"
 
 const bare: RepoScan = {
@@ -169,5 +170,24 @@ describe("onboardingPlan", () => {
 
   it("leaves a PR answer of github open when the repo has no GitHub remote", () => {
     expect(question(bare, "pr", { pr: "github" })?.answer).toBeUndefined()
+  })
+
+  it("asks for the sandbox after Claude for builds when this machine's sandbox status is known, open until its image is built", () => {
+    const sandbox = (status: SandboxStatus) => onboardingPlan(bare, {}, {}, { sandbox: status }).find((q) => q.id === "sandbox")
+    const ids = onboardingPlan(bare, {}, {}, { sandbox: { runtime: "docker", state: "notInstalled" } }).map((q) => q.id)
+    expect(ids).toEqual(["source", "pr", "base", "claude", "sandbox", "adr", "glossary"])
+
+    const stopped: SandboxStatus = { runtime: "podman", state: "notRunning" }
+    expect(sandbox(stopped)).toEqual({
+      id: "sandbox",
+      options: [{ value: "podman" }],
+      recommended: "podman",
+      reason: { kind: "sandbox", status: stopped }
+    })
+    const tag = "specwright-app:bb57c7da220a"
+    expect(sandbox({ runtime: "docker", state: "notInstalled" })?.answer).toBeUndefined()
+    expect(sandbox({ runtime: "docker", state: "running", image: { tag, state: "missing" } })?.answer).toBeUndefined()
+    expect(sandbox({ runtime: "docker", state: "running", image: { tag, state: "stale" } })?.answer).toBeUndefined()
+    expect(sandbox({ runtime: "docker", state: "running", image: { tag, state: "built" } })?.answer).toBe("docker")
   })
 })

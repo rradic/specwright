@@ -4,6 +4,7 @@
  */
 import type { ClaudeCredentialLabel } from "../app-state/credential-label.js"
 import { type AgentRole, DEFAULT_ADR, DEFAULT_GLOSSARY } from "../config.js"
+import type { SandboxStatus } from "./sandbox.js"
 import type { RepoScan } from "./scan.js"
 
 /** What a person answers with onboarding's questions; a key is absent until it is answered. */
@@ -37,18 +38,26 @@ export interface OnboardingAnswers extends QuestionAnswers, SettledAnswers {}
 /** The models Settings → Project offers each role; a value the file holds is offered too. */
 export const MODELS: readonly string[] = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
 
-/** The credentials this machine already has, by what may be shown of them; global to the user, not the project. */
+/**
+ * What this machine already has: the credentials, by what may be shown of them, global to the user
+ * rather than the project; and the sandbox's status, when it was checked.
+ */
 export interface MachineAccounts {
   readonly claude?: ClaudeCredentialLabel
   /** The connected GitHub account's login; absent when none is, or its token needs reconnecting. */
   readonly github?: string
+  /** The configured sandbox's state; the sandbox question is asked only when it is known. */
+  readonly sandbox?: SandboxStatus
 }
 
-/** A question answered in `project.yaml`, or an account (GitHub, Claude for builds), answered by a credential stored for the user. */
-export type QuestionId = keyof QuestionAnswers | "github" | "claude"
+/**
+ * A question answered in `project.yaml`; an account (GitHub, Claude for builds), answered by a
+ * credential stored for the user; or the sandbox, answered by its image being built on this machine.
+ */
+export type QuestionId = keyof QuestionAnswers | "github" | "claude" | "sandbox"
 
-/** The questions answered by the user's accounts rather than by `project.yaml`. */
-export const ACCOUNT_QUESTIONS: readonly QuestionId[] = ["github", "claude"]
+/** The questions this machine answers (the user's accounts, the sandbox) rather than `project.yaml`. */
+export const ACCOUNT_QUESTIONS: readonly QuestionId[] = ["github", "claude", "sandbox"]
 
 /** Why an option is recommended or disabled, as data; the renderer words it. */
 export type Reason =
@@ -63,6 +72,7 @@ export type Reason =
   | { readonly kind: "subscription" }
   | { readonly kind: "deviceFlow" }
   | { readonly kind: "ghInstalled" }
+  | { readonly kind: "sandbox"; readonly status: SandboxStatus }
 
 export interface QuestionOption {
   readonly value: string
@@ -84,7 +94,7 @@ export { DEFAULT_ADR, DEFAULT_GLOSSARY }
 
 /**
  * The questions in order: Source, PR, base, GitHub account (when the source or PR is GitHub),
- * Claude for builds, ADR folder, glossary. A question the existing `config` already settles counts
+ * Claude for builds, the sandbox (when its status is known), ADR folder, glossary. A question the existing `config` already settles counts
  * as answered; `answers` (this session's) override it. The accounts are answered by the
  * credentials in `accounts`, never by the config, so a configured repo on a fresh machine asks
  * only for those.
@@ -126,7 +136,20 @@ export function onboardingPlan(scan: RepoScan, config: QuestionAnswers, answers:
   }
   const onGitHub = asked.some((q) => (q.id === "source" || q.id === "pr") && q.answer === "github")
   const afterBase = asked.findIndex((q) => q.id === "base") + 1
-  return [...asked.slice(0, afterBase), ...(onGitHub ? [githubAccount(scan, accounts)] : []), claude, ...asked.slice(afterBase)]
+  const machine = accounts.sandbox === undefined ? [claude] : [claude, sandboxQuestion(accounts.sandbox)]
+  return [...asked.slice(0, afterBase), ...(onGitHub ? [githubAccount(scan, accounts)] : []), ...machine, ...asked.slice(afterBase)]
+}
+
+/** The configured runtime, answered once it runs and holds the image for the current Dockerfile; its status says what to do next. */
+function sandboxQuestion(status: SandboxStatus): Question {
+  const ready = status.state === "running" && status.image.state === "built"
+  return {
+    id: "sandbox",
+    options: [{ value: status.runtime }],
+    recommended: status.runtime,
+    reason: { kind: "sandbox", status },
+    ...(ready ? { answer: status.runtime } : {})
+  }
 }
 
 /** The GitHub account: the device flow always, and importing `gh`'s login when `gh` is installed, which is then recommended. */
