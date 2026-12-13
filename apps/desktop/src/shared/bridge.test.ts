@@ -85,6 +85,7 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
       throw new Error("no settings in this test")
     }
   },
+  git: { initialize: async () => {}, setIdentity: async () => {}, missing: async () => [], initialCommit: async () => {} },
   engines: { get: () => fakeEngine(), reload: () => {} },
   credentials: {
     list: () => [],
@@ -132,6 +133,10 @@ describe("the typed bridge", () => {
       "specwright:projectInfo",
       "specwright:onboarding",
       "specwright:applyOnboarding",
+      "specwright:initializeGit",
+      "specwright:setGitIdentity",
+      "specwright:gitPrerequisites",
+      "specwright:createInitialCommit",
       "specwright:projectSettings",
       "specwright:saveProjectSettings",
       "specwright:overview",

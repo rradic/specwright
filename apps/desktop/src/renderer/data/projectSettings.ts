@@ -35,7 +35,8 @@ function withChange(view: ProjectSettingsView, change: OnboardingAnswers): Proje
   return {
     ...view,
     questions: view.questions.map((q) => {
-      const answer = q.id === "claude" || q.id === "github" || q.id === "sandbox" ? undefined : answers[q.id]
+      const answer =
+        q.id === "claude" || q.id === "github" || q.id === "sandbox" || q.id === "git" || q.id === "identity" ? undefined : answers[q.id]
       return answer === undefined ? q : { ...q, answer }
     }),
     settled: {

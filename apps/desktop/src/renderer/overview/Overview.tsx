@@ -1,11 +1,13 @@
 import type { ReactNode } from "react"
-import type { OverviewUpdate, ProjectOverview, SpecSummary } from "../../shared/bridge"
+import type { OverviewUpdate, Prerequisite, ProjectOverview, SpecSummary } from "../../shared/bridge"
 import { useOverview } from "../data/overview"
 import { useProject } from "../data/ProjectData"
+import { useCreateInitialCommit, useGitPrerequisites } from "../data/prerequisites"
 import { useSandboxStatus } from "../data/sandbox"
-import { t } from "../i18n/t"
+import { type MessageKey, t } from "../i18n/t"
 import { SourceChip } from "../projects/SourceChip"
 import { runtimeName } from "../sandbox/runtime"
+import { secondaryButton } from "../settings/buttons"
 import { colors, fonts, radius } from "../theme/tokens"
 
 /**
@@ -20,6 +22,7 @@ export function Overview() {
   return (
     <div style={{ padding: "24px 32px", display: "flex", flexDirection: "column", gap: 20, maxWidth: 960 }}>
       <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>{t("overview.title")}</h1>
+      <GitPrerequisites project={project} />
       <Sandbox project={project} />
       <Body read={data} />
     </div>
@@ -75,6 +78,59 @@ function Loaded({ overview }: { overview: ProjectOverview }) {
         <SpecTable specs={specs} />
       )}
     </>
+  )
+}
+
+const prerequisiteText: Record<Prerequisite, MessageKey> = {
+  git: "overview.git.git",
+  identity: "overview.git.identity",
+  commits: "overview.git.commits"
+}
+
+/**
+ * Why nothing can build while the repository lacks something from git (ticket #40): each missing
+ * prerequisite in words, and for a repository with no commits the action that clears it.
+ */
+function GitPrerequisites({ project }: { project: string }) {
+  const { data: missing, error } = useGitPrerequisites(project)
+  const commit = useCreateInitialCommit(project)
+  if (error) {
+    return <p style={{ margin: 0, color: colors.textMuted, fontSize: 13 }}>{t("overview.git.checkFailed", { reason: error.message })}</p>
+  }
+  if (missing === undefined || missing.length === 0) return null
+  return (
+    <section
+      aria-labelledby="overview-git"
+      style={{
+        padding: 16,
+        border: `1px solid ${colors.border}`,
+        borderRadius: radius.item,
+        display: "flex",
+        flexDirection: "column",
+        gap: 8
+      }}
+    >
+      <h2 id="overview-git" style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>
+        {t("overview.git.title")}
+      </h2>
+      {missing.map((prerequisite) => (
+        <p key={prerequisite} style={{ margin: 0, color: colors.textMuted, fontSize: 13 }}>
+          {t(prerequisiteText[prerequisite])}
+        </p>
+      ))}
+      {missing.includes("commits") ? (
+        <div>
+          <button type="button" disabled={commit.isPending} onClick={() => commit.mutate()} style={secondaryButton(commit.isPending)}>
+            {t("overview.git.createCommit")}
+          </button>
+        </div>
+      ) : null}
+      {commit.error ? (
+        <p role="alert" style={{ margin: 0, fontSize: 13 }}>
+          {t("overview.git.commitFailed", { reason: commit.error.message })}
+        </p>
+      ) : null}
+    </section>
   )
 }
 

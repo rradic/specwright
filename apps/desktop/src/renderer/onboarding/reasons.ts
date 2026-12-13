@@ -28,5 +28,9 @@ export function reasonText(reason: Reason): string {
       return t("onboarding.reason.ghInstalled")
     case "sandbox":
       return t("onboarding.reason.sandbox")
+    case "noGit":
+      return t("onboarding.reason.noGit")
+    case "identity":
+      return t("onboarding.reason.identity")
   }
 }
