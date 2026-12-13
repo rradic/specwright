@@ -17,14 +17,17 @@ import {
 } from "@specwright/core"
 import { Terminal } from "@xterm/xterm"
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from "react"
-import type { OutputBlock, RoundPlan } from "../../shared/bridge"
+import type { OutputBlock } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 import { useBuildPlan, useLaneRun, useRunStream } from "../data/build"
 import { useProject } from "../data/ProjectData"
 import { type MessageKey, t } from "../i18n/t"
 import { colors, fonts, radius, statusColors, target } from "../theme/tokens"
 import { useUiStore } from "../ui/store"
-import { InstructionCard, InstructionField, type InstructionState, PastRuns, RunBanner, StopRun, secondary, waitText } from "./Steering"
+import { BuildSpec } from "./BuildDialog"
+import { secondary } from "./buttons"
+import { PlanBody } from "./Plan"
+import { InstructionCard, InstructionField, type InstructionState, PastRuns, RunBanner, StopRun } from "./Steering"
 
 /**
  * The Build screen (spec #50, ticket #52): a lane's live or latest run, drawn from its run events
@@ -88,6 +91,9 @@ function RunScreen({ spec, run, live }: { spec: number; run: string; live: boole
         }}
       >
         <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+          <div style={{ padding: "12px 12px 0" }}>
+            <BuildSpec spec={spec} />
+          </div>
           <Rounds view={view} selected={selected} onSelect={setChosen} />
           {isLive ? <StopRun onStop={() => bridge.stopRun({ project, run })} /> : null}
           <PastRuns spec={spec} current={run} />
@@ -393,93 +399,17 @@ function PlanView({ spec }: { spec: number }) {
     <section aria-label={t("build.plan.label")} style={{ maxWidth: 720, margin: "0 auto", padding: 24 }}>
       <h1 style={{ margin: "0 0 4px", fontSize: 16 }}>{t("build.plan.title", { spec })}</h1>
       <p style={{ ...note, marginBottom: 16 }}>{t("build.plan.never")}</p>
-      {/* The "Build spec N…" button's place; its dialog comes with its own ticket. */}
-      <div data-slot="build-start" />
+      <BuildSpec spec={spec} filled />
       {error ? <p style={note}>{t("build.plan.notRead", { reason: reasonOf(error) })}</p> : null}
       {plan === undefined ? error ? null : <p style={note}>{t("build.loading")}</p> : <PlanBody plan={plan} />}
     </section>
   )
 }
 
-function PlanBody({ plan }: { plan: RoundPlan }) {
-  return (
-    <>
-      <h2 style={heading}>{t("build.plan.goes")}</h2>
-      {plan.goes.length === 0 ? <p style={note}>{t("build.plan.goesNone")}</p> : null}
-      <ul style={list}>
-        {plan.goes.map(({ ticket, priority }) => (
-          <li key={ticket.number} style={planRow}>
-            <span>{t("build.plan.ticket", { ticket: ticket.number, title: ticket.title })}</span>
-            <span style={muted}>{touchesText(ticket.touches)}</span>
-            <span style={muted}>
-              {priority.unblocks === 0
-                ? t("build.plan.priority.none")
-                : t("build.plan.priority", { unblocks: priority.unblocks, chain: priority.chain })}
-            </span>
-          </li>
-        ))}
-      </ul>
-      {plan.waits.length > 0 ? (
-        <>
-          <h2 style={heading}>{t("build.plan.waits")}</h2>
-          <ul style={list}>
-            {plan.waits.map(({ ticket, reason }) => (
-              <li key={ticket.number} style={planRow}>
-                <span>{t("build.plan.ticket", { ticket: ticket.number, title: ticket.title })}</span>
-                <span style={muted}>{waitText(reason)}</span>
-              </li>
-            ))}
-          </ul>
-        </>
-      ) : null}
-      {plan.slots.free > 0 ? (
-        <>
-          <h2 style={heading}>{t("build.plan.slots", { free: plan.slots.free })}</h2>
-          <ul style={list}>
-            {plan.slots.empty.map((reason) => (
-              <li key={reason.kind} style={planRow}>
-                <span style={muted}>{slotText(reason)}</span>
-              </li>
-            ))}
-          </ul>
-        </>
-      ) : null}
-    </>
-  )
-}
-
-const touchesText = (touches: ReadonlySet<string> | undefined) =>
-  touches === undefined || touches.size === 0 ? t("build.plan.touches.none") : t("build.plan.touches", { keys: [...touches].join(", ") })
-
-function slotText(reason: RoundPlan["slots"]["empty"][number]): string {
-  switch (reason.kind) {
-    case "exhausted":
-      return t("build.plan.slot.exhausted")
-    case "alone-going":
-      return t("build.plan.slot.aloneGoing", { ticket: reason.ticket })
-    case "alone-waiting":
-      return t("build.plan.slot.aloneWaiting", { ticket: reason.ticket })
-    case "touches":
-      return t("build.plan.slot.touches", { tickets: reason.tickets.map((n) => `#${n}`).join(", ") })
-  }
-}
-
 const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 const note: CSSProperties = { margin: 0, fontSize: 13, color: colors.textMuted }
-const muted: CSSProperties = { fontSize: 12, color: colors.textMuted }
 const heading: CSSProperties = { margin: "16px 0 6px", fontSize: 12, fontWeight: 600, color: colors.textMuted, textTransform: "uppercase" }
-const list: CSSProperties = { margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 4 }
-const planRow: CSSProperties = {
-  display: "flex",
-  flexWrap: "wrap",
-  gap: 12,
-  alignItems: "baseline",
-  padding: "6px 10px",
-  borderRadius: radius.control,
-  background: colors.surface,
-  fontSize: 13
-}
 const card: CSSProperties = {
   display: "flex",
   flexDirection: "column",

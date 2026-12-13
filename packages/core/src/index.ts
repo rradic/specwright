@@ -46,6 +46,7 @@ export {
 } from "./review.js"
 export {
   type EmptySlotReason,
+  emptyPlan,
   type Going,
   planRound,
   type RoundInput,

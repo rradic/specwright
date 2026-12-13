@@ -195,7 +195,7 @@ describe("the IPC adapter", () => {
     const { client, calls } = host()
 
     expect(await client.plan(7)).toEqual(PLAN)
-    expect(await client.start(7, { credentials: { claude: "c", github: "g" } })).toEqual({ ok: true, run: RUN })
+    expect(await client.start(7, { credentials: { claude: "c", github: "g" }, notify: false })).toEqual({ ok: true, run: RUN })
     expect(await client.start(8, { credentials: {} })).toEqual({ ok: false, reason: "no gates configured" })
     expect(await client.retry(3)).toBeUndefined()
     expect(await client.stopRun(RUN)).toBeUndefined()
@@ -209,7 +209,7 @@ describe("the IPC adapter", () => {
 
     expect(calls).toEqual([
       ["plan", 7],
-      ["start", 7, { credentials: { claude: "c", github: "g" } }],
+      ["start", 7, { credentials: { claude: "c", github: "g" }, notify: false }],
       ["start", 8, { credentials: {} }],
       ["retry", 3],
       ["stopRun", RUN],

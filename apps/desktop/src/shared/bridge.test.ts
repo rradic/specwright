@@ -300,8 +300,8 @@ describe("the typed bridge", () => {
             })
           },
           liveRuns: () => [
-            { project: "/repos/app", run: "r1", lane: "spec-7-x", spec: 7, since: at },
-            { project: "/repos/other", run: "r9", lane: "spec-1-y", spec: 1, since: at }
+            { project: "/repos/app", run: "r1", lane: "spec-7-x", spec: 7, since: at, notify: true },
+            { project: "/repos/other", run: "r9", lane: "spec-1-y", spec: 1, since: at, notify: true }
           ]
         })
       )
@@ -530,6 +530,10 @@ describe("the typed bridge", () => {
     expect(await bridge.start({ project: "/repos/app", spec: 7 })).toEqual({ ok: true, run: "spec-7-run-1" })
     expect(reads).toBe(1)
     expect(handed).toEqual([{ spec: 7, credentials: { claude: "sk-ant-oat01-second2222" } }])
+
+    // The dialog's "Notify me" choice goes with the run (#54).
+    await bridge.start({ project: "/repos/app", spec: 7, notify: false })
+    expect(handed[1]).toEqual({ spec: 7, credentials: { claude: "sk-ant-oat01-second2222" }, notify: false })
   })
 
   it("hands the terminal's start, keys and size to that project's terminal, and says whether claude is installed (#43)", async () => {

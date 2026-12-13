@@ -172,7 +172,7 @@ describe("Tabs", () => {
     const lane = "spec-35-desktop-shell"
     const { bridge } = renderWindow(
       { tabs: [{ kind: "run", ref: "35" }] },
-      { liveRuns: async () => [{ project: "/work/shop", run: "r1", lane, spec: 35, since: at }], runs: async () => [] }
+      { liveRuns: async () => [{ project: "/work/shop", run: "r1", lane, spec: 35, since: at, notify: true }], runs: async () => [] }
     )
     expect(
       await within(await screen.findByRole("navigation", { name: "Tabs" })).findByRole("tab", { name: "Build #35, Run live" })

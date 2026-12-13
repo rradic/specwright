@@ -45,7 +45,12 @@ export type Gate = typeof Gate.Type
 const event = <const K extends string, const F extends Schema.Struct.Fields>(kind: K, fields: F) =>
   Schema.Struct({ kind: Schema.Literal(kind), ...fields })
 
-export const RunStart = event("run.start", { ...common, spec: SpecNumber })
+export const RunStart = event("run.start", {
+  ...common,
+  spec: SpecNumber,
+  /** Whether the run may notify its starter when it ends or a ticket fails (#54); absent in runs started before it, read as on. */
+  notify: Schema.optionalKey(Schema.Boolean)
+})
 export const RunFinish = event("run.finish", {
   ...common,
   reason: FinishReason,

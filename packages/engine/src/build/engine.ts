@@ -117,11 +117,17 @@ export type OverviewUpdate =
   | { readonly ok: true; readonly overview: Overview }
   | { readonly ok: false; readonly reason: string; readonly tag?: string }
 
+/** How a run starts: the credentials it builds with, and whether it may notify (#54; on unless `false`). */
+export interface StartOptions {
+  readonly credentials: Credentials
+  readonly notify?: boolean
+}
+
 export interface Engine {
   /** The dry-run: the next round's plan for the spec. Writes nothing. */
   plan(spec: number): Promise<RoundPlan>
   /** Starts a run on the spec's lane and returns its id, or refuses with a reason and touches nothing. */
-  start(spec: number, options: { readonly credentials: Credentials }): Promise<Started>
+  start(spec: number, options: StartOptions): Promise<Started>
   /** Puts a ticket a live run failed back in that run's frontier; it continues from its branch. Without a live run, the next `start` does that anyway. */
   retry(ticket: number): Promise<void>
   /** Deletes the ticket's `issue-<n>`, so the next build cuts it fresh from the lane tip; refuses while a worker builds it. */
@@ -300,7 +306,7 @@ export function createEngine(options: EngineOptions): Engine {
     return { claude: credentials.claude, env: identity.env, title: specItem.ticket.title, image: tag }
   }
 
-  const start: Engine["start"] = async (spec, { credentials }) => {
+  const start: Engine["start"] = async (spec, { credentials, notify = true }) => {
     let lane: string
     let go: Go
     let took: RunLock | undefined
@@ -362,6 +368,7 @@ export function createEngine(options: EngineOptions): Engine {
         : undefined
     const r: Run = {
       spec,
+      notify,
       logDir: log.dir,
       pulls,
       lane,
@@ -385,6 +392,8 @@ export function createEngine(options: EngineOptions): Engine {
 
   interface Run {
     readonly spec: number
+    /** The starter's "Notify me" choice, written on `run.start` (#54). */
+    readonly notify: boolean
     /** The run's log folder, where `pr-body.md` goes with `pr: none`. */
     readonly logDir: string
     /** The lane's draft PR on GitHub, with `pr: github`. */
@@ -501,7 +510,7 @@ export function createEngine(options: EngineOptions): Engine {
     r.emit({ kind: "instruction.delivered", run: r.run, lane: r.lane, at: clock().toISOString(), ticket, text, step })
 
   const play = async (r: Run) => {
-    const { spec, lane, run, emit, onLane } = r
+    const { spec, lane, run, emit, onLane, notify } = r
     const at = () => clock().toISOString()
     const common = () => ({ run, lane, at: at() })
     const git = new Git(root)
@@ -509,7 +518,7 @@ export function createEngine(options: EngineOptions): Engine {
     let laneBox: SandboxSession | undefined
     let finish: { reason: FinishReason; message?: string; until?: string } = { reason: "error", message: "The run ended unexpectedly." }
     try {
-      emit({ kind: "run.start", ...common(), spec })
+      emit({ kind: "run.start", ...common(), spec, notify })
       if (r.took) {
         emit({ kind: "lock.takeover", ...common(), previous: r.took.runId, pid: r.took.pid })
         await recover(r, r.took, laneTree)

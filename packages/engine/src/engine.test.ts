@@ -239,6 +239,16 @@ describe("the engine", () => {
     expect(await readFile(join(root, "specs/0001-ticket-graph/tickets/0002-read-the-dag.md"), "utf8")).toContain("status: open")
   })
 
+  test("run.start carries the starter's Notify choice, so notifications can honour it (#54)", async () => {
+    const root = await project()
+    const h = await host(root)
+    await h.engine.start(1, { credentials: CREDENTIALS, notify: false })
+    await h.finished
+
+    expect(h.events[0]).toMatchObject({ kind: "run.start", notify: false })
+    expect(await readFile(join(runDir(root), "events.jsonl"), "utf8")).toContain('"notify":false')
+  })
+
   test("worker output goes to its own stream and log file, never to events.jsonl", async () => {
     const root = await project()
     const h = await host(root)

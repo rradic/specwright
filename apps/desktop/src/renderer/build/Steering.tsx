@@ -1,11 +1,12 @@
 import { type FinishReason, type InstructionRefusal, type RunFinishView, type RunWorker, runView, type Step } from "@specwright/core"
 import { type CSSProperties, useEffect, useId, useState } from "react"
-import type { RoundPlan, RunSummary } from "../../shared/bridge"
+import type { RunSummary } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 import { useBuildPlan, useLaneRuns, usePastRun, useStartRun } from "../data/build"
 import { useProject } from "../data/ProjectData"
 import { type MessageKey, t } from "../i18n/t"
 import { colors, fonts, radius, statusColors, target } from "../theme/tokens"
+import { primary, secondary, secondaryOf } from "./buttons"
 
 /**
  * Steering a run from the Build screen and how it ends (spec #50, ticket #55): Stop run with a
@@ -292,7 +293,7 @@ function BuildAgain({ spec, until }: { spec: number; until?: string | undefined 
         type="button"
         disabled={disabled}
         aria-describedby={held ? reasonId : undefined}
-        onClick={() => start.mutate()}
+        onClick={() => start.mutate({})}
         style={primary(disabled)}
       >
         {t("build.finish.buildAgain")}
@@ -341,20 +342,6 @@ function WhyTheRestWait({ spec, failed }: { spec: number; failed: readonly RunWo
       ))}
     </ul>
   )
-}
-
-/** Why a ticket waits for the round, in words (the round plan's reasons). */
-export function waitText(reason: RoundPlan["waits"][number]["reason"]): string {
-  switch (reason.kind) {
-    case "limit":
-      return t("build.plan.wait.limit")
-    case "runs-alone":
-      return t("build.plan.wait.runsAlone")
-    case "after-alone":
-      return t("build.plan.wait.afterAlone", { ticket: reason.ticket })
-    case "touches":
-      return reason.clashes.map((c) => t("build.plan.wait.touches", { key: c.key, ticket: c.ticket })).join("; ")
-  }
 }
 
 const reasonLabel: Record<FinishReason, MessageKey> = {
@@ -495,32 +482,4 @@ const card: CSSProperties = {
   borderRadius: radius.item,
   border: `1px solid ${colors.border}`,
   background: colors.raised
-}
-
-/** An outlined button (Screens 3: the rest are secondary). */
-function secondaryOf(disabled: boolean): CSSProperties {
-  return {
-    minHeight: target,
-    padding: "0 12px",
-    borderRadius: radius.control,
-    border: `1px solid ${colors.border}`,
-    background: "transparent",
-    color: disabled ? colors.textSubtle : colors.text,
-    cursor: disabled ? "not-allowed" : "pointer",
-    font: "inherit",
-    fontSize: 13
-  }
-}
-
-export const secondary = secondaryOf(false)
-
-/** The view's one filled button, in the accent (an action). */
-function primary(disabled: boolean): CSSProperties {
-  return {
-    ...secondaryOf(disabled),
-    border: 0,
-    background: disabled ? colors.raised : colors.accent,
-    color: disabled ? colors.textSubtle : colors.onAccent,
-    fontWeight: 600
-  }
 }

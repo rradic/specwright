@@ -18,6 +18,8 @@ export interface LiveRun {
   readonly spec: number
   /** When its `run.start` happened. */
   readonly since: string
+  /** Started with "Notify me" on (#54): its end and failed tickets may notify. */
+  readonly notify: boolean
 }
 
 /**
@@ -33,7 +35,10 @@ export function nextLiveRuns(live: readonly LiveRun[], input: RunsInput): readon
   const without = (run: string) => filtered((r) => r.project === project && r.run === run)
   switch (event.kind) {
     case "run.start":
-      return [...without(event.run), { project, run: event.run, lane: event.lane, spec: event.spec, since: event.at }]
+      return [
+        ...without(event.run),
+        { project, run: event.run, lane: event.lane, spec: event.spec, since: event.at, notify: event.notify ?? true }
+      ]
     case "run.finish":
       return without(event.run)
     case "lock.takeover":
