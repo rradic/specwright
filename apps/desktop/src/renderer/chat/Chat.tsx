@@ -90,7 +90,8 @@ function NoSession() {
   )
 }
 
-function SessionPane({ id }: { id: string }) {
+/** A session: its header, its blocks and the composer. A session without a project shows no chips (#63). */
+export function SessionPane({ id }: { id: string }) {
   const { data, error } = useChatSession(id)
   if (data === undefined) {
     return <p style={{ ...note, padding: 24 }}>{error ? t("chat.notRead", { reason: reasonOf(error) }) : t("chat.loading")}</p>
@@ -187,6 +188,7 @@ function Header({ view }: { view: SessionView }) {
         </form>
       )}
       <span style={{ flex: 1 }} />
+      {session.project === null ? <MakeProject session={session.id} onNotice={setNotice} /> : null}
       <ModelPicker session={session.id} model={session.model} onFailure={setNotice} />
       {status.working ? (
         <span role="status" style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: colors.textMuted }}>
@@ -200,6 +202,34 @@ function Header({ view }: { view: SessionView }) {
         </span>
       ) : null}
     </header>
+  )
+}
+
+/**
+ * "Make a project from this session" (#63): picks a folder and opens its window, which runs
+ * onboarding and then moves the session there with its files and history.
+ */
+function MakeProject({ session, onNotice }: { session: string; onNotice: (notice: string | undefined) => void }) {
+  const bridge = useBridge()
+  const [busy, setBusy] = useState(false)
+  const start = async () => {
+    setBusy(true)
+    onNotice(undefined)
+    try {
+      const folder = await bridge.chooseFolder()
+      if (folder === null) return
+      await bridge.chatStartMove({ session, folder })
+      onNotice(t("chat.move.started", { folder }))
+    } catch (e) {
+      onNotice(t("chat.move.notStarted", { reason: reasonOf(e) }))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <button type="button" disabled={busy} onClick={() => void start()} style={secondaryButton(busy)}>
+      {t("chat.move.start")}
+    </button>
   )
 }
 
@@ -743,7 +773,7 @@ function WorkingDot() {
   )
 }
 
-function primaryButton(disabled: boolean): CSSProperties {
+export function primaryButton(disabled: boolean): CSSProperties {
   return {
     minHeight: target,
     padding: "0 14px",
