@@ -18,7 +18,6 @@ export { type Frontier, type FrontierInput, frontier, ownedByOther, READY_FOR_AG
 export { idleFinish } from "./idle-finish.js"
 export { type LaneDoneInput, laneDone } from "./lane-done.js"
 export { hasLiveRun, type LiveRun, liveRuns, nextLiveRuns, type RunsInput } from "./live-runs.js"
-export { firstRunning, type RunRound, type RunView, type RunWorker, runView, STEPS, type StepState, type WorkerState } from "./run-view.js"
 export {
   blockBody,
   type DecodedOutputLine,
@@ -55,6 +54,7 @@ export {
   type RoundWaitReason,
   type TouchesClash
 } from "./round.js"
+export { firstRunning, type RunRound, type RunView, type RunWorker, runView, STEPS, type StepState, type WorkerState } from "./run-view.js"
 export { TICKET_STATES, type TicketState, type TicketStateInput, ticketState } from "./state.js"
 export { parseTouches, runsAlone, SHARED, type Ticket, type Touches } from "./ticket.js"
 export { checkTouches, type TouchesProject, type TouchesWarning, type TouchesWarningKind } from "./touches-check.js"

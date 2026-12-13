@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
-import type { OverviewUpdate, SessionListItem, SpecSummary, Tab } from "../../shared/bridge"
+import type { LiveRun, OverviewUpdate, SessionListItem, SpecSummary, Tab } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
+import { useLiveRuns } from "../data/build"
 import { useChatSessions } from "../data/chat"
 import { useOverview } from "../data/overview"
 import { t } from "../i18n/t"
@@ -9,7 +10,7 @@ import { tabKey, type UiState, useUiStore } from "../ui/store"
 import { changeTabs } from "./changeTabs"
 
 /** A tab's context state, each with its own dot shape and text label, in neutral colours: never a chosen colour, never a status colour. */
-type TabState = "open" | "closed" | "settingUp" | "working" | "idle" | "unknown"
+type TabState = "open" | "closed" | "settingUp" | "working" | "idle" | "runLive" | "noRunLive" | "unknown"
 
 const stateLabel = {
   open: "shell.tab.state.open",
@@ -17,6 +18,8 @@ const stateLabel = {
   idle: "shell.tab.state.idle",
   closed: "shell.tab.state.closed",
   settingUp: "shell.tab.state.settingUp",
+  runLive: "shell.tab.state.runLive",
+  noRunLive: "shell.tab.state.noRunLive",
   unknown: "shell.tab.state.unknown"
 } as const
 
@@ -26,7 +29,8 @@ const specsOf = (read: OverviewUpdate | undefined): readonly SpecSummary[] | und
 function describeTab(
   tab: Tab,
   specs: readonly SpecSummary[] | undefined,
-  sessions?: readonly SessionListItem[]
+  sessions?: readonly SessionListItem[],
+  live?: readonly LiveRun[]
 ): { title: string; state: TabState } {
   if (tab.kind === "onboarding") return { title: t("shell.tab.onboarding"), state: "settingUp" }
   if (tab.kind === "session") {
@@ -34,7 +38,10 @@ function describeTab(
     if (item === undefined) return { title: t("chat.untitled"), state: "unknown" }
     return { title: item.session.title === "" ? t("chat.untitled") : item.session.title, state: item.status.working ? "working" : "idle" }
   }
-  if (tab.kind === "run") return { title: t("shell.tab.run", { run: tab.ref }), state: "unknown" }
+  if (tab.kind === "run") {
+    const running = live?.some((r) => String(r.spec) === tab.ref)
+    return { title: t("shell.tab.build", { spec: tab.ref }), state: running === undefined ? "unknown" : running ? "runLive" : "noRunLive" }
+  }
   const spec = specs?.find((s) => String(s.number) === tab.ref)
   if (spec === undefined) return { title: t("shell.tab.specNumber", { number: tab.ref }), state: "unknown" }
   return { title: t("shell.tab.spec", { number: spec.number, title: spec.title }), state: spec.open ? "open" : "closed" }
@@ -50,6 +57,7 @@ function ProjectTabs({ project }: { project: string }) {
   const { data: read } = useOverview(project)
   const specs = specsOf(read)
   const { data: sessions } = useChatSessions(project)
+  const { data: live } = useLiveRuns(project)
   const tabs = useUiStore((s) => s.tabs)
   const activeTab = useUiStore((s) => s.activeTab)
   const restoreTabs = useUiStore((s) => s.restoreTabs)
@@ -84,7 +92,7 @@ function ProjectTabs({ project }: { project: string }) {
         {tabs.map((tab) => (
           <TabItem
             key={tabKey(tab)}
-            {...describeTab(tab, specs, sessions)}
+            {...describeTab(tab, specs, sessions, live)}
             selected={tabKey(tab) === tabKey(activeTab)}
             onSelect={() => change((s) => s.openTab(tab))}
             onClose={() => change((s) => s.closeTab(tab))}
@@ -229,6 +237,9 @@ function StateDot({ state }: { state: TabState }) {
     settingUp: { border: `1.5px solid ${colors.text}`, background: `linear-gradient(90deg, ${colors.text} 50%, transparent 50%)` },
     working: { border: `1.5px solid ${colors.text}`, background: `radial-gradient(${colors.text} 35%, transparent 40%)` },
     idle: { border: `1.5px solid ${colors.textSubtle}` },
+    // The dot a live run's tab carries (spec #50): filled; without a live run, no dot at all.
+    runLive: { background: colors.text },
+    noRunLive: { display: "none" },
     unknown: { border: `1.5px dashed ${colors.textSubtle}` }
   }[state]
   return <span aria-hidden="true" title={t(stateLabel[state])} style={{ ...base, ...shape }} />

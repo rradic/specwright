@@ -25,7 +25,9 @@ const defaults: FakeBridgeImpl = {
   tabs: async () => ({ tabs: [] }),
   saveTabs: async () => undefined,
   // A project with no chat sessions yet.
-  chatSessions: async () => []
+  chatSessions: async () => [],
+  // No run live in the project.
+  liveRuns: async () => []
 }
 
 /**

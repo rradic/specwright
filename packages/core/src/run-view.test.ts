@@ -36,10 +36,7 @@ describe("run view (#52)", () => {
     ]
     const steps = (es: RunEvent[]) => runView(es).rounds[0]?.workers[0]?.steps
     expect(steps(events)).toEqual({ implement: "active", review: "pending", fix: "pending", merge: "pending" })
-    events.push(
-      { kind: "step.finish", ...base, ticket: 7, step: "implement" },
-      { kind: "step.start", ...base, ticket: 7, step: "review" }
-    )
+    events.push({ kind: "step.finish", ...base, ticket: 7, step: "implement" }, { kind: "step.start", ...base, ticket: 7, step: "review" })
     expect(steps(events)).toEqual({ implement: "done", review: "active", fix: "pending", merge: "pending" })
     events.push(
       { kind: "step.finish", ...base, ticket: 7, step: "review" },

@@ -1,6 +1,7 @@
 import { type QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query"
 import { createContext, type ReactNode, useContext, useEffect } from "react"
 import { useBridge } from "../bridge/BridgeProvider"
+import { applyRunEvent } from "./build"
 import { applyChatUpdate } from "./chat"
 import { overviewKey } from "./overview"
 
@@ -36,6 +37,7 @@ function EngineSync({ project }: { project: string }) {
 
   useEffect(() => bridge.on("overviewUpdated", (update) => client.setQueryData(overviewKey(project), update)), [bridge, client, project])
   useEffect(() => bridge.on("chatUpdated", (update) => applyChatUpdate(client, project, update)), [bridge, client, project])
+  useEffect(() => bridge.on("runEvent", (event) => applyRunEvent(client, project, event)), [bridge, client, project])
 
   useEffect(() => {
     // A failed refresh or pause leaves the last overview showing; the engine's next read reports its reason.
