@@ -111,6 +111,7 @@ export function createProjectEngines(
       knowledge: watch(() => engine.knowledge()),
       knowledgeDocument: watch((scope: LibraryScope, path: string) => engine.knowledgeDocument(scope, path)),
       saveItem: watch((number: number, body: string, hash: string) => engine.saveItem(number, body, hash)),
+      markReady: watch((ticket: number) => engine.markReady(ticket)),
       trackerTool: watch((name: string, input: unknown) => engine.trackerTool(name, input)),
       publishProposal: watch((proposal: Proposal, hash?: string) => engine.publishProposal(proposal, hash))
     }
@@ -204,6 +205,7 @@ function exitedEngine(code: number): EngineProcess["engine"] {
     knowledge: fail,
     knowledgeDocument: fail,
     saveItem: fail,
+    markReady: fail,
     trackerTool: fail,
     publishProposal: fail,
     stopRun: fail,

@@ -555,6 +555,15 @@ function Composer({ id, working, project, mode }: { id: string; working: boolean
     ])
     input.current?.focus()
   }, [waiting, id])
+  // A skill the command palette started this session with (#84): typed, not sent.
+  const draft = useComposerInbox((s) => s.drafts[id])
+  useEffect(() => {
+    if (draft === undefined) return
+    const typed = useComposerInbox.getState().takeDraft(id)
+    if (typed === undefined) return
+    setText(typed)
+    input.current?.focus()
+  }, [draft, id])
   const empty = text.trim() === ""
   const query = dismissed === text ? undefined : commandQuery(text)
   const commands = useCommands(id, query)

@@ -8,6 +8,7 @@ import { createFakeBridge, type FakeBridgeImpl } from "../bridge/fakeBridge"
 import { ProjectData } from "../data/ProjectData"
 import { initialUiState, useUiStore } from "../ui/store"
 import { Chat } from "./Chat"
+import { useComposerInbox } from "./composerInbox"
 
 // Monaco needs a real browser; a textarea stands in for it with the same props.
 vi.mock("../artifacts/Editor", () => ({
@@ -140,6 +141,15 @@ describe("Chat (#57)", () => {
     bridge.emit("chatUpdated", { kind: "event", event: event(2, { kind: "turn-end", reason: "interrupted" }) })
     await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).toBeNull())
     expect(screen.getByText("Stopped by you")).toBeTruthy()
+  })
+
+  it("types the skill the command palette started the session with, without sending it (#84)", async () => {
+    useComposerInbox.getState().putDraft("s-1", "/grill-with-docs ")
+    const { calls } = renderChat({ session, status: { working: false, queued: [] }, events: [] })
+
+    const box = await screen.findByRole("textbox", { name: "Message" })
+    await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe("/grill-with-docs "))
+    expect(calls).toEqual([])
   })
 
   it("sends a message typed during a turn, and shows it as queued until the turn ends", async () => {

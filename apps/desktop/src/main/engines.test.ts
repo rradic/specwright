@@ -67,6 +67,7 @@ function fakeSpawn() {
         stopWorker: async () => {},
         instruct: async () => {},
         retry: async () => {},
+        markReady: async () => {},
         takeOver: async () => {
           throw new Error("no take-over in this test")
         },

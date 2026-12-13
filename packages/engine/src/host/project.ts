@@ -68,6 +68,7 @@ function unavailableEngine(error: unknown): Engine {
     plan: fail,
     start: fail,
     retry: fail,
+    markReady: fail,
     startOver: fail,
     stopRun: fail,
     stopWorker: fail,
