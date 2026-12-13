@@ -30,6 +30,7 @@ function fakeQuery(answer: (text: string) => SDKMessage[]) {
       },
       interrupt: async () => deliver([sdk({ type: "result", subtype: "error_during_execution", is_error: true, errors: [] })]),
       setPermissionMode: async () => undefined,
+      setModel: async () => undefined,
       close: () => undefined
     }
   }

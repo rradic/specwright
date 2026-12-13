@@ -278,6 +278,13 @@ export function createEngine(options: EngineOptions): Engine {
     return { plan, waiting }
   }
 
+  /** A spec's tickets as its live run, else its latest run, leaves them. */
+  const runState = async (spec: number) => {
+    for (const r of live.values()) if (r.spec === spec) return { inProgress: new Set(r.workers.keys()), failed: new Set(r.failed) }
+    const [latest] = await listRuns(root, spec)
+    return { inProgress: new Set<number>(), failed: new Set(latest?.failed ?? []) }
+  }
+
   const running = (spec: number, lock: RunLock) => `A run is already running on spec #${spec}'s lane (run ${lock.runId}, pid ${lock.pid}).`
 
   interface Go {
@@ -1217,7 +1224,7 @@ export function createEngine(options: EngineOptions): Engine {
       return () => outputListeners.delete(onOutput)
     },
     overview: readOverview,
-    chipChoices: () => chipChoices({ tracker, root }),
+    chipChoices: () => chipChoices({ tracker, root, runState }),
     attachments: (chips) => readAttachments(chips, { tracker, root }),
     item: (number) => readItem(tracker, number),
     saveItem: (number, body, hash) => saveItem(tracker, number, body, hash),

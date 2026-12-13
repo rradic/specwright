@@ -184,7 +184,7 @@ describe("chips (#60)", () => {
     expect(attachment?.content.endsWith("Edited since.")).toBe(true)
   })
 
-  it("offers every spec with its tickets, the ADRs and the glossary to attach", async () => {
+  it("offers every spec with its tickets and their states (#59), the ADRs and the glossary to attach", async () => {
     const { tracker } = fakeTracker()
     await put("docs/adr/0002-lanes.md", "# Lanes\n")
     await put("docs/adr/0001-record.md", "# Record\n")
@@ -197,14 +197,25 @@ describe("chips (#60)", () => {
           number: 50,
           title: "Spec: Build, chat and terminal",
           tickets: [
-            { number: 57, title: "Chat sessions" },
-            { number: 59, title: "Approvals" },
-            { number: 60, title: "Chat sidebar" }
+            { number: 57, title: "Chat sessions", state: "done" },
+            { number: 59, title: "Approvals", state: "ready" },
+            { number: 60, title: "Chat sidebar", state: "blocked" }
           ]
         }
       ],
       adrs: ["docs/adr/0001-record.md", "docs/adr/0002-lanes.md"],
       glossary: "GLOSSARY.md"
     })
+  })
+
+  it("shows a ticket a run is building as in progress and one it failed as failed (#59)", async () => {
+    const { tracker } = fakeTracker()
+    const runState = async () => ({ inProgress: new Set([59]), failed: new Set([60]) })
+    const { specs } = await chipChoices({ tracker, root: dir, runState })
+    expect(specs[0]?.tickets.map((t) => [t.number, t.state])).toEqual([
+      [57, "done"],
+      [59, "in-progress"],
+      [60, "failed"]
+    ])
   })
 })

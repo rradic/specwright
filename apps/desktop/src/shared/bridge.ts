@@ -12,7 +12,7 @@
  * main to a window, each declared once in `events`.
  */
 
-import type { FinishReason, LiveRun, OutputBlock, RoundPlan, RunEvent } from "@specwright/core"
+import type { FinishReason, LiveRun, OutputBlock, RoundPlan, RunEvent, TicketState } from "@specwright/core"
 
 /** Run events, output blocks, round plans and live runs cross with core's types: one shape everywhere (CODING_STANDARDS, Boundaries 5). */
 export type { LiveRun, OutputBlock, RoundPlan, RunEvent }
@@ -348,7 +348,8 @@ export interface ChipChoices {
   readonly specs: readonly {
     readonly number: number
     readonly title: string
-    readonly tickets: readonly { readonly number: number; readonly title: string }[]
+    /** Each with the lane's state (#59): the chat sidebar draws its spec tree from this read too. */
+    readonly tickets: readonly { readonly number: number; readonly title: string; readonly state: TicketState }[]
   }[]
   readonly adrs: readonly string[]
   readonly glossary?: string
@@ -586,8 +587,8 @@ export const channels = {
   chatSessions: channel<string, readonly SessionListItem[]>(),
   /** A session with its stored blocks and status; fails for an unknown id. */
   chatSession: channel<string, SessionView>(),
-  /** Starts a new session in the project; untitled until its first message. */
-  chatCreate: channel<{ readonly project: string }, SessionRecord>(),
+  /** Starts a new session in the project, untitled until its first message, on `model` or else the agent picker's (#59). */
+  chatCreate: channel<{ readonly project: string; readonly model?: string }, SessionRecord>(),
   /** Sends a message, or queues it while the session's turn is on. */
   chatSend: channel<{ readonly session: string; readonly text: string; readonly chips?: readonly Chip[] }, undefined>(),
   /** The skills and commands the session's agent loads, for the "/" menu. */
@@ -601,6 +602,12 @@ export const channels = {
   chatApprove: channel<{ readonly session: string; readonly id: string; readonly answer: ApprovalAnswer }, undefined>(),
   /** Stores the session's permission mode and sets it on its live agent (#58). */
   chatSetMode: channel<{ readonly session: string; readonly mode: PermissionMode }, SessionRecord>(),
+  /** The model a new session starts on, as the agent picker chose it (#59). */
+  chatModel: channel<undefined, string>(),
+  /** The agent picker: chooses the model new sessions start on (#59); sessions already made keep theirs. */
+  chatSetDefaultModel: channel<string, string>(),
+  /** Stores a session's own model and sets it on its live agent (#59). */
+  chatSetModel: channel<{ readonly session: string; readonly model: string }, SessionRecord>(),
   /** An artifact card's file now, against the snapshot taken before the turn's first edit of it. */
   chatArtifact: channel<ArtifactRequest, ArtifactView>(),
   /** Keeps an artifact card's file as it is; nothing changes on disk. */

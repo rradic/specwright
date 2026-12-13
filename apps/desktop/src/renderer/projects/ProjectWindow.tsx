@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { type ReactNode, useEffect, useState } from "react"
 import { useBridge } from "../bridge/BridgeProvider"
+import { NewSessionShortcut } from "../chat/NewSessionShortcut"
 import { setupKey } from "../data/setup"
 import { RunToasts } from "../notifications/RunToasts"
 import { Onboarding } from "../onboarding/Onboarding"
@@ -67,6 +68,7 @@ export function ProjectWindow({ project, screens }: { project: string; screens: 
       banners={
         <>
           <ReconnectBanner />
+          {setUp ? <NewSessionShortcut /> : null}
           {setUp && !finishing ? <SetupBanner project={project} onFinish={() => setFinishing(true)} /> : null}
           {setUp ? <ImageBanner project={project} /> : null}
           {setUp ? <RunToasts project={project} /> : null}

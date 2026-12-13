@@ -26,6 +26,10 @@ const defaults: FakeBridgeImpl = {
   saveTabs: async () => undefined,
   // A project with no chat sessions yet.
   chatSessions: async () => [],
+  // A project with no specs, ADRs or glossary to show or attach.
+  chipChoices: async () => ({ specs: [], adrs: [] }),
+  // New sessions start on Opus, as the engine's default.
+  chatModel: async () => "claude-opus-5-5",
   // No run live in the project.
   liveRuns: async () => [],
   // No clicked notification waits for the window.

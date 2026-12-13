@@ -383,7 +383,8 @@ describe("approvals and the permission mode (#58)", () => {
     agent.last().emit({ kind: "turn-end", reason: "done" })
     chat.close()
 
-    const restarted = createChat({ agent, state, scratch: join(dir, "scratch"), now: () => at, newId: () => "s-9" })
+    let ids = 8
+    const restarted = createChat({ agent, state, scratch: join(dir, "scratch"), now: () => at, newId: () => `s-${++ids}` })
     restarted.send(session.id, "Go on")
     expect(await ask(agent.last())("t6", "Edit", { file_path: "c.ts", old_string: "1", new_string: "2" })).toBe("allow")
 
@@ -425,5 +426,45 @@ describe("approvals and the permission mode (#58)", () => {
     const restarted = createChat({ agent, state, scratch: join(dir, "scratch"), now: () => at })
     restarted.send(session.id, "Build it")
     expect(agent.last().options).toMatchObject({ permissionMode: "acceptEdits", resume: "sdk-1" })
+  })
+})
+
+describe("the model (#59)", () => {
+  it("starts a new session on the model chosen for new sessions, Opus until one is chosen, kept across a restart", () => {
+    const { agent, chat } = setUp()
+    expect(chat.defaultModel()).toBe("claude-opus-5-5")
+    expect(chat.create({ project: "/repos/app" }).model).toBe("claude-opus-5-5")
+
+    chat.setDefaultModel("claude-haiku-5-5")
+    let ids = 8
+    const restarted = createChat({ agent, state, scratch: join(dir, "scratch"), now: () => at, newId: () => `s-${++ids}` })
+    expect(restarted.defaultModel()).toBe("claude-haiku-5-5")
+    const session = restarted.create({ project: "/repos/app" })
+    expect(session.model).toBe("claude-haiku-5-5")
+    restarted.send(session.id, "Quick one")
+    expect(agent.last().options.model).toBe("claude-haiku-5-5")
+    expect(() => chat.setDefaultModel("gpt-4")).toThrow(/Unknown model/)
+    expect(restarted.create({ project: "/repos/app", model: "claude-sonnet-5-5" }).model).toBe("claude-sonnet-5-5")
+    expect(() => chat.create({ project: "/repos/app", model: "gpt-4" })).toThrow(/Unknown model/)
+  })
+
+  it("changes a session's own model: stored, set on its live agent, and passed when it opens again", async () => {
+    const { agent, chat, updates } = setUp()
+    const session = chat.create({ project: "/repos/app" })
+    chat.send(session.id, "Start")
+    const connection = agent.last()
+    connection.emit({ kind: "session", id: "sdk-1" })
+    connection.emit({ kind: "turn-end", reason: "done" })
+
+    expect((await chat.setModel(session.id, "claude-sonnet-5-5")).model).toBe("claude-sonnet-5-5")
+    expect(connection.models).toEqual(["claude-sonnet-5-5"])
+    expect(updates.at(-1)).toMatchObject({ kind: "session", session: { id: session.id, model: "claude-sonnet-5-5" } })
+    expect(chat.defaultModel()).toBe("claude-opus-5-5")
+    await expect(chat.setModel(session.id, "gpt-4")).rejects.toThrow(/Unknown model/)
+    chat.close()
+
+    const restarted = createChat({ agent, state, scratch: join(dir, "scratch"), now: () => at })
+    restarted.send(session.id, "Go on")
+    expect(agent.last().options).toMatchObject({ model: "claude-sonnet-5-5", resume: "sdk-1" })
   })
 })

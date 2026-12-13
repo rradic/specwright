@@ -16,6 +16,8 @@
  * `{ continue: true }` to go on. For approvals (#58): `canUseTool(toolName, input, { signal,
  * toolUseID })` answered with a `PermissionResult`, `{ behavior: "allow" }` (no `updatedInput`
  * runs the input as asked) or `{ behavior: "deny", message }`; and `Query.setPermissionMode(mode)`.
+ * For the model (#59): `Query.setModel(model)`, which the SDK documents as "Change the model used
+ * for subsequent responses", available in streaming input mode.
  */
 import {
   type CanUseTool,
@@ -33,6 +35,7 @@ import { FILE_TOOLS } from "./chat.js"
 export type QueryFn = (params: { prompt: AsyncIterable<SDKUserMessage>; options?: Options }) => AsyncIterable<SDKMessage> & {
   interrupt(): Promise<unknown>
   setPermissionMode(mode: PermissionMode): Promise<unknown>
+  setModel(model?: string): Promise<unknown>
   close(): void
 }
 
@@ -210,6 +213,9 @@ export function sdkChatAgent(run: QueryFn = query): ChatAgent {
         },
         setMode: async (mode) => {
           await q.setPermissionMode(mode)
+        },
+        setModel: async (model) => {
+          await q.setModel(model)
         },
         close: () => {
           closed = true

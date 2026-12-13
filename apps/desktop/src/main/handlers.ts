@@ -74,7 +74,7 @@ type SessionBlockOf<K extends SessionBlock["kind"]> = Omit<SessionBlock & { kind
 
 /** What a handler asks of the chat (the engine's `Chat`, run in main). */
 export interface ChatSessions {
-  create(request: { readonly project: string | null }): SessionRecord
+  create(request: { readonly project: string | null; readonly model?: string }): SessionRecord
   session(id: string): SessionRecord | undefined
   sessions(project: string | null): readonly SessionRecord[]
   events(session: string): readonly SessionEvent[]
@@ -85,6 +85,9 @@ export interface ChatSessions {
   rename(session: string, title: string): SessionRecord
   approve(session: string, id: string, answer: ApprovalAnswer): Promise<void>
   setMode(session: string, mode: PermissionMode): Promise<SessionRecord>
+  defaultModel(): string
+  setDefaultModel(model: string): string
+  setModel(session: string, model: string): Promise<SessionRecord>
   artifact(session: string, id: string): Promise<ArtifactView>
   accept(session: string, id: string): Promise<void>
   discard(session: string, id: string): Promise<void>
@@ -359,7 +362,7 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       if (session === undefined) throw new Error(`No session ${id}`)
       return { session, events: deps.chat.events(id), status: deps.chat.status(id) }
     },
-    chatCreate: ({ project }) => deps.chat.create({ project }),
+    chatCreate: ({ project, model }) => deps.chat.create(model === undefined ? { project } : { project, model }),
     chatSend: async ({ session, text, chips }) => {
       await deps.chat.send(session, text, chips)
       return undefined
@@ -376,6 +379,9 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       return undefined
     },
     chatSetMode: ({ session, mode }) => deps.chat.setMode(session, mode),
+    chatModel: () => deps.chat.defaultModel(),
+    chatSetDefaultModel: (model) => deps.chat.setDefaultModel(model),
+    chatSetModel: ({ session, model }) => deps.chat.setModel(session, model),
     chatArtifact: ({ session, id }) => deps.chat.artifact(session, id),
     chatAccept: async ({ session, id }) => {
       await deps.chat.accept(session, id)

@@ -9,6 +9,7 @@ import { readFile, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import type { AppState, SessionRecord } from "../app-state/app-state.js"
+import { MODELS } from "../setup/plan.js"
 import type { AgentConnection, AgentEvent, ChatAgent, ToolUse } from "./agent.js"
 import type { ApprovalAnswer, ArtifactDecision, Chip, PermissionMode, SessionBlock, SessionEvent } from "./blocks.js"
 import { type Attachment, type SlashCommand, slashCommands } from "./context.js"
@@ -42,6 +43,16 @@ export interface ArtifactView {
 
 /** The permission modes a session may use; there is no bypass mode (spec #50). */
 export const PERMISSION_MODES: readonly PermissionMode[] = ["default", "acceptEdits", "plan"]
+
+/** The models a chat session may run (#59): Opus, Sonnet, Haiku. A new session takes Opus until the agent picker chooses another. */
+export const CHAT_MODELS: readonly string[] = MODELS
+
+/** The app setting the agent picker's model for new sessions is stored under. */
+const DEFAULT_MODEL_SETTING = "chatModel"
+
+const knownModel = (model: string) => {
+  if (!CHAT_MODELS.includes(model)) throw new Error(`Unknown model ${model}`)
+}
 
 /**
  * What "Allow for this session" covers (#58): a Bash call's exact command, or any call of another
@@ -90,6 +101,12 @@ export interface Chat {
   approve(session: string, id: string, answer: ApprovalAnswer): Promise<void>
   /** Stores the session's permission mode and sets it on its live agent, if any. */
   setMode(session: string, mode: PermissionMode): Promise<SessionRecord>
+  /** The model a new session starts on (the agent picker's, #59), kept across restarts. */
+  defaultModel(): string
+  /** Chooses the model new sessions start on; sessions already made keep theirs. Fails for a model not in `CHAT_MODELS`. */
+  setDefaultModel(model: string): string
+  /** Stores the session's own model and sets it on its live agent, if any (#59). Fails for a model not in `CHAT_MODELS`. */
+  setModel(session: string, model: string): Promise<SessionRecord>
   /** An artifact card's file now, against its snapshot (#61); fails for an unknown card. */
   artifact(session: string, id: string): Promise<ArtifactView>
   /** Keeps the card's file as it is: nothing changes on disk. Fails once the card is decided. */
@@ -105,7 +122,10 @@ export interface Chat {
 
 export interface ChatOptions {
   readonly agent: ChatAgent
-  readonly state: Pick<AppState, "createSession" | "session" | "sessions" | "updateSession" | "appendSessionEvent" | "sessionEvents">
+  readonly state: Pick<
+    AppState,
+    "createSession" | "session" | "sessions" | "updateSession" | "appendSessionEvent" | "sessionEvents" | "setting" | "saveSetting"
+  >
   /** Where sessions without a project get their folder; `~/.specwright/scratch` by default. */
   readonly scratch?: string
   /** The user's home, whose `.claude` holds their own skills and commands; the OS's by default. */
@@ -352,16 +372,15 @@ export function createChat({
     return found.block
   }
 
+  const defaultModel = () => {
+    const chosen = state.setting(DEFAULT_MODEL_SETTING)
+    return chosen !== undefined && CHAT_MODELS.includes(chosen) ? chosen : (CHAT_MODELS[0] as string)
+  }
+
   return {
-    create: ({ project, model, permissionMode = "default" }) => {
-      const session = state.createSession({
-        id: newId(),
-        project,
-        title: "",
-        permissionMode,
-        created: stamp(),
-        ...(model === undefined ? {} : { model })
-      })
+    create: ({ project, model = defaultModel(), permissionMode = "default" }) => {
+      knownModel(model)
+      const session = state.createSession({ id: newId(), project, title: "", permissionMode, created: stamp(), model })
       publish({ kind: "session", session })
       return session
     },
@@ -416,6 +435,19 @@ export function createChat({
       record(id)
       const session = update(id, { permissionMode: mode })
       await live.get(id)?.connection?.setMode(mode)
+      return session
+    },
+    defaultModel,
+    setDefaultModel: (model) => {
+      knownModel(model)
+      state.saveSetting(DEFAULT_MODEL_SETTING, model)
+      return model
+    },
+    setModel: async (id, model) => {
+      knownModel(model)
+      record(id)
+      const session = update(id, { model })
+      await live.get(id)?.connection?.setModel(model)
       return session
     },
     artifact: async (id, artifact) => {

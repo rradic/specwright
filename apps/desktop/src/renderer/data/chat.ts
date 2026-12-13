@@ -3,6 +3,8 @@ import { type ChatUpdate, type SessionListItem, type SessionView, sessionOf } fr
 import { useBridge } from "../bridge/BridgeProvider"
 
 export const chatSessionsKey = (project: string) => ["chatSessions", project] as const
+export const chatModelKey = ["chatModel"] as const
+export const chipChoicesKey = (project: string) => ["chipChoices", project] as const
 export const chatSessionKey = (session: string) => ["chatSession", session] as const
 export const chatArtifactKey = (session: string, id?: string) =>
   id === undefined ? (["chatArtifact", session] as const) : (["chatArtifact", session, id] as const)
@@ -11,6 +13,21 @@ export const chatArtifactKey = (session: string, id?: string) =>
 export function useArtifact(session: string, id: string) {
   const bridge = useBridge()
   return useQuery({ queryKey: chatArtifactKey(session, id), queryFn: () => bridge.chatArtifact({ session, id }) })
+}
+
+/** The model a new session starts on: the agent picker's choice (#59). */
+export function useChatModel() {
+  const bridge = useBridge()
+  return useQuery({ queryKey: chatModelKey, queryFn: () => bridge.chatModel() })
+}
+
+/**
+ * The project's specs with their tickets and states, ADRs and glossary: the composer's attach menu
+ * and the sidebar's spec tree (#59). Read again whenever the engine pushes a fresh overview.
+ */
+export function useChipChoices(project: string) {
+  const bridge = useBridge()
+  return useQuery({ queryKey: chipChoicesKey(project), queryFn: () => bridge.chipChoices(project) })
 }
 
 /** The project's sessions with their status, most recently updated first. */
