@@ -1,0 +1,174 @@
+/**
+ * The `ChatAgent` over the Claude Agent SDK's `query` (spec #50). One `query` per session, in
+ * streaming input mode, so that `interrupt` is available and the session's turns share one agent
+ * process: each message is pushed to the prompt stream and the turn ends at the SDK's `result`.
+ * It uses the host's Claude Code login (brief §8): no credential is passed.
+ *
+ * What this relies on in `@anthropic-ai/claude-agent-sdk` (its `sdk.d.ts`): `query({ prompt:
+ * AsyncIterable<SDKUserMessage>, options })` returning a `Query` that is an async generator of
+ * `SDKMessage` with `interrupt()` and `close()`; the options `cwd`, `model`, `permissionMode`,
+ * `resume` and `settingSources`; `session_id` on its messages; `assistant` messages whose
+ * `message.content` holds `text` and `tool_use` blocks; `user` messages whose content holds
+ * `tool_result` blocks; and one `result` message per turn (`subtype` `success` or an `error_…`
+ * with `errors`).
+ */
+import { type Options, query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
+import type { AgentEvent, ChatAgent } from "./agent.js"
+
+/** What `sdkChatAgent` needs of the SDK's `query`; a test hands in its own. */
+export type QueryFn = (params: { prompt: AsyncIterable<SDKUserMessage>; options?: Options }) => AsyncIterable<SDKMessage> & {
+  interrupt(): Promise<unknown>
+  close(): void
+}
+
+type Content = readonly Record<string, unknown>[]
+
+const contentOf = (message: unknown): Content => {
+  const content = (message as { content?: unknown } | undefined)?.content
+  return Array.isArray(content) ? (content as Content) : []
+}
+
+const asText = (value: unknown): string => {
+  if (typeof value === "string") return value
+  if (Array.isArray(value)) {
+    return value
+      .map((part: unknown) => {
+        const p = part as { type?: unknown; text?: unknown }
+        return p.type === "text" && typeof p.text === "string" ? p.text : ""
+      })
+      .join("")
+  }
+  return value === undefined ? "" : JSON.stringify(value)
+}
+
+/**
+ * The chat's events in one SDK message: its blocks, and the end of the turn at a `result`
+ * (`interrupted` when the user stopped it). Subagents' messages (`parent_tool_use_id` set) and
+ * every other message kind show nothing.
+ */
+export function agentEvents(message: SDKMessage, interrupted: boolean): AgentEvent[] {
+  switch (message.type) {
+    case "assistant":
+      if (message.parent_tool_use_id !== null) return []
+      return contentOf(message.message).flatMap((part): AgentEvent[] => {
+        if (part.type === "text" && typeof part.text === "string" && part.text.trim() !== "")
+          return [{ kind: "block", block: { kind: "text", text: part.text } }]
+        if (part.type === "tool_use")
+          return [
+            {
+              kind: "block",
+              block: { kind: "tool-call", id: String(part.id), name: String(part.name), input: JSON.stringify(part.input ?? {}) }
+            }
+          ]
+        return []
+      })
+    case "user":
+      if (message.parent_tool_use_id !== null) return []
+      return contentOf(message.message).flatMap((part): AgentEvent[] =>
+        part.type === "tool_result"
+          ? [
+              {
+                kind: "block",
+                block: { kind: "tool-result", id: String(part.tool_use_id), output: asText(part.content), isError: part.is_error === true }
+              }
+            ]
+          : []
+      )
+    case "result":
+      if (interrupted) return [{ kind: "turn-end", reason: "interrupted" }]
+      if (message.subtype === "success" && !message.is_error) return [{ kind: "turn-end", reason: "done" }]
+      return [{ kind: "turn-end", reason: "error", message: "errors" in message ? message.errors.join("\n") : message.result }]
+    default:
+      return []
+  }
+}
+
+/** A prompt stream the chat pushes messages into, ending when the session closes. */
+function promptStream() {
+  const pending: SDKUserMessage[] = []
+  let wake: (() => void) | undefined
+  let ended = false
+  const iterable: AsyncIterable<SDKUserMessage> = {
+    async *[Symbol.asyncIterator]() {
+      while (true) {
+        const next = pending.shift()
+        if (next !== undefined) yield next
+        else if (ended) return
+        else await new Promise<void>((resolve) => (wake = resolve))
+      }
+    }
+  }
+  const poke = () => {
+    wake?.()
+    wake = undefined
+  }
+  return {
+    iterable,
+    push: (message: SDKUserMessage) => {
+      pending.push(message)
+      poke()
+    },
+    end: () => {
+      ended = true
+      poke()
+    }
+  }
+}
+
+export function sdkChatAgent(run: QueryFn = query): ChatAgent {
+  return {
+    open(options, onEvent) {
+      const prompt = promptStream()
+      const q = run({
+        prompt: prompt.iterable,
+        options: {
+          cwd: options.cwd,
+          permissionMode: options.permissionMode,
+          settingSources: [...options.settingSources],
+          ...(options.model === undefined ? {} : { model: options.model }),
+          ...(options.resume === undefined ? {} : { resume: options.resume })
+        }
+      })
+      let interrupted = false
+      let session: string | undefined
+      let closed = false
+      void (async () => {
+        try {
+          for await (const message of q) {
+            const id = (message as { session_id?: unknown }).session_id
+            if (typeof id === "string" && id !== session) {
+              session = id
+              onEvent({ kind: "session", id })
+            }
+            for (const event of agentEvents(message, interrupted)) {
+              if (event.kind === "turn-end") interrupted = false
+              onEvent(event)
+            }
+          }
+          if (!closed) onEvent({ kind: "turn-end", reason: "error", message: "The agent process ended" })
+        } catch (e) {
+          if (!closed) onEvent({ kind: "turn-end", reason: "error", message: e instanceof Error ? e.message : String(e) })
+        }
+      })()
+      return {
+        send: (text) => {
+          prompt.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null })
+        },
+        interrupt: async () => {
+          interrupted = true
+          try {
+            await q.interrupt()
+          } catch (e) {
+            interrupted = false
+            throw e
+          }
+        },
+        close: () => {
+          closed = true
+          prompt.end()
+          q.close()
+        }
+      }
+    }
+  }
+}

@@ -1,4 +1,5 @@
 import type { ComponentType } from "react"
+import { chatScreen } from "../chat/screen"
 import type { MessageKey } from "../i18n/t"
 import { overviewScreen } from "../overview/screen"
 
@@ -25,4 +26,4 @@ export function orderScreens(screens: readonly ScreenDefinition[]): ScreenDefini
 }
 
 /** Every screen the app ships; later tickets register theirs here. */
-export const registeredScreens: readonly ScreenDefinition[] = [overviewScreen]
+export const registeredScreens: readonly ScreenDefinition[] = [overviewScreen, chatScreen]

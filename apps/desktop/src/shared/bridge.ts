@@ -188,9 +188,9 @@ export interface SpecSummary {
   readonly lane?: string
 }
 
-/** What a tab shows within its project (the engine's `Tab`): a spec by its number, a run by its id, or onboarding (`ref` empty). */
+/** What a tab shows within its project (the engine's `Tab`): a spec by its number, a run by its id, a session by its id, or onboarding (`ref` empty). */
 export interface Tab {
-  readonly kind: "spec" | "run" | "onboarding"
+  readonly kind: "spec" | "run" | "session" | "onboarding"
   readonly ref: string
 }
 
@@ -286,6 +286,68 @@ export interface AgentAvailability {
   readonly claude: boolean
 }
 
+/** How often the agent asks before a tool runs, per session (the engine's `PermissionMode`). */
+export type PermissionMode = "default" | "acceptEdits" | "plan"
+
+/** A chat session as stored (the engine's `SessionRecord`). */
+export interface SessionRecord {
+  readonly id: string
+  readonly project: string | null
+  /** Empty until the first message names it. */
+  readonly title: string
+  readonly model?: string
+  readonly permissionMode: PermissionMode
+  readonly sdkSessionId?: string
+  readonly created: string
+  readonly updated: string
+  readonly takeoverTicket?: number
+}
+
+/** One block a session shows (the engine's `SessionBlock`). */
+export type SessionBlock =
+  | { readonly kind: "user"; readonly text: string }
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "tool-call"; readonly id: string; readonly name: string; readonly input: string }
+  | { readonly kind: "tool-result"; readonly id: string; readonly output: string; readonly isError: boolean }
+  | { readonly kind: "turn-end"; readonly reason: "done" | "interrupted" | "error"; readonly message?: string }
+
+/** A block as stored, in its session's order (the engine's `SessionEvent`). */
+export interface SessionEvent {
+  readonly session: string
+  readonly seq: number
+  readonly at: string
+  readonly block: SessionBlock
+}
+
+/** Whether a session is in a turn, and the messages waiting for it to end (the engine's `SessionStatus`). */
+export interface SessionStatus {
+  readonly working: boolean
+  readonly queued: readonly string[]
+}
+
+/** A session with what it has shown so far and its status: what the Chat screen draws. */
+export interface SessionView {
+  readonly session: SessionRecord
+  readonly events: readonly SessionEvent[]
+  readonly status: SessionStatus
+}
+
+/** A session in a project's list, with its status for the working indicator. */
+export interface SessionListItem {
+  readonly session: SessionRecord
+  readonly status: SessionStatus
+}
+
+/** A change in a session the chat pushes (the engine's `ChatUpdate`). */
+export type ChatUpdate =
+  | { readonly kind: "event"; readonly event: SessionEvent }
+  | { readonly kind: "status"; readonly session: string; readonly status: SessionStatus }
+  | { readonly kind: "session"; readonly session: SessionRecord }
+
+/** The id of the session a chat update is about. */
+export const sessionOf = (update: ChatUpdate): string =>
+  update.kind === "event" ? update.event.session : update.kind === "status" ? update.session : update.session.id
+
 export interface StartRequest {
   /** The project's folder. */
   readonly project: string
@@ -374,7 +436,18 @@ export const channels = {
   /** Whether the agents Specwright drives are installed. */
   agents: channel<undefined, AgentAvailability>(),
   /** Starts a run on the spec; main hands the project's engine the credentials, decrypted only then. */
-  start: channel<StartRequest, Started>()
+  start: channel<StartRequest, Started>(),
+  /** The project's chat sessions, most recently updated first, each with its status. */
+  chatSessions: channel<string, readonly SessionListItem[]>(),
+  /** A session with its stored blocks and status; fails for an unknown id. */
+  chatSession: channel<string, SessionView>(),
+  /** Starts a new session in the project; untitled until its first message. */
+  chatCreate: channel<{ readonly project: string }, SessionRecord>(),
+  /** Sends a message, or queues it while the session's turn is on. */
+  chatSend: channel<{ readonly session: string; readonly text: string }, undefined>(),
+  /** Stops the session's turn. */
+  chatInterrupt: channel<string, undefined>(),
+  chatRename: channel<{ readonly session: string; readonly title: string }, SessionRecord>()
 }
 
 /** An event's payload type; the value carries no data at runtime. */
@@ -397,7 +470,9 @@ export const events = {
   /** Output of the image build the window started, as the runtime wrote it. */
   imageOutput: event<string>(),
   /** The stored credentials changed outside this window: an account was connected, or GitHub answered 401 and marked it. */
-  credentialsChanged: event<null>()
+  credentialsChanged: event<null>(),
+  /** A session of the window's project showed a block, changed status, or was created or renamed. */
+  chatUpdated: event<ChatUpdate>()
 }
 
 export type Events = typeof events

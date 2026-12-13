@@ -1,0 +1,58 @@
+/** A `ChatAgent` a test drives by hand: it records what each connection was opened with and sent, and the test plays the agent's side. */
+import type { AgentEvent, AgentOptions, ChatAgent } from "./agent.js"
+
+export interface FakeConnection {
+  readonly options: AgentOptions
+  /** Every message the chat sent, in order. */
+  readonly sent: string[]
+  /** Plays an event from the agent. */
+  emit(event: AgentEvent): void
+  readonly interrupted: boolean
+  readonly closed: boolean
+}
+
+export interface FakeChatAgent extends ChatAgent {
+  readonly connections: FakeConnection[]
+  /** The connection last opened. */
+  last(): FakeConnection
+}
+
+export function fakeChatAgent(): FakeChatAgent {
+  const connections: FakeConnection[] = []
+  return {
+    connections,
+    last: () => {
+      const connection = connections.at(-1)
+      if (connection === undefined) throw new Error("No connection was opened")
+      return connection
+    },
+    open(options, onEvent) {
+      const state = { interrupted: false, closed: false }
+      const connection: FakeConnection = {
+        options,
+        sent: [],
+        emit: onEvent,
+        get interrupted() {
+          return state.interrupted
+        },
+        get closed() {
+          return state.closed
+        }
+      }
+      connections.push(connection)
+      return {
+        send: (text) => {
+          connection.sent.push(text)
+        },
+        // As the SDK does, an interrupt ends the turn the agent was in.
+        interrupt: async () => {
+          state.interrupted = true
+          onEvent({ kind: "turn-end", reason: "interrupted" })
+        },
+        close: () => {
+          state.closed = true
+        }
+      }
+    }
+  }
+}

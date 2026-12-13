@@ -1,0 +1,159 @@
+import { QueryClient } from "@tanstack/react-query"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { beforeEach, describe, expect, it } from "vitest"
+import type { SessionEvent, SessionView } from "../../shared/bridge"
+import { BridgeProvider } from "../bridge/BridgeProvider"
+import { createFakeBridge, type FakeBridgeImpl } from "../bridge/fakeBridge"
+import { ProjectData } from "../data/ProjectData"
+import { initialUiState, useUiStore } from "../ui/store"
+import { Chat } from "./Chat"
+
+const PROJECT = "/work/shop"
+const session = { id: "s-1", project: PROJECT, title: "Fix login", permissionMode: "default", created: "t", updated: "t" } as const
+const event = (seq: number, block: SessionEvent["block"]): SessionEvent => ({ session: "s-1", seq, at: "t", block })
+
+function renderChat(view: SessionView | undefined, overrides: FakeBridgeImpl = {}) {
+  const calls: { name: string; payload: unknown }[] = []
+  const bridge = createFakeBridge({
+    chatSession: async () => {
+      if (view === undefined) throw new Error("No session")
+      return view
+    },
+    chatSessions: async () => (view ? [{ session: view.session, status: view.status }] : []),
+    chatSend: async (payload) => {
+      calls.push({ name: "send", payload })
+      return undefined
+    },
+    chatInterrupt: async (payload) => {
+      calls.push({ name: "interrupt", payload })
+      return undefined
+    },
+    chatRename: async (payload) => {
+      calls.push({ name: "rename", payload })
+      return { ...session, title: payload.title }
+    },
+    refresh: async () => undefined,
+    ...overrides
+  })
+  render(
+    <BridgeProvider bridge={bridge}>
+      <ProjectData project={PROJECT} client={new QueryClient()}>
+        <Chat />
+      </ProjectData>
+    </BridgeProvider>
+  )
+  return { bridge, calls }
+}
+
+beforeEach(() => {
+  useUiStore.setState({ ...initialUiState, tabs: [{ kind: "session", ref: "s-1" }], activeTab: { kind: "session", ref: "s-1" } })
+})
+
+describe("Chat (#57)", () => {
+  it("shows the user's message, the agent's text, and a tool step as a collapsed pill that opens", async () => {
+    renderChat({
+      session,
+      status: { working: false, queued: [] },
+      events: [
+        event(1, { kind: "user", text: "Why does login fail?" }),
+        event(2, { kind: "text", text: "Let me read it." }),
+        event(3, { kind: "tool-call", id: "t1", name: "Read", input: '{"file_path":"src/login.ts"}' }),
+        event(4, { kind: "tool-result", id: "t1", output: "export function login() {}", isError: false })
+      ]
+    })
+
+    expect(await screen.findByText("Why does login fail?")).toBeTruthy()
+    expect(screen.getByText("Let me read it.")).toBeTruthy()
+    const pill = screen.getByRole("button", { name: /Read src\/login\.ts/ })
+    expect(pill.getAttribute("aria-expanded")).toBe("false")
+    expect(screen.queryByText("export function login() {}")).toBeNull()
+
+    fireEvent.click(pill)
+
+    expect(pill.getAttribute("aria-expanded")).toBe("true")
+    expect(screen.getByText("export function login() {}")).toBeTruthy()
+  })
+
+  it("shows Stop only while the agent works, and Stop interrupts the turn", async () => {
+    const { bridge, calls } = renderChat({
+      session,
+      status: { working: true, queued: [] },
+      events: [event(1, { kind: "user", text: "Go" })]
+    })
+
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }))
+    await waitFor(() => expect(calls).toContainEqual({ name: "interrupt", payload: "s-1" }))
+
+    bridge.emit("chatUpdated", { kind: "status", session: "s-1", status: { working: false, queued: [] } })
+    bridge.emit("chatUpdated", { kind: "event", event: event(2, { kind: "turn-end", reason: "interrupted" }) })
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).toBeNull())
+    expect(screen.getByText("Stopped by you")).toBeTruthy()
+  })
+
+  it("sends a message typed during a turn, and shows it as queued until the turn ends", async () => {
+    const { bridge, calls } = renderChat({
+      session,
+      status: { working: true, queued: [] },
+      events: [event(1, { kind: "user", text: "Go" })]
+    })
+
+    const box = await screen.findByRole("textbox", { name: "Message" })
+    fireEvent.change(box, { target: { value: "And add a test" } })
+    fireEvent.click(screen.getByRole("button", { name: "Send" }))
+    await waitFor(() => expect(calls).toContainEqual({ name: "send", payload: { session: "s-1", text: "And add a test" } }))
+    expect((box as HTMLTextAreaElement).value).toBe("")
+
+    bridge.emit("chatUpdated", { kind: "status", session: "s-1", status: { working: true, queued: ["And add a test"] } })
+    const queued = await screen.findByRole("list", { name: "Queued messages" })
+    expect(within(queued).getByText("And add a test")).toBeTruthy()
+
+    bridge.emit("chatUpdated", { kind: "event", event: event(2, { kind: "user", text: "And add a test" }) })
+    bridge.emit("chatUpdated", { kind: "status", session: "s-1", status: { working: true, queued: [] } })
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Queued messages" })).toBeNull())
+    expect(screen.getByText("And add a test")).toBeTruthy()
+  })
+
+  it("renames the session from its header", async () => {
+    const { calls } = renderChat({ session, status: { working: false, queued: [] }, events: [] })
+
+    fireEvent.click(await screen.findByRole("button", { name: "Rename" }))
+    const field = screen.getByRole("textbox", { name: "Session title" })
+    fireEvent.change(field, { target: { value: "Login after token revocation" } })
+    fireEvent.click(screen.getByRole("button", { name: "Save title" }))
+
+    expect(await screen.findByRole("heading", { name: "Login after token revocation" })).toBeTruthy()
+    expect(calls).toContainEqual({ name: "rename", payload: { session: "s-1", title: "Login after token revocation" } })
+  })
+
+  it("puts the title back with the reason when a rename fails", async () => {
+    renderChat(
+      { session, status: { working: false, queued: [] }, events: [] },
+      {
+        chatRename: async () => {
+          throw new Error("database is locked")
+        }
+      }
+    )
+
+    fireEvent.click(await screen.findByRole("button", { name: "Rename" }))
+    fireEvent.change(screen.getByRole("textbox", { name: "Session title" }), { target: { value: "Other" } })
+    fireEvent.click(screen.getByRole("button", { name: "Save title" }))
+
+    expect(await screen.findByText("Not renamed: database is locked")).toBeTruthy()
+    expect(screen.getByRole("heading", { name: "Fix login" })).toBeTruthy()
+  })
+
+  it("starts a new session in a tab when none is open", async () => {
+    useUiStore.setState({ ...initialUiState })
+    const created = { ...session, id: "s-9", title: "" }
+    renderChat(undefined, {
+      chatCreate: async () => created,
+      chatSession: async () => ({ session: created, status: { working: false, queued: [] }, events: [] })
+    })
+
+    fireEvent.click(screen.getByRole("button", { name: "New session" }))
+
+    await waitFor(() => expect(useUiStore.getState().activeTab).toEqual({ kind: "session", ref: "s-9" }))
+    expect(await screen.findByRole("heading", { name: "Untitled session" })).toBeTruthy()
+  })
+})

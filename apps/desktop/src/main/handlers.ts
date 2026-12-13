@@ -1,25 +1,30 @@
-import type {
-  AgentAvailability,
-  BridgeHandlers,
-  ConnectGitHubResult,
-  CredentialKind,
-  CredentialSummary,
-  DeviceCodeResult,
-  GitHubClientId,
-  ImageBuilt,
-  OnboardingAnswers,
-  OnboardingView,
-  Prerequisite,
-  ProjectOverview,
-  ProjectSummary,
-  ProjectTabs,
-  RecentProject,
-  SandboxRuntime,
-  SandboxStatus,
-  SaveCredentialResult,
-  SettingsResult,
-  Started,
-  TerminalSize
+import {
+  type AgentAvailability,
+  type BridgeHandlers,
+  type ChatUpdate,
+  type ConnectGitHubResult,
+  type CredentialKind,
+  type CredentialSummary,
+  type DeviceCodeResult,
+  type GitHubClientId,
+  type ImageBuilt,
+  type OnboardingAnswers,
+  type OnboardingView,
+  type Prerequisite,
+  type ProjectOverview,
+  type ProjectSummary,
+  type ProjectTabs,
+  type RecentProject,
+  type SandboxRuntime,
+  type SandboxStatus,
+  type SaveCredentialResult,
+  type SessionEvent,
+  type SessionRecord,
+  type SessionStatus,
+  type SettingsResult,
+  type Started,
+  sessionOf,
+  type TerminalSize
 } from "../shared/bridge"
 
 /** Secrets in clear, as the engine's `start` takes them (the engine's `Credentials`). */
@@ -35,6 +40,31 @@ export interface ProjectEngine {
   pause(): Promise<void>
   resume(): Promise<void>
   start(spec: number, options: { readonly credentials: Credentials }): Promise<Started>
+}
+
+/** What a handler asks of the chat (the engine's `Chat`, run in main). */
+export interface ChatSessions {
+  create(request: { readonly project: string | null }): SessionRecord
+  session(id: string): SessionRecord | undefined
+  sessions(project: string | null): readonly SessionRecord[]
+  events(session: string): readonly SessionEvent[]
+  status(session: string): SessionStatus
+  send(session: string, text: string): void
+  interrupt(session: string): Promise<void>
+  rename(session: string, title: string): SessionRecord
+  subscribe(listener: (update: ChatUpdate) => void): () => void
+}
+
+/**
+ * Sends each chat update to the window of its session's project; one of a session without a
+ * project goes to `send(null, …)`. Returns a function that stops forwarding.
+ */
+export function forwardChatUpdates(chat: ChatSessions, send: (project: string | null, update: ChatUpdate) => void): () => void {
+  return chat.subscribe((update) => {
+    const id = sessionOf(update)
+    const project = update.kind === "session" ? update.session.project : chat.session(id)?.project
+    if (project !== undefined) send(project, update)
+  })
 }
 
 export interface HandlerDeps {
@@ -108,6 +138,8 @@ export interface HandlerDeps {
     /** Restarts the project's engine so it reads its config again. */
     reload(path: string): void
   }
+  /** The chat sessions of every window (the engine's `createChat` over `sdkChatAgent`). */
+  readonly chat: ChatSessions
 }
 
 /** One handler per bridge channel; a channel without a handler fails typecheck. */
@@ -220,6 +252,22 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     start: async ({ project, spec }) => {
       const engine = deps.engines.get(project)
       return engine.start(spec, { credentials: await deps.credentials.read() })
-    }
+    },
+    chatSessions: (project) => deps.chat.sessions(project).map((session) => ({ session, status: deps.chat.status(session.id) })),
+    chatSession: (id) => {
+      const session = deps.chat.session(id)
+      if (session === undefined) throw new Error(`No session ${id}`)
+      return { session, events: deps.chat.events(id), status: deps.chat.status(id) }
+    },
+    chatCreate: ({ project }) => deps.chat.create({ project }),
+    chatSend: ({ session, text }) => {
+      deps.chat.send(session, text)
+      return undefined
+    },
+    chatInterrupt: async (session) => {
+      await deps.chat.interrupt(session)
+      return undefined
+    },
+    chatRename: ({ session, title }) => deps.chat.rename(session, title)
   }
 }

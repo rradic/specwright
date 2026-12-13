@@ -1,0 +1,420 @@
+import { useQueryClient } from "@tanstack/react-query"
+import { type CSSProperties, useId, useState } from "react"
+import type { SessionBlock, SessionEvent, SessionRecord, SessionView } from "../../shared/bridge"
+import { useBridge } from "../bridge/BridgeProvider"
+import { chatSessionKey, useChatSession } from "../data/chat"
+import { useProject } from "../data/ProjectData"
+import { t } from "../i18n/t"
+import { secondaryButton } from "../settings/buttons"
+import { changeTabs } from "../shell/changeTabs"
+import { colors, fonts, radius, target } from "../theme/tokens"
+import { useUiStore } from "../ui/store"
+
+type ToolCall = SessionBlock & { kind: "tool-call" }
+type ToolResult = SessionBlock & { kind: "tool-result" }
+
+/**
+ * The Chat screen (spec #50, ticket #57): the active session at full height, and a right column
+ * whose slots the artifact panel and the terminal fill in later tickets. Every block comes from the
+ * session's stored events, so a reopened session shows what it showed.
+ */
+export function Chat() {
+  const activeTab = useUiStore((s) => s.activeTab)
+  const session = activeTab?.kind === "session" ? activeTab.ref : undefined
+  return (
+    <div style={{ height: "100%", display: "flex", minHeight: 0 }}>
+      <section aria-label={t("chat.label")} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
+        {session === undefined ? <NoSession /> : <SessionPane key={session} id={session} />}
+      </section>
+      <aside
+        aria-label={t("chat.side.label")}
+        style={{ width: 360, flex: "0 0 auto", display: "flex", flexDirection: "column", borderLeft: `1px solid ${colors.border}` }}
+      >
+        <section aria-label={t("chat.artifacts.label")} style={slot}>
+          <p style={note}>{t("chat.artifacts.empty")}</p>
+        </section>
+        <section aria-label={t("chat.terminal.label")} style={{ ...slot, borderTop: `1px solid ${colors.border}` }}>
+          <p style={note}>{t("chat.terminal.empty")}</p>
+        </section>
+      </aside>
+    </div>
+  )
+}
+
+/** No session tab is active: the one action is to start one. */
+function NoSession() {
+  const bridge = useBridge()
+  const project = useProject()
+  const [notice, setNotice] = useState<string>()
+  const start = async () => {
+    try {
+      const session = await bridge.chatCreate({ project })
+      const failure = await changeTabs(bridge, project, (ui) => ui.openTab({ kind: "session", ref: session.id }))
+      if (failure !== undefined) setNotice(t("shell.tabs.notSaved", { reason: reasonOf(failure) }))
+    } catch (e) {
+      setNotice(t("chat.notCreated", { reason: reasonOf(e) }))
+    }
+  }
+  return (
+    <div style={{ margin: "auto", display: "flex", flexDirection: "column", alignItems: "center", gap: 12, padding: 32 }}>
+      <p style={{ margin: 0, color: colors.textMuted, fontSize: 13 }}>{t("chat.empty")}</p>
+      <button type="button" onClick={() => void start()} style={primaryButton(false)}>
+        {t("chat.new")}
+      </button>
+      {notice ? (
+        <p role="alert" style={note}>
+          {notice}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+function SessionPane({ id }: { id: string }) {
+  const { data, error } = useChatSession(id)
+  if (data === undefined) {
+    return <p style={{ ...note, padding: 24 }}>{error ? t("chat.notRead", { reason: reasonOf(error) }) : t("chat.loading")}</p>
+  }
+  return (
+    <>
+      <Header view={data} />
+      <Transcript events={data.events} queued={data.status.queued} />
+      <Composer id={id} working={data.status.working} />
+    </>
+  )
+}
+
+/** The session's title, renamable, and whether the agent is working. */
+function Header({ view }: { view: SessionView }) {
+  const bridge = useBridge()
+  const client = useQueryClient()
+  const [editing, setEditing] = useState<string>()
+  const [notice, setNotice] = useState<string>()
+  const { session, status } = view
+  const title = session.title === "" ? t("chat.untitled") : session.title
+
+  /** Shows the new title at once; a failed save puts the old one back with the reason. */
+  const rename = (next: string) => {
+    setEditing(undefined)
+    const before = session
+    const setSession = (s: SessionRecord) =>
+      client.setQueryData<SessionView>(chatSessionKey(session.id), (v) => (v ? { ...v, session: s } : v))
+    setSession({ ...session, title: next })
+    bridge.chatRename({ session: session.id, title: next }).then(
+      (saved) => {
+        setNotice(undefined)
+        setSession(saved)
+      },
+      (e: unknown) => {
+        setSession(before)
+        setNotice(t("chat.rename.failed", { reason: reasonOf(e) }))
+      }
+    )
+  }
+
+  return (
+    <header style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 16px", borderBottom: `1px solid ${colors.border}` }}>
+      {editing === undefined ? (
+        <>
+          <h1
+            style={{
+              margin: 0,
+              fontSize: 15,
+              fontWeight: 600,
+              minWidth: 0,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap"
+            }}
+          >
+            {title}
+          </h1>
+          <button type="button" onClick={() => setEditing(session.title)} style={secondaryButton()}>
+            {t("chat.rename")}
+          </button>
+        </>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            const next = editing.trim()
+            if (next === "" || next === session.title) setEditing(undefined)
+            else rename(next)
+          }}
+          style={{ display: "flex", gap: 8, flex: 1 }}
+        >
+          <input
+            aria-label={t("chat.rename.field")}
+            value={editing}
+            onChange={(e) => setEditing(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setEditing(undefined)
+            }}
+            style={{ ...field, flex: 1 }}
+          />
+          <button type="submit" style={secondaryButton()}>
+            {t("chat.rename.save")}
+          </button>
+          <button type="button" onClick={() => setEditing(undefined)} style={secondaryButton()}>
+            {t("chat.rename.cancel")}
+          </button>
+        </form>
+      )}
+      <span style={{ flex: 1 }} />
+      {status.working ? (
+        <span role="status" style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: colors.textMuted }}>
+          <WorkingDot />
+          {t("chat.working")}
+        </span>
+      ) : null}
+      {notice ? (
+        <span role="alert" style={{ fontSize: 12, color: colors.textMuted }}>
+          {notice}
+        </span>
+      ) : null}
+    </header>
+  )
+}
+
+/** The blocks in order, each tool call folded with its result into one pill, then the queued messages. */
+function Transcript({ events, queued }: { events: readonly SessionEvent[]; queued: readonly string[] }) {
+  const results = new Map<string, ToolResult>()
+  for (const { block } of events) if (block.kind === "tool-result") results.set(block.id, block)
+  return (
+    <div style={{ flex: 1, minHeight: 0, overflow: "auto", padding: "16px 20px", display: "flex", flexDirection: "column", gap: 10 }}>
+      {events.map(({ seq, block }) => (
+        <Block key={seq} block={block} result={block.kind === "tool-call" ? results.get(block.id) : undefined} />
+      ))}
+      {queued.length > 0 ? (
+        <ul
+          aria-label={t("chat.queued.label")}
+          style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 6 }}
+        >
+          {queued.map((text, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the same text can be queued twice; its place is its identity
+            <li key={i} style={{ ...userMessage, borderStyle: "dashed", color: colors.textMuted }}>
+              <span style={{ display: "block", fontSize: 11, marginBottom: 4 }}>{t("chat.queued")}</span>
+              {text}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  )
+}
+
+function Block({ block, result }: { block: SessionBlock; result: ToolResult | undefined }) {
+  switch (block.kind) {
+    case "user": {
+      return <div style={userMessage}>{block.text}</div>
+    }
+    case "text": {
+      return <div style={{ whiteSpace: "pre-wrap", fontSize: 13.5, lineHeight: 1.55 }}>{block.text}</div>
+    }
+    case "tool-call": {
+      return <ToolPill call={block} result={result} />
+    }
+    case "tool-result":
+      return null
+    case "turn-end":
+      if (block.reason === "done") return null
+      return (
+        <p style={{ ...note, fontStyle: "italic" }}>
+          {block.reason === "interrupted" ? t("chat.turn.interrupted") : t("chat.turn.failed", { reason: block.message ?? "" })}
+        </p>
+      )
+  }
+}
+
+/** What a call is about in a few words: the first text argument (a path, a command, a pattern). */
+function callSummary(input: string): string {
+  try {
+    const parsed: unknown = JSON.parse(input)
+    if (parsed && typeof parsed === "object") {
+      const first = Object.values(parsed).find((v): v is string => typeof v === "string")
+      if (first !== undefined) return first.split("\n")[0]?.slice(0, 80) ?? ""
+    }
+  } catch {
+    // Not JSON: show nothing beside the tool's name.
+  }
+  return ""
+}
+
+/** A tool step, collapsed to its name and subject; opened, its full input and what it gave back. */
+function ToolPill({ call, result }: { call: ToolCall; result: ToolResult | undefined }) {
+  const [open, setOpen] = useState(false)
+  const detail = useId()
+  const state = result === undefined ? t("chat.tool.running") : result.isError ? t("chat.tool.failed") : t("chat.tool.done")
+  const summary = callSummary(call.input)
+  return (
+    <div style={{ alignSelf: "flex-start", maxWidth: "100%" }}>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={detail}
+        aria-label={t("chat.tool.pill", { name: call.name, summary, state })}
+        onClick={() => setOpen((o) => !o)}
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 8,
+          minHeight: target,
+          maxWidth: "100%",
+          padding: "0 12px",
+          borderRadius: 999,
+          border: `1px solid ${colors.border}`,
+          background: colors.surface,
+          color: colors.text,
+          font: "inherit",
+          fontSize: 12.5
+        }}
+      >
+        <span style={{ fontWeight: 600 }}>{call.name}</span>
+        {summary ? (
+          <span
+            style={{ fontFamily: fonts.mono, color: colors.textMuted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+          >
+            {summary}
+          </span>
+        ) : null}
+        <span style={{ color: colors.textSubtle }}>{state}</span>
+      </button>
+      {open ? (
+        <div id={detail} style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 6 }}>
+          <pre style={code}>{call.input}</pre>
+          {result === undefined ? null : <pre style={code}>{result.output}</pre>}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/** The message field with Send, and Stop while the agent works; a message sent during a turn waits for it. */
+function Composer({ id, working }: { id: string; working: boolean }) {
+  const bridge = useBridge()
+  const [text, setText] = useState("")
+  const [notice, setNotice] = useState<string>()
+  const empty = text.trim() === ""
+  const send = () => {
+    if (empty) return
+    const message = text
+    setText("")
+    bridge.chatSend({ session: id, text: message }).then(
+      () => setNotice(undefined),
+      (e: unknown) => {
+        setText(message)
+        setNotice(t("chat.send.failed", { reason: reasonOf(e) }))
+      }
+    )
+  }
+  const stop = () => {
+    bridge.chatInterrupt(id).catch((e: unknown) => setNotice(t("chat.stop.failed", { reason: reasonOf(e) })))
+  }
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        send()
+      }}
+      style={{ display: "flex", flexDirection: "column", gap: 8, padding: "10px 16px 14px", borderTop: `1px solid ${colors.border}` }}
+    >
+      <textarea
+        aria-label={t("chat.composer.label")}
+        placeholder={t(working ? "chat.composer.placeholder.working" : "chat.composer.placeholder")}
+        value={text}
+        rows={3}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault()
+            send()
+          }
+        }}
+        style={{ ...field, resize: "vertical", minHeight: 64, padding: 10 }}
+      />
+      <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "flex-end" }}>
+        {notice ? (
+          <span role="alert" style={{ ...note, marginRight: "auto" }}>
+            {notice}
+          </span>
+        ) : null}
+        {working ? (
+          <button type="button" onClick={stop} style={secondaryButton()}>
+            {t("chat.stop")}
+          </button>
+        ) : null}
+        <button type="submit" disabled={empty} title={empty ? t("chat.send.disabled") : undefined} style={primaryButton(empty)}>
+          {t("chat.send")}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+/** A dot whose ring with a filled centre marks "working", beside the word. */
+function WorkingDot() {
+  return (
+    <span
+      aria-hidden="true"
+      style={{
+        width: 8,
+        height: 8,
+        boxSizing: "border-box",
+        borderRadius: "50%",
+        border: `1.5px solid ${colors.text}`,
+        background: `radial-gradient(${colors.text} 35%, transparent 40%)`
+      }}
+    />
+  )
+}
+
+const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+function primaryButton(disabled: boolean): CSSProperties {
+  return {
+    minHeight: target,
+    padding: "0 14px",
+    border: "none",
+    borderRadius: radius.control,
+    background: disabled ? colors.raised : colors.accent,
+    color: disabled ? colors.textSubtle : colors.onAccent,
+    fontWeight: 600,
+    cursor: disabled ? "not-allowed" : "pointer",
+    font: "inherit"
+  }
+}
+
+const slot: CSSProperties = { flex: 1, minHeight: 0, overflow: "auto", padding: 16 }
+const note: CSSProperties = { margin: 0, fontSize: 12.5, color: colors.textMuted }
+const field: CSSProperties = {
+  minHeight: target,
+  padding: "0 10px",
+  borderRadius: radius.control,
+  border: `1px solid ${colors.border}`,
+  background: colors.surface,
+  color: colors.text,
+  font: "inherit",
+  fontSize: 13
+}
+const userMessage: CSSProperties = {
+  alignSelf: "flex-end",
+  maxWidth: "80%",
+  padding: "8px 12px",
+  borderRadius: radius.item,
+  border: `1px solid ${colors.border}`,
+  background: colors.raised,
+  whiteSpace: "pre-wrap",
+  fontSize: 13.5
+}
+const code: CSSProperties = {
+  margin: 0,
+  padding: 10,
+  maxHeight: 240,
+  overflow: "auto",
+  borderRadius: radius.control,
+  background: colors.surface,
+  border: `1px solid ${colors.border}`,
+  fontFamily: fonts.mono,
+  fontSize: 12,
+  whiteSpace: "pre-wrap"
+}

@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest"
-import { createHandlers, type HandlerDeps } from "../main/handlers"
+import { type ChatSessions, createHandlers, forwardChatUpdates, type HandlerDeps } from "../main/handlers"
 import {
   type BridgeHandlers,
+  type ChatUpdate,
   createBridge,
   eventChannel,
   type OverviewUpdate,
   type ProjectOverview,
   type ProjectTabs,
   registerHandlers,
+  type SessionEvent,
+  type SessionRecord,
   type SettingsResult,
   type Started,
   sendEvent
@@ -113,8 +116,56 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
     build: async () => ({ ok: false, reason: "no sandbox in this test" })
   },
   agents: async () => ({ claude: true }),
+  chat: stubChat(),
   ...overrides
 })
+
+/** A chat that stores sessions and echoes each message as a block, telling its subscribers. */
+function stubChat(): ChatSessions & { sent: string[] } {
+  const sessions = new Map<string, SessionRecord>()
+  const events: SessionEvent[] = []
+  const listeners = new Set<(u: ChatUpdate) => void>()
+  const tell = (u: ChatUpdate) => {
+    for (const l of listeners) l(u)
+  }
+  const sent: string[] = []
+  return {
+    sent,
+    create: ({ project }) => {
+      const session: SessionRecord = {
+        id: `s-${sessions.size + 1}`,
+        project,
+        title: "",
+        permissionMode: "default",
+        created: "t",
+        updated: "t"
+      }
+      sessions.set(session.id, session)
+      tell({ kind: "session", session })
+      return session
+    },
+    session: (id) => sessions.get(id),
+    sessions: (project) => [...sessions.values()].filter((s) => s.project === project),
+    events: (id) => events.filter((e) => e.session === id),
+    status: () => ({ working: false, queued: [] }),
+    send: (session, text) => {
+      sent.push(text)
+      const event: SessionEvent = { session, seq: events.length + 1, at: "t", block: { kind: "user", text } }
+      events.push(event)
+      tell({ kind: "event", event })
+    },
+    interrupt: async () => {},
+    rename: (id, title) => {
+      const session = { ...(sessions.get(id) as SessionRecord), title }
+      sessions.set(id, session)
+      return session
+    },
+    subscribe: (l) => {
+      listeners.add(l)
+      return () => listeners.delete(l)
+    }
+  }
+}
 
 describe("the typed bridge", () => {
   it("carries the app version from main's handler to the renderer's call", async () => {
@@ -164,8 +215,35 @@ describe("the typed bridge", () => {
       "specwright:openSandboxDownload",
       "specwright:buildImage",
       "specwright:agents",
-      "specwright:start"
+      "specwright:start",
+      "specwright:chatSessions",
+      "specwright:chatSession",
+      "specwright:chatCreate",
+      "specwright:chatSend",
+      "specwright:chatInterrupt",
+      "specwright:chatRename"
     ])
+  })
+
+  it("creates a session, sends to it and reads it back, and forwards its updates to its project's window (#57)", async () => {
+    const chat = stubChat()
+    const { bridge } = wire(createHandlers(deps({ chat })))
+    const forwarded: [string | null, ChatUpdate["kind"]][] = []
+    forwardChatUpdates(chat, (project, update) => forwarded.push([project, update.kind]))
+
+    const session = await bridge.chatCreate({ project: "/repos/app" })
+    await bridge.chatSend({ session: session.id, text: "Hello" })
+    const view = await bridge.chatSession(session.id)
+
+    expect(view.events.map((e) => e.block)).toEqual([{ kind: "user", text: "Hello" }])
+    expect(view.status).toEqual({ working: false, queued: [] })
+    expect((await bridge.chatSessions("/repos/app")).map((s) => s.session.id)).toEqual([session.id])
+    expect(await bridge.chatRename({ session: session.id, title: "Greeting" })).toMatchObject({ title: "Greeting" })
+    expect(forwarded).toEqual([
+      ["/repos/app", "session"],
+      ["/repos/app", "event"]
+    ])
+    await expect(bridge.chatSession("missing")).rejects.toMatchObject({ message: "No session missing" })
   })
 
   it("reads and saves a project's tabs in app state, under that project (#47)", async () => {

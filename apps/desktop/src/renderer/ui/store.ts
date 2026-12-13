@@ -24,11 +24,13 @@ export interface UiState {
   openTab(tab: Tab): void
   /** Closes `tab`; closing the active one activates its neighbour, or none once the last is closed. */
   closeTab(tab: Tab): void
+  /** Set by the first change the user makes: a restore that arrives later must not overwrite their tabs. */
+  readonly tabsChanged: boolean
   /** Replaces the tabs with the project's saved ones. */
   restoreTabs(saved: ProjectTabs): void
 }
 
-export const initialUiState = { tabs: [], activeTab: undefined, screens: {} } satisfies Partial<UiState>
+export const initialUiState = { tabs: [], activeTab: undefined, screens: {}, tabsChanged: false } satisfies Partial<UiState>
 
 /** The tabs as `saveTabs` stores them. */
 export const savedTabs = ({ tabs, activeTab }: Pick<UiState, "tabs" | "activeTab">): ProjectTabs =>
@@ -51,5 +53,6 @@ export const useUiStore = create<UiState>()((set) => ({
     set({ tabs, activeTab: active !== undefined && tabs.some((t) => sameTab(t, active)) ? active : undefined })
 }))
 
-/** The screen the active tab shows, if the user chose one. */
-export const activeScreenOf = (s: UiState): ActiveScreen | undefined => s.screens[tabKey(s.activeTab)]
+/** The screen the active tab shows: the one the user chose, else Chat for a session's tab. */
+export const activeScreenOf = (s: UiState): ActiveScreen | undefined =>
+  s.screens[tabKey(s.activeTab)] ?? (s.activeTab?.kind === "session" ? "chat" : undefined)

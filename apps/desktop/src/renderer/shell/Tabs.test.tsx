@@ -13,7 +13,10 @@ const screens: ScreenDefinition[] = [
   { id: "chat", label: "screen.chat", icon: Icon, component: () => <p>Chat body</p> }
 ]
 
+let queryClient: QueryClient
+
 function renderWindow(saved: ProjectTabs, overrides: FakeBridgeImpl = {}) {
+  queryClient = new QueryClient()
   const saves: ProjectTabs[] = []
   const bridge = createFakeBridge({
     projectInfo: async (path) => ({ path, name: "shop", source: "github" }),
@@ -34,7 +37,7 @@ function renderWindow(saved: ProjectTabs, overrides: FakeBridgeImpl = {}) {
   })
   render(
     <BridgeProvider bridge={bridge}>
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={queryClient}>
         <ProjectWindow project="/work/shop" screens={screens} />
       </QueryClientProvider>
     </BridgeProvider>
@@ -124,6 +127,24 @@ describe("Tabs", () => {
 
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Tabs not saved: disk full")
     expect(await within(tabsNav()).findByRole("tab", { name: "#12 Ticket graph, Closed" })).toBeTruthy()
+  })
+
+  it("shows a session's tab with its title and whether it is working, on the Chat screen (#57)", async () => {
+    const session = { id: "s-1", project: "/work/shop", title: "Fix login", permissionMode: "default", created: "t", updated: "t" } as const
+    let working = true
+    renderWindow(
+      { tabs: [{ kind: "session", ref: "s-1" }], active: { kind: "session", ref: "s-1" } },
+      { chatSessions: async () => [{ session, status: { working, queued: [] } }] }
+    )
+
+    expect(
+      await within(await screen.findByRole("navigation", { name: "Tabs" })).findByRole("tab", { name: "Fix login, Working" })
+    ).toBeTruthy()
+    expect(screen.getByText("Chat body")).toBeTruthy()
+
+    working = false
+    void queryClient.invalidateQueries({ queryKey: ["chatSessions"] })
+    expect(await within(tabsNav()).findByRole("tab", { name: "Fix login, Idle" })).toBeTruthy()
   })
 
   it("ignores saved tabs that arrive after the user changed the tabs", async () => {
