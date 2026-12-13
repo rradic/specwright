@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { type AppState, openAppState } from "../app-state/app-state.js"
 import { type FakeConnection, fakeChatAgent } from "./agent.fake.js"
+import type { SessionBlock } from "./blocks.js"
 import { type ChatTracker, type ChatUpdate, createChat } from "./chat.js"
 import type { PublishResult } from "./tracker-tools.js"
 
@@ -812,5 +813,153 @@ describe("what a session touched (#81)", () => {
       { kind: "ticket", number: 7 },
       { kind: "spec", number: 3 }
     ])
+  })
+})
+
+describe("deleting and exporting a session (#83)", () => {
+  it("deletes a project session's rows and transcript, leaving the files it wrote in the project", async () => {
+    const root = join(dir, "repo")
+    await mkdir(root, { recursive: true })
+    const { agent, chat } = setUp()
+    const session = chat.create({ project: root })
+    chat.send(session.id, "Write a.ts")
+    const connection = agent.last()
+    connection.emit({ kind: "session", id: "sdk-1" })
+    const call = { id: "t1", name: "Write", input: { file_path: join(root, "a.ts") } }
+    await connection.options.tools?.before(call)
+    await writeFile(join(root, "a.ts"), "export {}\n")
+    await connection.options.tools?.after(call)
+    connection.emit({ kind: "turn-end", reason: "done" })
+
+    expect(await chat.remove([session.id])).toEqual({ deleted: [session.id], refused: [] })
+
+    expect(chat.session(session.id)).toBeUndefined()
+    expect(chat.events(session.id)).toEqual([])
+    expect(state.sessionRefs(session.id)).toEqual([])
+    expect(chat.sessions(root)).toEqual([])
+    expect(agent.hasTranscript(root, "sdk-1")).toBe(false)
+    expect(await readFile(join(root, "a.ts"), "utf8")).toBe("export {}\n")
+  })
+
+  it("deletes several sessions, a session without a project with its scratch folder", async () => {
+    const { agent, chat } = setUp()
+    const scratch = chat.create({ project: null })
+    chat.send(scratch.id, "Hi")
+    agent.last().emit({ kind: "session", id: "sdk-s" })
+    agent.last().emit({ kind: "turn-end", reason: "done" })
+    const folder = join(dir, "scratch", scratch.id)
+    await writeFile(join(folder, "notes.md"), "# Notes\n")
+    const other = chat.create({ project: "/repos/app" })
+
+    expect(await chat.remove([scratch.id, other.id])).toEqual({ deleted: [scratch.id, other.id], refused: [] })
+
+    expect(existsSync(folder)).toBe(false)
+    expect(agent.hasTranscript(folder, "sdk-s")).toBe(false)
+    expect(chat.sessions(null)).toEqual([])
+    expect(chat.sessions("/repos/app")).toEqual([])
+  })
+
+  it("refuses a session in a turn and one whose take-over worktree exists, deleting the others", async () => {
+    const { agent, chat } = setUp()
+    const takeOver = chat.startTakeOver({ project: "/repos/app", ticket: 7, label: "Take-over of #7", context: "", text: "Continue" })
+    agent.last().emit({ kind: "turn-end", reason: "done" })
+    const working = chat.create({ project: "/repos/app" })
+    chat.send(working.id, "Go")
+    const idle = chat.create({ project: "/repos/app" })
+
+    expect(await chat.remove([working.id, takeOver.id, idle.id])).toEqual({
+      deleted: [idle.id],
+      refused: [
+        { session: working.id, reason: "turn" },
+        { session: takeOver.id, reason: "takeover", ticket: 7 }
+      ]
+    })
+    expect(chat.session(working.id)).toBeDefined()
+    expect(chat.session(takeOver.id)).toBeDefined()
+    expect(chat.session(idle.id)).toBeUndefined()
+  })
+
+  it("exports a session as one Markdown file: messages, a line per tool step, file diffs and proposals with their decisions, chips as labels", async () => {
+    const root = join(dir, "repo")
+    await mkdir(root, { recursive: true })
+    await writeFile(join(root, "login.ts"), "one\nthree\n")
+    const { chat } = setUp()
+    const session = chat.create({ project: root })
+    chat.rename(session.id, "Login fix")
+    const blocks: SessionBlock[] = [
+      { kind: "attachment", chip: { kind: "adr", path: "docs/adr/0007-x.md" }, label: "ADR 0007", content: "# ADR 0007\n" },
+      { kind: "user", text: "Why does login fail?" },
+      { kind: "text", text: "Let me look." },
+      { kind: "tool-call", id: "t1", name: "Read", input: '{"file_path":"login.ts"}' },
+      { kind: "tool-result", id: "t1", output: "export const secret = 1", isError: false },
+      { kind: "approval-request", id: "t2", name: "Bash", input: '{"command":"pnpm   test\\n  --run"}' },
+      { kind: "approval", id: "t2", answer: "once" },
+      { kind: "tool-call", id: "t2", name: "Bash", input: '{"command":"pnpm   test\\n  --run"}' },
+      { kind: "artifact", id: "t3", path: join(root, "login.ts"), before: "one\ntwo\n" },
+      { kind: "artifact-decision", id: "t3", decision: "accepted" },
+      { kind: "proposal", id: "p1", proposal: { kind: "spec", title: "Spec: Search", body: "None.\n" } },
+      { kind: "proposal-decision", id: "p1", decision: "discarded" },
+      {
+        kind: "proposal",
+        id: "p2",
+        proposal: {
+          kind: "tickets",
+          spec: 12,
+          specTitle: "Spec: Search",
+          tickets: [
+            { title: "Index", body: "", blockedBy: [], blockedByProposed: [], warnings: [] },
+            { title: "Query", body: "", blockedBy: [], blockedByProposed: [], warnings: [] }
+          ]
+        }
+      },
+      { kind: "text", text: "Done." },
+      { kind: "turn-end", reason: "done" }
+    ]
+    for (const block of blocks) state.appendSessionEvent(session.id, block, at.toISOString())
+    const path = join(dir, "login-fix.md")
+
+    await chat.exportSession(session.id, path)
+
+    expect(await readFile(path, "utf8")).toBe(
+      [
+        "# Login fix",
+        "",
+        `Project: ${root}  `,
+        "Started: 2026-12-10T09:00:00.000Z",
+        "",
+        "**Attached:** ADR 0007",
+        "",
+        "**You:**",
+        "",
+        "Why does login fail?",
+        "",
+        "**Agent:**",
+        "",
+        "Let me look.",
+        "",
+        "- Tool: Read `login.ts`",
+        "- Tool: Bash `pnpm test --run`",
+        "",
+        "**File:** `login.ts` (accepted)",
+        "",
+        "```diff",
+        " one",
+        "-two",
+        "+three",
+        "```",
+        "",
+        "**Proposal:** Spec: Search (discarded)",
+        "",
+        "**Proposal:** Tickets for #12 Spec: Search (undecided)",
+        "",
+        "- Index",
+        "- Query",
+        "",
+        "**Agent:**",
+        "",
+        "Done.",
+        ""
+      ].join("\n")
+    )
   })
 })

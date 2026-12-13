@@ -95,4 +95,6 @@ export interface ChatAgent {
    * Fails when there is no such transcript.
    */
   moveTranscript(session: string, from: string, to: string): Promise<void>
+  /** Deletes every transcript the agent keeps of its session `session`, whichever folder it ran in (#83); none is no error. */
+  deleteTranscript(session: string): Promise<void>
 }

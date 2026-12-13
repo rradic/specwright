@@ -1,3 +1,4 @@
+import { lineDiff } from "@specwright/core"
 import { type CSSProperties, useState } from "react"
 import type { ArtifactDecision, Proposal, ProposedTicket, PublishFailure, SessionBlock } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
@@ -6,7 +7,6 @@ import { t } from "../i18n/t"
 import { secondaryButton } from "../settings/buttons"
 import { colors, fonts, radius } from "../theme/tokens"
 import { DiffView } from "./DiffView"
-import { lineDiff } from "./diff"
 import { Markdown } from "./Markdown"
 import { useArtifactPanel } from "./store"
 

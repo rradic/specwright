@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -220,6 +221,32 @@ describe("moving a transcript (#63)", () => {
       await expect(
         sdkChatAgent(fakeQuery(() => []).run, config).moveTranscript("sdk-2", "/home/me/.specwright/scratch/s-1", "/repos/my_app")
       ).rejects.toThrow(/sdk-2/)
+    } finally {
+      await rm(config, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("deleting a transcript (#83)", () => {
+  it("deletes the session's transcript and its folder from every cwd Claude Code kept it for, leaving other sessions'", async () => {
+    const config = await mkdtemp(join(tmpdir(), "specwright-claude-"))
+    try {
+      const scratch = join(config, "projects", "-home-me--specwright-scratch-s-1")
+      const project = join(config, "projects", "-repos-my-app")
+      await mkdir(join(scratch, "sdk-1", "subagents"), { recursive: true })
+      await mkdir(project, { recursive: true })
+      await writeFile(join(scratch, "sdk-1.jsonl"), "{}\n")
+      await writeFile(join(project, "sdk-1.jsonl"), "{}\n")
+      await writeFile(join(project, "sdk-2.jsonl"), "{}\n")
+      const agent = sdkChatAgent(fakeQuery(() => []).run, config)
+
+      await agent.deleteTranscript("sdk-1")
+
+      expect(existsSync(join(scratch, "sdk-1.jsonl"))).toBe(false)
+      expect(existsSync(join(scratch, "sdk-1"))).toBe(false)
+      expect(existsSync(join(project, "sdk-1.jsonl"))).toBe(false)
+      expect(existsSync(join(project, "sdk-2.jsonl"))).toBe(true)
+      await agent.deleteTranscript("sdk-3")
     } finally {
       await rm(config, { recursive: true, force: true })
     }

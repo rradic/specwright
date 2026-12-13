@@ -296,6 +296,31 @@ describe("appState sessions (#57)", () => {
     state.close()
   })
 
+  it("deletes a session's rows, its search entries and its tab, leaving other sessions (#83)", () => {
+    const state = openAppState(dbFile())
+    for (const id of ["s-1", "s-2"]) {
+      state.createSession({ id, project: "/repos/a", title: `Login ${id}`, permissionMode: "default", created: created.toISOString() })
+      state.appendSessionEvent(id, { kind: "user", text: "Fix the login" }, created.toISOString())
+      state.addSessionRefs(id, [{ kind: "spec", number: 7 }], created.toISOString())
+    }
+    state.saveTabs("/repos/a", {
+      tabs: [
+        { kind: "spec", ref: "7" },
+        { kind: "session", ref: "s-1" }
+      ],
+      active: { kind: "session", ref: "s-1" }
+    })
+
+    state.deleteSession("s-1")
+
+    expect(state.session("s-1")).toBeUndefined()
+    expect(state.sessionEvents("s-1")).toEqual([])
+    expect(state.sessionRefs("s-1")).toEqual([])
+    expect(state.tabs("/repos/a")).toEqual({ tabs: [{ kind: "spec", ref: "7" }] })
+    expect(state.sessionHistory({ scope: "all", project: "/repos/a", search: "login" }).sessions.map((s) => s.session.id)).toEqual(["s-2"])
+    state.close()
+  })
+
   it("round-trips a session and its events across a reopen, and keeps each project's sessions apart", () => {
     const state = openAppState(dbFile())
     state.createSession({ id: "s-1", project: "/repos/a", title: "", permissionMode: "default", created: created.toISOString() })

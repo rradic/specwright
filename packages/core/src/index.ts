@@ -33,6 +33,7 @@ export {
 } from "./inclusion.js"
 export { type LaneDoneInput, laneDone } from "./lane-done.js"
 export { adrStatus, type Citation, type CitingItem, citedBy, glossaryTerms, termsUsed } from "./library.js"
+export { type DiffLine, lineDiff } from "./line-diff.js"
 export { hasLiveRun, hasLiveRunOn, type LiveRun, laneRunToShow, liveRunOf, liveRuns, nextLiveRuns, type RunsInput } from "./live-runs.js"
 export {
   blockBody,

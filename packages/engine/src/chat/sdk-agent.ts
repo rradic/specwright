@@ -24,7 +24,7 @@
  * `canUseTool`.
  */
 
-import { cp, mkdir, stat } from "node:fs/promises"
+import { cp, mkdir, readdir, rm, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import {
@@ -224,6 +224,21 @@ export function sdkChatAgent(
       await mkdir(target, { recursive: true })
       await cp(join(source, `${session}.jsonl`), join(target, `${session}.jsonl`))
       if (await exists(join(source, session))) await cp(join(source, session), join(target, session), { recursive: true })
+    },
+    deleteTranscript: async (session) => {
+      // The id names files under every project folder; one that could step out of it is never a session's.
+      if (!/^[\w-]+$/.test(session)) throw new Error(`${session} is not a session id.`)
+      let folders: string[]
+      try {
+        folders = await readdir(join(config, "projects"))
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") return
+        throw e
+      }
+      for (const folder of folders) {
+        await rm(join(config, "projects", folder, `${session}.jsonl`), { force: true })
+        await rm(join(config, "projects", folder, session), { recursive: true, force: true })
+      }
     },
     open(options, onEvent) {
       const prompt = promptStream()

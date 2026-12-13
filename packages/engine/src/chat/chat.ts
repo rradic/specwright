@@ -22,6 +22,7 @@ import {
   type SessionEvent
 } from "./blocks.js"
 import { type Attachment, type SlashCommand, slashCommands } from "./context.js"
+import { sessionMarkdown } from "./export.js"
 import { type Proposal, type PublishResult, type ToolAnswer, TRACKER_TOOL_NAMES, TRACKER_TOOLS } from "./tracker-tools.js"
 
 /** Where sessions without a project run, one folder each. */
@@ -96,6 +97,17 @@ export interface TakeOverRequest {
 /** What a take-over session asks its agent on "Hand back". */
 export const COMMIT_REQUEST =
   "Propose a commit message for the changes in this worktree: a subject line and, if needed, a body. Reply with the message only; don't commit."
+
+/** Why a session was not deleted (#83): it is in a turn, or its take-over worktree for `ticket` exists. */
+export type DeleteRefusal =
+  | { readonly session: string; readonly reason: "turn" }
+  | { readonly session: string; readonly reason: "takeover"; readonly ticket: number }
+
+/** The sessions deleted and those refused, each in the order asked. */
+export interface DeleteResult {
+  readonly deleted: readonly string[]
+  readonly refused: readonly DeleteRefusal[]
+}
 
 export interface NewSessionRequest {
   readonly project: string | null
@@ -187,6 +199,14 @@ export interface Chat {
    * project. Fails for a session that has a project or is in a turn, before anything is copied.
    */
   move(session: string, folder: string, replace: readonly string[]): Promise<SessionRecord>
+  /**
+   * Deletes sessions (#83): their rows, the agent's transcript and, for a session without a project,
+   * its scratch folder; files a session wrote into a project stay. A session in a turn, or whose
+   * take-over worktree exists, is refused and kept; the others are deleted.
+   */
+  remove(sessions: readonly string[]): Promise<DeleteResult>
+  /** Writes the session as one Markdown file at `path` (#83). */
+  exportSession(session: string, path: string): Promise<void>
   subscribe(listener: (update: ChatUpdate) => void): () => void
   /** Closes every connection. */
   close(): void
@@ -210,6 +230,7 @@ export interface ChatOptions {
     | "sessionEvents"
     | "addSessionRefs"
     | "sessionHistory"
+    | "deleteSession"
     | "setting"
     | "saveSetting"
   >
@@ -740,6 +761,37 @@ export function createChat({
       const moved = update(id, { project: folder })
       publish({ kind: "moved", session: moved })
       return moved
+    },
+    remove: async (ids) => {
+      const deleted: string[] = []
+      const refused: DeleteRefusal[] = []
+      for (const id of ids) {
+        const session = record(id)
+        const l = live.get(id)
+        if (l?.working || (l?.queued.length ?? 0) > 0 || sends.has(id)) {
+          refused.push({ session: id, reason: "turn" })
+          continue
+        }
+        if (session.takeoverTicket !== undefined) {
+          refused.push({ session: id, reason: "takeover", ticket: session.takeoverTicket })
+          continue
+        }
+        l?.connection?.close()
+        live.delete(id)
+        // The transcript and folder first: a failure there leaves the session listed, to delete again.
+        if (session.sdkSessionId !== undefined) await agent.deleteTranscript(session.sdkSessionId)
+        if (session.project === null) await rm(scratchOf(id), { recursive: true, force: true })
+        state.deleteSession(id)
+        deleted.push(id)
+      }
+      return { deleted, refused }
+    },
+    exportSession: async (id, path) => {
+      const session = record(id)
+      const events = state.sessionEvents(id)
+      const files = new Map<string, string | null>()
+      for (const { block } of events) if (block.kind === "artifact") files.set(block.path, await readOrNull(block.path))
+      await writeFile(path, sessionMarkdown(session, events, files))
     },
     subscribe: (listener) => {
       listeners.add(listener)
