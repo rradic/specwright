@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query"
-import { useEffect, useState } from "react"
+import { type ReactNode, useEffect, useState } from "react"
 import { useBridge } from "../bridge/BridgeProvider"
 import { setupKey } from "../data/setup"
 import { Onboarding } from "../onboarding/Onboarding"
@@ -40,6 +40,22 @@ export function ProjectWindow({ project, screens }: { project: string; screens: 
   const tabs = <WindowTabs project={project} setUp={setUp} />
   const lane = <TabLane project={project} />
   const slots = { projectPicker: <ProjectPicker project={project} />, tabs, agentPicker, avatar, statusStart: lane }
+  let content: ReactNode
+  if (!setUp) {
+    content = <Onboarding project={project} onCreated={() => setSetUp(true)} />
+  } else if (finishing) {
+    content = (
+      <Onboarding
+        project={project}
+        finishing
+        onCancel={() => setFinishing(false)}
+        onCreated={() => {
+          setFinishing(false)
+          void client.invalidateQueries({ queryKey: setupKey(project) })
+        }}
+      />
+    )
+  }
   return (
     <Shell
       // A new key once set up remounts the picker, so it reads the new source.
@@ -54,21 +70,7 @@ export function ProjectWindow({ project, screens }: { project: string; screens: 
           {setUp ? <ImageBanner project={project} /> : null}
         </>
       }
-      content={
-        !setUp ? (
-          <Onboarding project={project} onCreated={() => setSetUp(true)} />
-        ) : finishing ? (
-          <Onboarding
-            project={project}
-            finishing
-            onCancel={() => setFinishing(false)}
-            onCreated={() => {
-              setFinishing(false)
-              void client.invalidateQueries({ queryKey: setupKey(project) })
-            }}
-          />
-        ) : undefined
-      }
+      content={content}
     />
   )
 }

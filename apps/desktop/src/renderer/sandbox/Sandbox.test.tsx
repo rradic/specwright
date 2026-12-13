@@ -127,7 +127,7 @@ describe("onboarding's sandbox question (#44)", () => {
 
     await waitFor(() => expect(calls.download).toEqual(["podman"]))
     await waitFor(() => expect(reads()).toBe(2))
-    expect(within(await question()).getByText("Checking again until Podman is installed…")).toBeTruthy()
+    expect(await within(await question()).findByText("Checking again until Podman is installed…")).toBeTruthy()
   })
 
   it("Start Docker starts it and checks again, the question moving on once it runs", async () => {
