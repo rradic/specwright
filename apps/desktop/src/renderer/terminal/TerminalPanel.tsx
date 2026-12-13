@@ -1,9 +1,10 @@
 import "@xterm/xterm/css/xterm.css"
 import { FitAddon } from "@xterm/addon-fit"
-import { Terminal } from "@xterm/xterm"
+import { type IMarker, Terminal } from "@xterm/xterm"
 import { type CSSProperties, useCallback, useEffect, useId, useRef, useState } from "react"
-import type { ShellEvent, ShellView } from "../../shared/bridge"
+import type { ShellEvent, ShellOutput, ShellView } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
+import { type TerminalChip, useComposerInbox } from "../chat/composerInbox"
 import { useProject } from "../data/ProjectData"
 import { t } from "../i18n/t"
 import { secondaryButton } from "../settings/buttons"
@@ -16,6 +17,7 @@ type PanelTab = "terminal" | "problems"
 
 /** An open shell: its tab number and what it had sent when the panel first learned of it. */
 type OpenShell = ShellView
+type OpenShells = readonly OpenShell[]
 
 /** A map from shell to the output its view has not claimed yet. */
 const noOutputYet = (): Map<string, ShellEvent[]> => new Map()
@@ -26,22 +28,50 @@ const START_SIZE = { cols: 80, rows: 12 }
 /** ⌃` (Control and the backquote key), on every keyboard layout that has the key. */
 const isToggle = (event: KeyboardEvent) => event.ctrlKey && !event.metaKey && (event.code === "Backquote" || event.key === "`")
 
+interface TerminalPanelProps {
+  readonly layout: TerminalLayout
+  readonly onLayout: (layout: TerminalLayout) => void
+  /** The active session, whose composer ⌘I fills. */
+  readonly session: string | undefined
+}
+
+/** ⌘I: ask the agent about the shell's output (#66). */
+const isAsk = (event: { metaKey: boolean; ctrlKey: boolean; altKey: boolean; key: string }) =>
+  event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "i"
+
+/** The chip ⌘I attaches for what main gave of a shell. */
+function outputChip(number: number, output: ShellOutput): TerminalChip {
+  if (output.source === "lines") return { kind: "terminal", label: t("terminal.ask.lines", { number }), text: output.text }
+  const { command, exitCode, text } = output
+  return {
+    kind: "terminal",
+    label: t("terminal.ask.command", { number, command }),
+    text,
+    command,
+    ...(exitCode === undefined ? {} : { exitCode })
+  }
+}
+
 /**
  * The terminal panel (spec #50, ticket #65), in the Chat screen's right column under the artifact
  * panel: tabs Terminal and Problems, several shells that main starts in the project's root, hide,
  * maximize and ⌃`. Shells live in main while the window is open, so the panel shows the ones still
- * open when it mounts again.
+ * open when it mounts again. On zsh and bash each command is a block with its exit status and
+ * duration (#66); ⌘I puts the selection, else the shell's last command's output (else its last
+ * lines), in the active session's composer as an attachment, unsent.
  */
-export function TerminalPanel({ layout, onLayout }: { layout: TerminalLayout; onLayout: (layout: TerminalLayout) => void }) {
+export function TerminalPanel({ layout, onLayout, session }: TerminalPanelProps) {
   const bridge = useBridge()
   const project = useProject()
   const [tab, setTab] = useState<PanelTab>("terminal")
-  const [shells, setShells] = useState<readonly OpenShell[]>([])
+  const [shells, setShells] = useState<OpenShells>([])
   const [active, setActive] = useState<string>()
   const [error, setError] = useState<string>()
   const ids = useId()
   // Output of shells whose view has not mounted yet, so none is lost between learning of a shell and showing it.
   const unclaimed = useRef(noOutputYet())
+  // Each shell view's current selection, for ⌘I.
+  const selections = useRef(new Map<string, () => string>())
   const claimMissed = (id: string) => {
     const missed = unclaimed.current.get(id) ?? []
     unclaimed.current.delete(id)
@@ -108,6 +138,28 @@ export function TerminalPanel({ layout, onLayout }: { layout: TerminalLayout; on
 
   const visible = layout !== "hidden" && tab === "terminal"
   const shown = shells.some((shell) => shell.id === active) ? active : shells.at(-1)?.id
+
+  const ask = async () => {
+    const shell = shells.find((s) => s.id === shown)
+    if (shell === undefined) return
+    if (session === undefined) return setError(t("terminal.ask.noSession"))
+    setError(undefined)
+    const selected = selections.current.get(shell.id)?.() ?? ""
+    try {
+      const output = selected === "" ? await bridge.shellOutput(shell.id) : ({ source: "selection", text: selected } as const)
+      if (output === undefined) return setError(t("terminal.ask.nothing"))
+      useComposerInbox
+        .getState()
+        .put(
+          session,
+          output.source === "selection"
+            ? { kind: "terminal", label: t("terminal.ask.selection", { number: shell.number }), text: output.text }
+            : outputChip(shell.number, output)
+        )
+    } catch (e) {
+      setError(t("terminal.ask.failed", { reason: e instanceof Error ? e.message : String(e) }))
+    }
+  }
   const tabId = (name: string) => `${ids}-${name}`
 
   return (
@@ -168,6 +220,13 @@ export function TerminalPanel({ layout, onLayout }: { layout: TerminalLayout; on
         id={tabId("terminal-panel")}
         aria-labelledby={tabId("terminal")}
         hidden={!visible}
+        // Capture phase: ⌘I is the panel's, before xterm's textarea takes the key.
+        onKeyDownCapture={(event) => {
+          if (!isAsk(event)) return
+          event.preventDefault()
+          event.stopPropagation()
+          void ask()
+        }}
         style={{ flex: 1, minHeight: 0, display: visible ? "flex" : "none", flexDirection: "column" }}
       >
         <div style={{ ...bar, borderBottom: `1px solid ${colors.border}` }}>
@@ -207,7 +266,13 @@ export function TerminalPanel({ layout, onLayout }: { layout: TerminalLayout; on
         ) : null}
         {shells.length === 0 ? <p style={{ ...note, padding: 16 }}>{t("terminal.none")}</p> : null}
         {shells.map((shell) => (
-          <ShellScreen key={shell.id} initial={shell} claim={() => claimMissed(shell.id)} active={visible && shell.id === shown} />
+          <ShellScreen
+            key={shell.id}
+            initial={shell}
+            claim={() => claimMissed(shell.id)}
+            active={visible && shell.id === shown}
+            selections={selections.current}
+          />
         ))}
       </div>
     </section>
@@ -219,7 +284,18 @@ export function TerminalPanel({ layout, onLayout }: { layout: TerminalLayout; on
  * writes only what comes after: `end` counts every character the shell sent, so nothing shows twice
  * and nothing is lost when the view mounts after the shell started.
  */
-function ShellScreen({ initial, claim, active }: { initial: ShellView; claim: () => readonly ShellEvent[]; active: boolean }) {
+function ShellScreen({
+  initial,
+  claim,
+  active,
+  selections
+}: {
+  initial: ShellView
+  claim: () => readonly ShellEvent[]
+  active: boolean
+  /** Where the view says how to read its selection, for ⌘I. */
+  selections: Map<string, () => string>
+}) {
   const { id } = initial
   // What the shell had sent when its view mounted; later output comes as events.
   const first = useRef(initial)
@@ -236,12 +312,16 @@ function ShellScreen({ initial, claim, active }: { initial: ShellView; claim: ()
       fontFamily: fonts.mono,
       fontSize: 12,
       cursorBlink: true,
-      theme: { background: colors.canvas, foreground: colors.text }
+      theme: { background: colors.canvas, foreground: colors.text },
+      // Decorations, which draw the command blocks, are xterm's proposed API.
+      allowProposedApi: true
     })
     const fitter = new FitAddon()
     term.loadAddon(fitter)
     term.open(element)
     fit.current = fitter
+    const blocks = drawCommandBlocks(term)
+    selections.set(id, () => term.getSelection())
 
     let end = first.current.end
     const take = (data: string, upTo: number) => {
@@ -261,6 +341,8 @@ function ShellScreen({ initial, claim, active }: { initial: ShellView; claim: ()
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => fitter.fit())
     observer?.observe(element)
     return () => {
+      selections.delete(id)
+      blocks.dispose()
       observer?.disconnect()
       off()
       typed.dispose()
@@ -268,7 +350,7 @@ function ShellScreen({ initial, claim, active }: { initial: ShellView; claim: ()
       term.dispose()
       fit.current = undefined
     }
-  }, [bridge, id])
+  }, [bridge, id, selections])
 
   useEffect(() => {
     if (active) fit.current?.fit()
@@ -281,6 +363,59 @@ function ShellScreen({ initial, claim, active }: { initial: ShellView; claim: ()
       style={{ flex: 1, minHeight: 0, padding: 8, background: colors.canvas, display: active ? "block" : "none" }}
     />
   )
+}
+
+/**
+ * Draws each command a shell marks (OSC 133, #66) as a block: a rule above its prompt and, at its
+ * right, its exit status and duration, which main adds to the command's end mark. A shell without
+ * integration prints no marks and stays a plain terminal.
+ */
+function drawCommandBlocks(term: Terminal) {
+  let prompt: IMarker | undefined
+  let running: IMarker | undefined
+  return term.parser.registerOscHandler(133, (data) => {
+    const [kind, ...params] = data.split(";")
+    if (kind === "A") prompt = term.registerMarker(0)
+    if (kind === "C") {
+      running = prompt ?? term.registerMarker(0)
+      prompt = undefined
+    }
+    if (kind === "D" && running !== undefined) {
+      const marker = running
+      running = undefined
+      const code = params.find((p) => /^-?\d+$/.test(p))
+      const ms = Number(params.find((p) => p.startsWith("duration="))?.slice("duration=".length))
+      const label = blockLabel(code === undefined ? undefined : Number(code), Number.isFinite(ms) ? ms : undefined)
+      const color = colors.textMuted
+      term.registerDecoration({ marker, width: term.cols })?.onRender((element) => {
+        element.textContent = label
+        Object.assign(element.style, {
+          borderTop: `1px solid ${colors.border}`,
+          color,
+          fontSize: "11px",
+          textAlign: "right",
+          pointerEvents: "none"
+        })
+      })
+    }
+    return true
+  })
+}
+
+/** A block's status, with its shape as well as its colour (Screens 2): ✓ and the time, or ✗, the exit code and the time. */
+function blockLabel(code: number | undefined, ms: number | undefined): string {
+  const duration = ms === undefined ? "" : commandDuration(ms)
+  if (code === undefined) return t("terminal.block.ended", { duration })
+  if (code === 0) return t("terminal.block.ok", { duration })
+  return t("terminal.block.failed", { code, duration })
+}
+
+/** How long a command ran: tenths of a second under ten seconds, then seconds, then minutes and seconds. */
+function commandDuration(ms: number): string {
+  if (ms < 10_000) return t("terminal.duration.seconds", { seconds: (ms / 1000).toFixed(1) })
+  const seconds = Math.round(ms / 1000)
+  if (seconds < 60) return t("terminal.duration.seconds", { seconds })
+  return t("terminal.duration.minutes", { minutes: Math.floor(seconds / 60), seconds: seconds % 60 })
 }
 
 const bar: CSSProperties = { display: "flex", alignItems: "center", gap: 8, padding: "4px 8px", minHeight: target + 8 }

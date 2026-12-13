@@ -150,6 +150,19 @@ describe("chips (#60)", () => {
     ])
   })
 
+  it("reads terminal output (#66) as the text ⌘I took, with the command and its exit status when it has them", async () => {
+    const { tracker } = fakeTracker()
+    const chips = [
+      { kind: "terminal", label: "Shell 1: pnpm test", text: "1 failed", command: "pnpm test", exitCode: 1 },
+      { kind: "terminal", label: "Shell 2", text: "a\nb" }
+    ] as const
+
+    expect(await readAttachments(chips, { tracker, root: dir })).toEqual([
+      { chip: chips[0], label: "Shell 1: pnpm test", content: "Terminal output of `pnpm test` (exit status 1):\n\n1 failed" },
+      { chip: chips[1], label: "Shell 2", content: "Terminal output:\n\na\nb" }
+    ])
+  })
+
   it("refuses an ADR path outside the project", async () => {
     const { tracker } = fakeTracker()
     await expect(readAttachments([{ kind: "adr", path: "../secret.md" }], { tracker, root: join(dir, "app") })).rejects.toThrow(

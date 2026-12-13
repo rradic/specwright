@@ -164,13 +164,23 @@ export {
   type ScanOptions,
   scanRepo
 } from "./setup/scan.js"
+export { type CommandBlock, createShellCommands, type LastCommand, plainText, type ShellCommands } from "./terminal/commands.js"
+export { SHELL_INTEGRATION, type ShellLaunch, shellLaunch, writeShellIntegration } from "./terminal/integration.js"
 export type { Pty, PtyOptions, PtySize, SpawnPty } from "./terminal/pty.js"
 export {
   createSetupTokenTerminals,
   type SetupTokenEvent,
   type SetupTokenTerminals
 } from "./terminal/setup-token-terminal.js"
-export { createTerminals, type ShellView, type TerminalEvent, type Terminals, type TerminalsOptions } from "./terminal/terminals.js"
+export {
+  createTerminals,
+  FALLBACK_LINES,
+  type ShellOutput,
+  type ShellView,
+  type TerminalEvent,
+  type Terminals,
+  type TerminalsOptions
+} from "./terminal/terminals.js"
 export {
   type Change,
   Conflict,

@@ -294,6 +294,11 @@ export interface ShellView {
   readonly end: number
 }
 
+/** What ⌘I attaches of a shell (the engine's `ShellOutput`, #66): its last command's output, else its last 200 lines. */
+export type ShellOutput =
+  | { readonly source: "command"; readonly command: string; readonly exitCode?: number; readonly text: string }
+  | { readonly source: "lines"; readonly text: string }
+
 /** Output of a shell of the panel, with how much it has sent in all, or that it exited (the engine's `TerminalEvent`). */
 export type ShellEvent =
   | { readonly kind: "output"; readonly shell: string; readonly data: string; readonly end: number }
@@ -330,6 +335,13 @@ export type Chip =
   | { readonly kind: "ticket"; readonly number: number }
   | { readonly kind: "adr"; readonly path: string }
   | { readonly kind: "glossary" }
+  | {
+      readonly kind: "terminal"
+      readonly label: string
+      readonly text: string
+      readonly command?: string
+      readonly exitCode?: number
+    }
 
 /** What the composer offers to attach (the engine's `ChipChoices`). */
 export interface ChipChoices {
@@ -544,6 +556,8 @@ export const channels = {
   shellInput: channel<{ readonly shell: string; readonly data: string }, undefined>(),
   shellResize: channel<{ readonly shell: string; readonly size: TerminalSize }, undefined>(),
   shellClose: channel<string, undefined>(),
+  /** What ⌘I attaches of a shell when nothing is selected (#66); `undefined` when it has shown nothing. */
+  shellOutput: channel<string, ShellOutput | undefined>(),
   /**
    * The project's sandbox: its runtime installed, running, and holding the current Dockerfile's
    * image; `answers` are onboarding's so far, which may name the image's repo.

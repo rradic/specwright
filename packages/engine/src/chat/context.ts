@@ -137,6 +137,11 @@ async function readAttachment(chip: Chip, { tracker, root }: ChipSource): Promis
       if (path === undefined) throw new Invalid("The project has no glossary.")
       return fileAttachment(chip, root, path)
     }
+    case "terminal": {
+      const status = chip.exitCode === undefined ? "" : ` (exit status ${chip.exitCode})`
+      const heading = chip.command === undefined ? "Terminal output:" : `Terminal output of \`${chip.command}\`${status}:`
+      return { chip, label: chip.label, content: `${heading}\n\n${chip.text}` }
+    }
   }
 }
 

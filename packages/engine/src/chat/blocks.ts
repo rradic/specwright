@@ -15,12 +15,23 @@ export type ApprovalAnswer = "once" | "session" | "deny"
 /** Why a turn ended: the agent finished, the user stopped it, or it failed. */
 export type TurnEnd = "done" | "interrupted" | "error"
 
-/** What a context chip points at (#60): a spec or ticket by number, an ADR by its path in the project, or the glossary. */
+/**
+ * What a context chip points at (#60): a spec or ticket by number, an ADR by its path in the
+ * project, or the glossary; or terminal output ⌘I took (#66), which it carries itself: the
+ * selection or a command's output, with the command and its exit status when it has them.
+ */
 export type Chip =
   | { readonly kind: "spec"; readonly number: number }
   | { readonly kind: "ticket"; readonly number: number }
   | { readonly kind: "adr"; readonly path: string }
   | { readonly kind: "glossary" }
+  | {
+      readonly kind: "terminal"
+      readonly label: string
+      readonly text: string
+      readonly command?: string
+      readonly exitCode?: number
+    }
 
 export type SessionBlock =
   /** A chip's content as read when the message below it was sent; `label` is what its chip shows. */

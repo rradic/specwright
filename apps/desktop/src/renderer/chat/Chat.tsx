@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { type CSSProperties, useId, useState } from "react"
+import { type CSSProperties, useEffect, useId, useRef, useState } from "react"
 import type {
   ArtifactDecision,
   Chip,
@@ -23,6 +23,7 @@ import { type TerminalLayout, TerminalPanel } from "../terminal/TerminalPanel"
 import { colors, fonts, radius, target } from "../theme/tokens"
 import { useUiStore } from "../ui/store"
 import { ApprovalCard } from "./ApprovalCard"
+import { useComposerInbox } from "./composerInbox"
 
 type ToolCall = SessionBlock & { kind: "tool-call" }
 type ToolResult = SessionBlock & { kind: "tool-result" }
@@ -59,7 +60,7 @@ export function Chat() {
             <ArtifactPanel />
           </section>
         )}
-        <TerminalPanel layout={terminal} onLayout={setTerminal} />
+        <TerminalPanel layout={terminal} onLayout={setTerminal} session={session} />
       </aside>
     </div>
   )
@@ -504,6 +505,18 @@ function Composer({ id, working, project, mode }: { id: string; working: boolean
   const [highlight, setHighlight] = useState(0)
   const [dismissed, setDismissed] = useState<string>()
   const [notice, setNotice] = useState<string>()
+  const input = useRef<HTMLTextAreaElement>(null)
+  // Terminal output ⌘I sent this session (#66) joins the chips, unsent, and the cursor comes here to ask about it.
+  const waiting = useComposerInbox((s) => s.waiting[id]?.length ?? 0)
+  useEffect(() => {
+    if (waiting === 0) return
+    const arrived = useComposerInbox.getState().take(id)
+    setChips((all) => [
+      ...all,
+      ...arrived.filter((chip) => !all.some((a) => sameChip(a.chip, chip))).map((chip) => ({ chip, label: chip.label }))
+    ])
+    input.current?.focus()
+  }, [waiting, id])
   const empty = text.trim() === ""
   const query = dismissed === text ? undefined : commandQuery(text)
   const commands = useCommands(id, query)
@@ -571,6 +584,7 @@ function Composer({ id, working, project, mode }: { id: string; working: boolean
         </ul>
       ) : null}
       <textarea
+        ref={input}
         aria-label={t("chat.composer.label")}
         placeholder={t(working ? "chat.composer.placeholder.working" : "chat.composer.placeholder")}
         value={text}
