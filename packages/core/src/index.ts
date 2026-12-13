@@ -16,8 +16,8 @@ export {
 } from "./events.js"
 export { type Frontier, type FrontierInput, frontier, ownedByOther, READY_FOR_AGENT, type Waiting, type WaitReason } from "./frontier.js"
 export { idleFinish } from "./idle-finish.js"
-export { type LiveRun, liveRuns, nextLiveRuns, type RunsInput } from "./live-runs.js"
 export { type LaneDoneInput, laneDone } from "./lane-done.js"
+export { hasLiveRun, type LiveRun, liveRuns, nextLiveRuns, type RunsInput } from "./live-runs.js"
 export { type LaneCommit, LOOP_PART, type LoopPartInput, loopPart, type Unverified, unverifiedNotes, withLoopPart } from "./pr-body.js"
 export { comparePriority, type Priority, prioritize } from "./priority.js"
 export {

@@ -43,3 +43,7 @@ export function nextLiveRuns(live: readonly LiveRun[], input: RunsInput): readon
 
 /** The live runs after a whole sequence of inputs. */
 export const liveRuns = (inputs: readonly RunsInput[]): readonly LiveRun[] => inputs.reduce(nextLiveRuns, [] as readonly LiveRun[])
+
+/** Whether any run is live, or with `project`, any run of that project: its engine must outlive its window. */
+export const hasLiveRun = (live: readonly LiveRun[], project?: string): boolean =>
+  live.some((r) => project === undefined || r.project === project)

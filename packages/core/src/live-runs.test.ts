@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest"
 import type { RunEvent } from "./events.js"
-import { liveRuns, type RunsInput } from "./live-runs.js"
+import { hasLiveRun, liveRuns, type RunsInput } from "./live-runs.js"
 
 const at = "2026-12-13T10:00:00.000Z"
 const start = (project: string, run: string, spec: number): RunsInput => ({
@@ -22,12 +22,21 @@ describe("live runs (#48)", () => {
   })
 
   test("the same run id in two projects are two runs", () => {
-    const inputs = [start("/a", "run-1", 3), start("/b", "run-1", 3), event("/b", { kind: "run.finish", run: "run-1", lane: "spec-3-x", at, reason: "stopped" })]
+    const inputs = [
+      start("/a", "run-1", 3),
+      start("/b", "run-1", 3),
+      event("/b", { kind: "run.finish", run: "run-1", lane: "spec-3-x", at, reason: "stopped" })
+    ]
     expect(liveRuns(inputs).map((r) => r.project)).toEqual(["/a"])
   })
 
   test("a run whose process died is no longer live, though its run.finish never came", () => {
-    const inputs: RunsInput[] = [start("/a", "run-1", 3), start("/a", "run-2", 5), start("/b", "run-3", 2), { kind: "exited", project: "/a" }]
+    const inputs: RunsInput[] = [
+      start("/a", "run-1", 3),
+      start("/a", "run-2", 5),
+      start("/b", "run-3", 2),
+      { kind: "exited", project: "/a" }
+    ]
     expect(liveRuns(inputs).map((r) => r.run)).toEqual(["run-3"])
   })
 
@@ -42,5 +51,10 @@ describe("live runs (#48)", () => {
 
   test("nothing is live before any event", () => {
     expect(liveRuns([])).toEqual([])
+  })
+
+  test("hasLiveRun asks across every project or about one", () => {
+    const live = liveRuns([start("/a", "run-1", 3)])
+    expect([hasLiveRun(live), hasLiveRun(live, "/a"), hasLiveRun(live, "/b"), hasLiveRun([])]).toEqual([true, true, false, false])
   })
 })

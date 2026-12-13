@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import type { LiveRun } from "@specwright/core"
 import {
   applyOnboarding,
   buildProjectImage,
@@ -30,13 +31,15 @@ import {
   startSandbox,
   storeClaudeCredential
 } from "@specwright/engine"
-import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell, utilityProcess } from "electron"
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, shell, Tray, utilityProcess } from "electron"
 import { spawn as spawnPty } from "node-pty"
 import { toEngineArgs, toEngineEnv } from "../engine/args"
 import { eventChannel, registerHandlers } from "../shared/bridge"
 import { createProjectEngines, type EngineProcess } from "./engines"
 import { createHandlers } from "./handlers"
+import { createQuitGuard, quitDialog } from "./quit"
 import { createSetupTokenTerminals, type Pty } from "./terminal"
+import { trayMenu } from "./tray"
 import { createProjectWindows, type WindowEvents, type WindowHandle } from "./windows"
 
 /** Milliseconds between a project engine's polls of GitHub while its window is visible (brief §5). */
@@ -87,6 +90,35 @@ function spawnEngine(root: string, githubToken: () => Promise<string | undefined
       engine.close()
       child?.kill()
     }
+  }
+}
+
+/** How long ⌘Q → Stop waits for the live runs' `run.finish` before it quits anyway. */
+const STOP_TIMEOUT_MS = 30_000
+
+/**
+ * The tray, present only while a run is live (ADR 0003, ticket #48): its title in the menu bar
+ * counts the runs, and its menu lists them, each opening its project.
+ */
+function createRunsTray(open: (project: string) => void, quit: () => void) {
+  let tray: Tray | undefined
+  return (live: readonly LiveRun[]) => {
+    const menu = trayMenu(live)
+    if (menu === undefined) {
+      tray?.destroy()
+      tray = undefined
+      return
+    }
+    tray ??= new Tray(nativeImage.createEmpty())
+    tray.setTitle(menu.title)
+    tray.setToolTip(menu.title)
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        ...menu.runs.map(({ label, project }) => ({ label, click: () => open(project) })),
+        { type: "separator" as const },
+        { label: menu.quit, click: quit }
+      ])
+    )
   }
 }
 
@@ -194,11 +226,16 @@ void app.whenReady().then(async () => {
     ...machineAccounts(appState),
     sandbox: await projectSandboxStatus(project, answers, runCommand)
   })
+  const showRuns = createRunsTray(
+    (project) => void windows.open(project),
+    () => app.quit()
+  )
   const engines = createProjectEngines((root, onExit) => spawnEngine(root, () => readCredential(appState, keychain, "github"), onExit), {
     // A 401 on any GitHub call marks the account once; every window then shows "Reconnect needed".
     onUnauthorized: () => {
       if (github.unauthorized()) tellWindows()
-    }
+    },
+    onRuns: showRuns
   })
   const terminals = createSetupTokenTerminals({
     spawn: spawnSetupToken,
@@ -283,7 +320,23 @@ void app.whenReady().then(async () => {
     (name, listener) => ipcMain.handle(name, (_event, payload: unknown) => listener(payload))
   )
 
-  app.on("before-quit", () => windows.quitting())
+  const quitGuard = createQuitGuard({
+    live: () => engines.live(),
+    ask: async (live) => {
+      const { message, detail, buttons } = quitDialog(live)
+      const { response } = await dialog.showMessageBox({ type: "question", message, detail, buttons, defaultId: 1, cancelId: 1 })
+      return response === 0 ? "stop" : "keep"
+    },
+    stopRuns: () => engines.stopRuns(),
+    closeWindows: () => windows.closeAll(),
+    quit: () => app.quit(),
+    stopTimeoutMs: STOP_TIMEOUT_MS
+  })
+  // ⌘Q with a live run asks Stop or Keep in background first (ticket #48).
+  app.on("before-quit", (event) => {
+    if (quitGuard.mayQuit()) windows.quitting()
+    else event.preventDefault()
+  })
   app.on("will-quit", () => appState.close())
   app.on("activate", () => {
     if (!windows.any()) windows.welcome()

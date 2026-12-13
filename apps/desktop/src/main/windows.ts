@@ -53,6 +53,8 @@ export interface ProjectWindows {
   quitting(): void
   /** Whether any window is open. */
   any(): boolean
+  /** Closes every window, Welcome included: "Keep in background" leaves only the tray (ticket #48). */
+  closeAll(): void
   /** Sends a bridge event to the project's window, if it has one open. */
   send(path: string, ipcName: string, payload: unknown): void
   /** Sends a bridge event to every window, Welcome included (accounts are global to the user). */
@@ -109,6 +111,9 @@ export function createProjectWindows({ appState, describeProject, factory, engin
     },
     quitting: () => appState.quitting(),
     any: () => open.size > 0 || welcomeWindow !== undefined,
+    closeAll() {
+      for (const handle of [...open.values(), ...(welcomeWindow ? [welcomeWindow] : [])]) handle.close()
+    },
     send: (path, ipcName, payload) => open.get(path)?.send(ipcName, payload),
     broadcast(ipcName, payload) {
       for (const handle of [...open.values(), ...(welcomeWindow ? [welcomeWindow] : [])]) handle.send(ipcName, payload)
