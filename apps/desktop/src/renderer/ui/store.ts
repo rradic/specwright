@@ -22,13 +22,36 @@ export interface UiState {
   setActiveScreen(screen: ActiveScreen): void
   /** Activates `tab`, opening it after the others when it is not open yet. */
   openTab(tab: Tab): void
+  /** Opens the lane's Build tab (a `run` tab whose ref is the spec) and shows the Build screen in it. */
+  openBuild(spec: number): void
+  /** What the Build screen shows first when it opens on this run: set by a red gate's click in Problems (#67). */
+  readonly buildFocus: BuildFocus | undefined
+  /** Opens the lane's Build tab on the run's gate output: the Tests filter, and the worker the gate checked. */
+  openGateOutput(focus: BuildFocus): void
+  /** The Build screen took the focus. */
+  clearBuildFocus(): void
   /** Closes `tab`; closing the active one activates its neighbour, or none once the last is closed. */
   closeTab(tab: Tab): void
+  /** Set by the first change the user makes: a restore that arrives later must not overwrite their tabs. */
+  readonly tabsChanged: boolean
   /** Replaces the tabs with the project's saved ones. */
   restoreTabs(saved: ProjectTabs): void
 }
 
-export const initialUiState = { tabs: [], activeTab: undefined, screens: {} } satisfies Partial<UiState>
+/** A run's gate output on the Build screen; `ticket` for a merge gate, whose output is its worker's. */
+export interface BuildFocus {
+  readonly spec: number
+  readonly run: string
+  readonly ticket?: number
+}
+
+export const initialUiState = {
+  tabs: [],
+  activeTab: undefined,
+  screens: {},
+  tabsChanged: false,
+  buildFocus: undefined
+} satisfies Partial<UiState>
 
 /** The tabs as `saveTabs` stores them. */
 export const savedTabs = ({ tabs, activeTab }: Pick<UiState, "tabs" | "activeTab">): ProjectTabs =>
@@ -38,6 +61,16 @@ export const useUiStore = create<UiState>()((set) => ({
   ...initialUiState,
   setActiveScreen: (screen) => set((s) => ({ screens: { ...s.screens, [tabKey(s.activeTab)]: screen } })),
   openTab: (tab) => set((s) => ({ tabs: s.tabs.some((t) => sameTab(t, tab)) ? s.tabs : [...s.tabs, tab], activeTab: tab })),
+  openBuild: (spec) => {
+    const tab: Tab = { kind: "run", ref: String(spec) }
+    useUiStore.getState().openTab(tab)
+    useUiStore.getState().setActiveScreen("build")
+  },
+  openGateOutput: (focus) => {
+    set({ buildFocus: focus })
+    useUiStore.getState().openBuild(focus.spec)
+  },
+  clearBuildFocus: () => set({ buildFocus: undefined }),
   closeTab: (tab) =>
     set((s) => {
       const at = s.tabs.findIndex((t) => sameTab(t, tab))
@@ -51,5 +84,6 @@ export const useUiStore = create<UiState>()((set) => ({
     set({ tabs, activeTab: active !== undefined && tabs.some((t) => sameTab(t, active)) ? active : undefined })
 }))
 
-/** The screen the active tab shows, if the user chose one. */
-export const activeScreenOf = (s: UiState): ActiveScreen | undefined => s.screens[tabKey(s.activeTab)]
+/** The screen the active tab shows: the one the user chose, else Chat for a session's tab and Build for a run's (#52). */
+export const activeScreenOf = (s: UiState): ActiveScreen | undefined =>
+  s.screens[tabKey(s.activeTab)] ?? (s.activeTab?.kind === "session" ? "chat" : s.activeTab?.kind === "run" ? "build" : undefined)

@@ -4,6 +4,7 @@
  * round view: the tickets that go now, why each other frontier ticket waits, and why a slot is
  * empty. Pure: plain data in, plain data out.
  */
+import type { Waiting } from "./frontier.js"
 import type { Priority } from "./priority.js"
 import { comparePriority } from "./priority.js"
 import { runsAlone, type Ticket } from "./ticket.js"
@@ -54,6 +55,20 @@ export interface RoundPlan {
   readonly waits: readonly RoundWaiting[]
   /** `maxParallel` minus the tickets that go; `empty` says why, and is empty when nothing is free. */
   readonly slots: { readonly free: number; readonly empty: readonly EmptySlotReason[] }
+  /**
+   * The open tickets not ready, each with why (the frontier's waiting list, e.g. blocked by an
+   * unmerged or failed ticket). Set by the engine's dry-run; `planRound` itself leaves it out.
+   */
+  readonly waiting?: readonly Waiting[]
+}
+
+/**
+ * Why a plan sends no ticket (spec #50, #54): open tickets wait (`nothing-can-start`), or none is
+ * left open, so the lane is ready for its PR (`all-done`); `undefined` when a ticket goes.
+ */
+export function emptyPlan(plan: RoundPlan): "nothing-can-start" | "all-done" | undefined {
+  if (plan.goes.length > 0) return undefined
+  return plan.waits.length === 0 && (plan.waiting ?? []).length === 0 ? "all-done" : "nothing-can-start"
 }
 
 const LIMIT: RoundWaitReason = { kind: "limit", sentence: "parallel limit reached" }

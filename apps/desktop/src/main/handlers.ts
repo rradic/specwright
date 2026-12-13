@@ -1,25 +1,51 @@
-import type {
-  AgentAvailability,
-  BridgeHandlers,
-  ConnectGitHubResult,
-  CredentialKind,
-  CredentialSummary,
-  DeviceCodeResult,
-  GitHubClientId,
-  ImageBuilt,
-  OnboardingAnswers,
-  OnboardingView,
-  Prerequisite,
-  ProjectOverview,
-  ProjectSummary,
-  ProjectTabs,
-  RecentProject,
-  SandboxRuntime,
-  SandboxStatus,
-  SaveCredentialResult,
-  SettingsResult,
-  Started,
-  TerminalSize
+import { isPullRequestUrl } from "@specwright/core"
+import {
+  type AgentAvailability,
+  type ApprovalAnswer,
+  type ArtifactView,
+  type BridgeHandlers,
+  type ChatUpdate,
+  type Chip,
+  type ChipChoices,
+  type ConnectGitHubResult,
+  type CredentialKind,
+  type CredentialSummary,
+  type DeviceCodeResult,
+  type GitHubClientId,
+  type ImageBuilt,
+  type ItemView,
+  type LiveRun,
+  type OnboardingAnswers,
+  type OnboardingView,
+  type PermissionMode,
+  type Prerequisite,
+  type Problem,
+  type ProjectFile,
+  type ProjectOverview,
+  type ProjectSummary,
+  type ProjectTabs,
+  type Proposal,
+  type PublishResult,
+  type RecentProject,
+  type RoundPlan,
+  type RunHistory,
+  type RunSummary,
+  type SandboxRuntime,
+  type SandboxStatus,
+  type SaveCredentialResult,
+  type SaveItemResult,
+  type SessionBlock,
+  type SessionEvent,
+  type SessionRecord,
+  type SessionStatus,
+  type SettingsResult,
+  type ShellOutput,
+  type ShellView,
+  type SlashCommand,
+  type Started,
+  sessionOf,
+  type TakeOver,
+  type TerminalSize
 } from "../shared/bridge"
 
 /** Secrets in clear, as the engine's `start` takes them (the engine's `Credentials`). */
@@ -34,7 +60,82 @@ export interface ProjectEngine {
   refresh(): Promise<void>
   pause(): Promise<void>
   resume(): Promise<void>
-  start(spec: number, options: { readonly credentials: Credentials }): Promise<Started>
+  start(spec: number, options: { readonly credentials: Credentials; readonly notify?: boolean }): Promise<Started>
+  plan(spec: number): Promise<RoundPlan>
+  history(spec: number, run: string): Promise<RunHistory>
+  runs(spec: number): Promise<readonly RunSummary[]>
+  exportRun(spec: number, run: string, path: string): Promise<void>
+  stopRun(run: string): Promise<void>
+  stopWorker(run: string, ticket: number): Promise<void>
+  instruct(run: string, ticket: number, text: string): Promise<void>
+  retry(ticket: number): Promise<void>
+  takeOver(spec: number, run: string, ticket: number): Promise<TakeOver>
+  handBack(ticket: number, message: string): Promise<void>
+  discardTakeOver(ticket: number): Promise<void>
+  chipChoices(): Promise<ChipChoices>
+  /** Each chip's content read now (the engine's `attachments`). */
+  attachments(chips: readonly Chip[]): Promise<readonly SessionBlockOf<"attachment">[]>
+  item(number: number): Promise<ItemView>
+  problems(): Promise<readonly Problem[]>
+  projectFile(path: string): Promise<ProjectFile>
+  saveItem(number: number, body: string, hash: string): Promise<SaveItemResult>
+  /** One of the chat agent's tracker tools, run over the tracker (#62). */
+  trackerTool(name: string, input: unknown): Promise<{ readonly text: string; readonly isError: boolean; readonly proposal?: Proposal }>
+  publishProposal(proposal: Proposal, hash?: string): Promise<PublishResult>
+}
+
+type SessionBlockOf<K extends SessionBlock["kind"]> = Omit<SessionBlock & { kind: K }, "kind">
+
+/** What a handler asks of the chat (the engine's `Chat`, run in main). */
+export interface ChatSessions {
+  create(request: { readonly project: string | null; readonly model?: string }): SessionRecord
+  session(id: string): SessionRecord | undefined
+  sessions(project: string | null): readonly SessionRecord[]
+  events(session: string): readonly SessionEvent[]
+  status(session: string): SessionStatus
+  send(session: string, text: string, chips?: readonly Chip[]): Promise<void>
+  commands(session: string): Promise<readonly SlashCommand[]>
+  interrupt(session: string): Promise<void>
+  rename(session: string, title: string): SessionRecord
+  approve(session: string, id: string, answer: ApprovalAnswer): Promise<void>
+  setMode(session: string, mode: PermissionMode): Promise<SessionRecord>
+  defaultModel(): string
+  setDefaultModel(model: string): string
+  setModel(session: string, model: string): Promise<SessionRecord>
+  artifact(session: string, id: string): Promise<ArtifactView>
+  accept(session: string, id: string): Promise<void>
+  discard(session: string, id: string): Promise<void>
+  saveFile(session: string, id: string, content: string): Promise<void>
+  acceptProposal(session: string, id: string, hash?: string): Promise<PublishResult>
+  startMove(session: string, folder: string): void
+  pendingMove(folder: string): string | undefined
+  moveClashes(session: string, folder: string): Promise<readonly string[]>
+  move(session: string, folder: string, replace: readonly string[]): Promise<SessionRecord>
+  startTakeOver(request: {
+    readonly project: string
+    readonly ticket: number
+    readonly label: string
+    readonly context: string
+    readonly text: string
+  }): SessionRecord
+  proposeCommitMessage(session: string): Promise<string>
+  endTakeOver(session: string): Promise<SessionRecord>
+  discardProposal(session: string, id: string): Promise<void>
+  subscribe(listener: (update: ChatUpdate) => void): () => void
+}
+
+/**
+ * Sends each chat update to the window of its session's project; one of a session without a
+ * project goes to `send(null, …)`. Returns a function that stops forwarding.
+ */
+export function forwardChatUpdates(chat: ChatSessions, send: (project: string | null, update: ChatUpdate) => void): () => void {
+  return chat.subscribe((update) => {
+    // The windows of sessions without a project drop a moved one; its project's window adds it.
+    if (update.kind === "moved") send(null, update)
+    const id = sessionOf(update)
+    const project = update.kind === "session" || update.kind === "moved" ? update.session.project : chat.session(id)?.project
+    if (project !== undefined) send(project, update)
+  })
 }
 
 export interface HandlerDeps {
@@ -49,7 +150,14 @@ export interface HandlerDeps {
   /** The engine's `describeProject`. */
   readonly describeProject: (path: string) => Promise<ProjectSummary>
   /** The project windows (`createProjectWindows`) and the folder dialog. */
-  readonly windows: { open(path: string): Promise<void>; openFolder(): Promise<void> }
+  readonly windows: {
+    open(path: string): Promise<void>
+    openFolder(): Promise<void>
+    /** The OS folder dialog; `null` when cancelled. */
+    chooseFolder(): Promise<string | null>
+    /** The OS save dialog, offering `name`; `null` when cancelled. */
+    chooseSavePath(name: string): Promise<string | null>
+  }
   /** The engine's `onboardingView`, `applyOnboarding`, `projectSettingsView` and `saveProjectSettings`. */
   readonly setup: {
     view(project: string, answers: OnboardingAnswers): Promise<OnboardingView>
@@ -87,9 +195,18 @@ export interface HandlerDeps {
   /** The GitHub account was connected, replaced or removed: every engine reads it again and every window is told. */
   readonly githubChanged: () => void
   /** The setup-token terminal of each project window (`createSetupTokenTerminals`). */
-  readonly terminals: {
+  readonly setupToken: {
     start(project: string, size: TerminalSize): void
     input(project: string, data: string): void
+  }
+  /** The terminal panel's shells of every project window (the engine's `createTerminals`, #65). */
+  readonly terminals: {
+    open(project: string, size: TerminalSize, prepared?: string): ShellView
+    write(shell: string, data: string): void
+    resize(shell: string, size: TerminalSize): void
+    close(shell: string): void
+    list(project: string): readonly ShellView[]
+    lastOutput(shell: string): ShellOutput | undefined
   }
   /** The project's sandbox (the engine's `projectSandboxStatus`, `startSandbox`, `SANDBOX_DOWNLOAD` and `buildProjectImage`). */
   readonly sandbox: {
@@ -102,12 +219,20 @@ export interface HandlerDeps {
   }
   /** Whether `claude` is on the PATH (the engine's `onPath`). */
   readonly agents: () => Promise<AgentAvailability>
+  /** The browser (`shell.openExternal`). */
+  readonly browser: { open(url: string): Promise<void> }
+  /** The run notifications (`createRunNotifier`): the Build tab a clicked one left for a window opening. */
+  readonly notifications: { takeBuildToOpen(project: string): number | null }
+  /** The runs live now across every project (`createProjectEngines`'s `live`). */
+  readonly liveRuns: () => readonly LiveRun[]
   /** The engine of each open project (`createProjectEngines`); `get` throws for a project with none. */
   readonly engines: {
     get(path: string): ProjectEngine
     /** Restarts the project's engine so it reads its config again. */
     reload(path: string): void
   }
+  /** The chat sessions of every window (the engine's `createChat` over `sdkChatAgent`). */
+  readonly chat: ChatSessions
 }
 
 /** One handler per bridge channel; a channel without a handler fails typecheck. */
@@ -198,13 +323,28 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       return deps.github.clientId()
     },
     setupTokenStart: ({ project, size }) => {
-      deps.terminals.start(project, size)
+      deps.setupToken.start(project, size)
       return undefined
     },
     terminalInput: ({ project, data }) => {
-      deps.terminals.input(project, data)
+      deps.setupToken.input(project, data)
       return undefined
     },
+    shells: (project) => deps.terminals.list(project),
+    shellOpen: ({ project, size, prepared }) => deps.terminals.open(project, size, prepared),
+    shellInput: ({ shell, data }) => {
+      deps.terminals.write(shell, data)
+      return undefined
+    },
+    shellResize: ({ shell, size }) => {
+      deps.terminals.resize(shell, size)
+      return undefined
+    },
+    shellClose: (shell) => {
+      deps.terminals.close(shell)
+      return undefined
+    },
+    shellOutput: (shell) => deps.terminals.lastOutput(shell),
     sandboxStatus: ({ project, answers }) => deps.sandbox.status(project, answers),
     startSandbox: async (runtime) => {
       await deps.sandbox.start(runtime)
@@ -217,9 +357,111 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     buildImage: ({ project, answers }) => deps.sandbox.build(project, answers),
     agents: () => deps.agents(),
     // Decrypted at this moment and only for the engine; the renderer gets back the run or the refusal.
-    start: async ({ project, spec }) => {
+    start: async ({ project, spec, notify }) => {
       const engine = deps.engines.get(project)
-      return engine.start(spec, { credentials: await deps.credentials.read() })
-    }
+      const credentials = await deps.credentials.read()
+      return engine.start(spec, notify === undefined ? { credentials } : { credentials, notify })
+    },
+    buildPlan: ({ project, spec }) => deps.engines.get(project).plan(spec),
+    runs: ({ project, spec }) => deps.engines.get(project).runs(spec),
+    runHistory: ({ project, spec, run }) => deps.engines.get(project).history(spec, run),
+    liveRuns: (project) => deps.liveRuns().filter((r) => r.project === project),
+    stopRun: async ({ project, run }) => {
+      await deps.engines.get(project).stopRun(run)
+      return undefined
+    },
+    stopWorker: async ({ project, run, ticket }) => {
+      await deps.engines.get(project).stopWorker(run, ticket)
+      return undefined
+    },
+    instruct: async ({ project, run, ticket, text }) => {
+      await deps.engines.get(project).instruct(run, ticket, text)
+      return undefined
+    },
+    takeOver: ({ project, spec, run, ticket }) => deps.engines.get(project).takeOver(spec, run, ticket),
+    handBack: async ({ project, ticket, message }) => {
+      await deps.engines.get(project).handBack(ticket, message)
+      return undefined
+    },
+    discardTakeOver: async ({ project, ticket }) => {
+      await deps.engines.get(project).discardTakeOver(ticket)
+      return undefined
+    },
+    retry: async ({ project, ticket }) => {
+      await deps.engines.get(project).retry(ticket)
+      return undefined
+    },
+    chooseSavePath: ({ name }) => deps.windows.chooseSavePath(name),
+    exportRun: async ({ project, spec, run, path }) => {
+      await deps.engines.get(project).exportRun(spec, run, path)
+      return undefined
+    },
+    takeBuildToOpen: (project) => deps.notifications.takeBuildToOpen(project),
+    openPullRequest: async (url) => {
+      if (!isPullRequestUrl(url)) throw new Error(`${url} is not a GitHub pull request.`)
+      await deps.browser.open(url)
+      return undefined
+    },
+    chatSessions: (project) => deps.chat.sessions(project).map((session) => ({ session, status: deps.chat.status(session.id) })),
+    chatSession: (id) => {
+      const session = deps.chat.session(id)
+      if (session === undefined) throw new Error(`No session ${id}`)
+      return { session, events: deps.chat.events(id), status: deps.chat.status(id) }
+    },
+    chatCreate: ({ project, model }) => deps.chat.create(model === undefined ? { project } : { project, model }),
+    chooseFolder: () => deps.windows.chooseFolder(),
+    chatStartMove: async ({ session, folder }) => {
+      deps.chat.startMove(session, folder)
+      // Opening the folder's window starts onboarding when it is not a project yet (#35's `startOnboarding`).
+      await deps.windows.open(folder)
+      return undefined
+    },
+    chatPendingMove: (folder) => deps.chat.pendingMove(folder) ?? null,
+    chatMoveClashes: ({ session, folder }) => deps.chat.moveClashes(session, folder),
+    chatMove: ({ session, folder, replace }) => deps.chat.move(session, folder, replace),
+    chatStartTakeOver: async (request) => deps.chat.startTakeOver(request),
+    chatProposeCommit: (session) => deps.chat.proposeCommitMessage(session),
+    chatEndTakeOver: (session) => deps.chat.endTakeOver(session),
+    chatSend: async ({ session, text, chips }) => {
+      await deps.chat.send(session, text, chips)
+      return undefined
+    },
+    chatInterrupt: async (session) => {
+      await deps.chat.interrupt(session)
+      return undefined
+    },
+    chatCommands: (session) => deps.chat.commands(session),
+    chipChoices: (project) => deps.engines.get(project).chipChoices(),
+    chatRename: ({ session, title }) => deps.chat.rename(session, title),
+    chatApprove: async ({ session, id, answer }) => {
+      await deps.chat.approve(session, id, answer)
+      return undefined
+    },
+    chatSetMode: ({ session, mode }) => deps.chat.setMode(session, mode),
+    chatModel: () => deps.chat.defaultModel(),
+    chatSetDefaultModel: (model) => deps.chat.setDefaultModel(model),
+    chatSetModel: ({ session, model }) => deps.chat.setModel(session, model),
+    chatArtifact: ({ session, id }) => deps.chat.artifact(session, id),
+    chatAccept: async ({ session, id }) => {
+      await deps.chat.accept(session, id)
+      return undefined
+    },
+    chatDiscard: async ({ session, id }) => {
+      await deps.chat.discard(session, id)
+      return undefined
+    },
+    chatAcceptProposal: ({ session, id, hash }) => deps.chat.acceptProposal(session, id, hash),
+    chatDiscardProposal: async ({ session, id }) => {
+      await deps.chat.discardProposal(session, id)
+      return undefined
+    },
+    chatSaveFile: async ({ session, id, content }) => {
+      await deps.chat.saveFile(session, id, content)
+      return undefined
+    },
+    problems: (project) => deps.engines.get(project).problems(),
+    projectFile: ({ project, path }) => deps.engines.get(project).projectFile(path),
+    item: ({ project, number }) => deps.engines.get(project).item(number),
+    saveItem: ({ project, number, body, hash }) => deps.engines.get(project).saveItem(number, body, hash)
   }
 }

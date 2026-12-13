@@ -13,8 +13,10 @@ export type WaitReason =
   | { readonly kind: "not-ready"; readonly sentence: string }
   | { readonly kind: "owned"; readonly owner: string; readonly sentence: string }
   | { readonly kind: "blocked"; readonly blockers: readonly number[]; readonly sentence: string }
+  /** A human took it over in a chat session, and its take-over worktree still exists (GLOSSARY: Take over). */
+  | { readonly kind: "taken-over"; readonly sentence: string }
 
-/** A waiting ticket with every reason it waits, in the order not-ready, owned, blocked. */
+/** A waiting ticket with every reason it waits, in the order not-ready, owned, blocked, taken over. */
 export interface Waiting {
   readonly ticket: Ticket
   readonly reasons: readonly WaitReason[]
@@ -29,6 +31,8 @@ export interface FrontierInput {
   readonly me: string | undefined
   /** Tickets to leave out (failed this run). */
   readonly skip?: ReadonlySet<number>
+  /** Tickets whose take-over worktree exists: they wait until it is handed back or discarded. */
+  readonly takenOver?: ReadonlySet<number>
 }
 
 export interface Frontier {
@@ -39,12 +43,13 @@ export interface Frontier {
 }
 
 /** Split a spec's open tickets into the ready ones and the waiting ones, each with its reasons. */
-export function frontier({ tickets, done, me, skip }: FrontierInput): Frontier {
+export function frontier({ tickets, done, me, skip, takenOver }: FrontierInput): Frontier {
   const ready: Ticket[] = []
   const waiting: Waiting[] = []
   for (const ticket of tickets) {
     if (!ticket.open || done.has(ticket.number) || skip?.has(ticket.number)) continue
     const reasons = waitReasons(ticket, done, me)
+    if (takenOver?.has(ticket.number)) reasons.push(TAKEN_OVER)
     if (reasons.length) waiting.push({ ticket, reasons })
     else ready.push(ticket)
   }
@@ -55,6 +60,8 @@ export function frontier({ tickets, done, me, skip }: FrontierInput): Frontier {
 export function ownedByOther(owner: string | undefined, me: string | undefined): owner is string {
   return owner !== undefined && owner !== me
 }
+
+const TAKEN_OVER: WaitReason = { kind: "taken-over", sentence: "taken over in a session" }
 
 function waitReasons(ticket: Ticket, done: ReadonlySet<number>, me: string | undefined): WaitReason[] {
   const reasons: WaitReason[] = []

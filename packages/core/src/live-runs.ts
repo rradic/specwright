@@ -18,6 +18,8 @@ export interface LiveRun {
   readonly spec: number
   /** When its `run.start` happened. */
   readonly since: string
+  /** Started with "Notify me" on (#54): its end and failed tickets may notify. */
+  readonly notify: boolean
 }
 
 /**
@@ -33,7 +35,10 @@ export function nextLiveRuns(live: readonly LiveRun[], input: RunsInput): readon
   const without = (run: string) => filtered((r) => r.project === project && r.run === run)
   switch (event.kind) {
     case "run.start":
-      return [...without(event.run), { project, run: event.run, lane: event.lane, spec: event.spec, since: event.at }]
+      return [
+        ...without(event.run),
+        { project, run: event.run, lane: event.lane, spec: event.spec, since: event.at, notify: event.notify ?? true }
+      ]
     case "run.finish":
       return without(event.run)
     case "lock.takeover":
@@ -49,3 +54,22 @@ export const liveRuns = (inputs: readonly RunsInput[]): readonly LiveRun[] => in
 /** Whether any run is live, or with `project`, any run of that project: its engine must outlive its window. */
 export const hasLiveRun = (live: readonly LiveRun[], project?: string): boolean =>
   live.some((r) => project === undefined || r.project === project)
+
+/** The live run of a lane, named by its spec, if any. */
+export const liveRunOf = (live: readonly LiveRun[], spec: number): LiveRun | undefined => live.find((r) => r.spec === spec)
+
+/** Whether the lane of `spec` has a live run. */
+export const hasLiveRunOn = (live: readonly LiveRun[], spec: number): boolean => liveRunOf(live, spec) !== undefined
+
+/**
+ * The run a lane's Build tab shows: its live run, else its latest (`runs` newest first), else
+ * `null` for a lane that never ran.
+ */
+export function laneRunToShow(
+  live: readonly LiveRun[],
+  runs: readonly { readonly run: string }[],
+  spec: number
+): { readonly run: string | null; readonly live: boolean } {
+  const liveRun = liveRunOf(live, spec)
+  return liveRun ? { run: liveRun.run, live: true } : { run: runs[0]?.run ?? null, live: false }
+}

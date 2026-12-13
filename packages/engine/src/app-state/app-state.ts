@@ -9,6 +9,7 @@ import { homedir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { parse } from "yaml"
+import { type PermissionMode, type SessionBlock, type SessionEvent, searchableText } from "../chat/blocks.js"
 import { CONFIG_FILE } from "../config.js"
 
 /** Where the app keeps its state: `~/.specwright/app.db`. */
@@ -61,9 +62,9 @@ export interface StoredCredential extends CredentialSummary {
   readonly blob: Uint8Array
 }
 
-/** What a tab shows within its project (#47): a spec by its number, a run by its id, or onboarding (`ref` empty). */
+/** What a tab shows within its project (#47): a spec by its number, a spec's run (#52) by the spec's number, a session by its id (#57), or onboarding (`ref` empty). */
 export interface Tab {
-  readonly kind: "spec" | "run" | "onboarding"
+  readonly kind: "spec" | "run" | "session" | "onboarding"
   readonly ref: string
 }
 
@@ -71,6 +72,34 @@ export interface Tab {
 export interface ProjectTabs {
   readonly tabs: readonly Tab[]
   readonly active?: Tab
+}
+
+/** A session as stored (#57): the SDK's session id once its first turn started, the take-over ticket while it is a take-over's (#64). */
+export interface SessionRecord {
+  readonly id: string
+  /** The project's root; `null` for a session without a project. */
+  readonly project: string | null
+  /** Empty until the first message names it. */
+  readonly title: string
+  /** The model chosen for the session; absent for the agent's default. */
+  readonly model?: string
+  readonly permissionMode: PermissionMode
+  /** The Claude Agent SDK's session id, passed back as `resume`. */
+  readonly sdkSessionId?: string
+  /** ISO 8601. */
+  readonly created: string
+  /** ISO 8601. */
+  readonly updated: string
+  readonly takeoverTicket?: number
+}
+
+export type NewSession = Pick<SessionRecord, "id" | "project" | "title" | "model" | "permissionMode" | "created">
+
+export type SessionChange = Partial<Pick<SessionRecord, "project" | "title" | "model" | "permissionMode" | "sdkSessionId">> & {
+  /** The take-over's ticket; `null` once the take-over is handed back or discarded (#64). */
+  readonly takeoverTicket?: number | null
+  /** ISO 8601. */
+  readonly updated: string
 }
 
 export interface AppState {
@@ -109,6 +138,15 @@ export interface AppState {
   tabs(project: string): ProjectTabs
   /** Replaces `project`'s tabs; an `active` tab not among `tabs` is dropped. */
   saveTabs(project: string, tabs: ProjectTabs): void
+  createSession(session: NewSession): SessionRecord
+  session(id: string): SessionRecord | undefined
+  /** A project's sessions (`null`: those without one), most recently updated first. */
+  sessions(project: string | null): readonly SessionRecord[]
+  updateSession(id: string, change: SessionChange): SessionRecord
+  /** Appends `block` after the session's last event, at `at` (ISO 8601). */
+  appendSessionEvent(session: string, block: SessionBlock, at: string): SessionEvent
+  /** The session's events in order. */
+  sessionEvents(session: string): readonly SessionEvent[]
   close(): void
 }
 
@@ -148,6 +186,41 @@ const MIGRATIONS: readonly string[] = [
      active INTEGER NOT NULL DEFAULT 0,
      PRIMARY KEY (project, position),
      UNIQUE (project, kind, ref)
+   );`,
+  // #57: tabs gain the kind `session`, which needs the table rebuilt for its CHECK; sessions and
+  // their events. `text` holds a block's words so spec E's full-text search is only an index.
+  `CREATE TABLE tabs_v5 (
+     project TEXT NOT NULL,
+     position INTEGER NOT NULL,
+     kind TEXT NOT NULL CHECK (kind IN ('spec', 'run', 'session', 'onboarding')),
+     ref TEXT NOT NULL,
+     active INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY (project, position),
+     UNIQUE (project, kind, ref)
+   );
+   INSERT INTO tabs_v5 (project, position, kind, ref, active) SELECT project, position, kind, ref, active FROM tabs;
+   DROP TABLE tabs;
+   ALTER TABLE tabs_v5 RENAME TO tabs;
+   CREATE TABLE sessions (
+     id TEXT PRIMARY KEY,
+     project TEXT,
+     title TEXT NOT NULL,
+     model TEXT,
+     permission_mode TEXT NOT NULL CHECK (permission_mode IN ('default', 'acceptEdits', 'plan')),
+     sdk_session_id TEXT,
+     created TEXT NOT NULL,
+     updated TEXT NOT NULL,
+     takeover_ticket INTEGER
+   );
+   CREATE INDEX sessions_by_project ON sessions (project, updated);
+   CREATE TABLE session_events (
+     session TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+     seq INTEGER NOT NULL,
+     at TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     body TEXT NOT NULL,
+     text TEXT NOT NULL,
+     PRIMARY KEY (session, seq)
    );`
 ]
 
@@ -276,7 +349,75 @@ export function openAppState(file: string = APP_DB): AppState {
         throw e
       }
     },
+    createSession: (session) => {
+      db.prepare(
+        `INSERT INTO sessions (id, project, title, model, permission_mode, created, updated)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      ).run(session.id, session.project, session.title, session.model ?? null, session.permissionMode, session.created, session.created)
+      return readSession(session.id) as SessionRecord
+    },
+    session: (id) => readSession(id),
+    sessions: (project) =>
+      (project === null
+        ? db.prepare("SELECT * FROM sessions WHERE project IS NULL ORDER BY updated DESC, rowid DESC").all()
+        : db.prepare("SELECT * FROM sessions WHERE project = ? ORDER BY updated DESC, rowid DESC").all(project)
+      ).map(toSession),
+    updateSession: (id, change) => {
+      const columns: Record<string, string | number | null> = { updated: change.updated }
+      if (change.project !== undefined) columns.project = change.project
+      if (change.title !== undefined) columns.title = change.title
+      if (change.model !== undefined) columns.model = change.model
+      if (change.permissionMode !== undefined) columns.permission_mode = change.permissionMode
+      if (change.sdkSessionId !== undefined) columns.sdk_session_id = change.sdkSessionId
+      if (change.takeoverTicket !== undefined) columns.takeover_ticket = change.takeoverTicket
+      const set = Object.keys(columns)
+        .map((c) => `${c} = :${c}`)
+        .join(", ")
+      db.prepare(`UPDATE sessions SET ${set} WHERE id = :id`).run({ ...columns, id })
+      const updated = readSession(id)
+      if (updated === undefined) throw new Error(`No session ${id}`)
+      return updated
+    },
+    appendSessionEvent: (session, block, at) => {
+      const row = db.prepare("SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM session_events WHERE session = ?").get(session) as {
+        seq: number
+      }
+      const seq = Number(row.seq)
+      db.prepare("INSERT INTO session_events (session, seq, at, kind, body, text) VALUES (?, ?, ?, ?, ?, ?)").run(
+        session,
+        seq,
+        at,
+        block.kind,
+        JSON.stringify(block),
+        searchableText(block)
+      )
+      return { session, seq, at, block }
+    },
+    sessionEvents: (session) =>
+      db
+        .prepare("SELECT seq, at, body FROM session_events WHERE session = ? ORDER BY seq")
+        .all(session)
+        .map((r) => ({ session, seq: Number(r.seq), at: String(r.at), block: JSON.parse(String(r.body)) as SessionBlock })),
     close: () => db.close()
+  }
+
+  function readSession(id: string): SessionRecord | undefined {
+    const row = db.prepare("SELECT * FROM sessions WHERE id = ?").get(id)
+    return row === undefined ? undefined : toSession(row)
+  }
+}
+
+function toSession(r: Record<string, unknown>): SessionRecord {
+  return {
+    id: String(r.id),
+    project: r.project === null ? null : String(r.project),
+    title: String(r.title),
+    ...(typeof r.model === "string" ? { model: r.model } : {}),
+    permissionMode: r.permission_mode as PermissionMode,
+    ...(typeof r.sdk_session_id === "string" ? { sdkSessionId: r.sdk_session_id } : {}),
+    created: String(r.created),
+    updated: String(r.updated),
+    ...(r.takeover_ticket === null || r.takeover_ticket === undefined ? {} : { takeoverTicket: Number(r.takeover_ticket) })
   }
 }
 

@@ -4,23 +4,28 @@
  */
 import { Result, Schema } from "effect"
 
-const PositiveInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
+export const PositiveInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
 const TicketNumber = PositiveInt
 const RoundNumber = PositiveInt
 const SpecNumber = PositiveInt
 
 /** An ISO 8601 UTC instant, as `Date.prototype.toISOString` writes it. */
-const Timestamp = Schema.String.check(
+export const Timestamp = Schema.String.check(
   Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/, {
     expected: "an ISO 8601 UTC timestamp"
   })
 )
 
-/** Every event names its run, its lane (`spec-<n>-<slug>`) and when it happened. */
+/**
+ * Every event names its run, its lane (`spec-<n>-<slug>`) and when it happened. `seq` numbers the
+ * run's events and worker output blocks together, from 1, so a screen merging `history(run)` with
+ * the live streams skips what it already has (#51). Optional: `events.jsonl` written before #51 has none.
+ */
 const common = {
   run: Schema.NonEmptyString,
   lane: Schema.NonEmptyString,
-  at: Timestamp
+  at: Timestamp,
+  seq: Schema.optionalKey(PositiveInt)
 }
 
 /** Worker events also name the ticket the worker builds. */
@@ -40,11 +45,20 @@ export type Gate = typeof Gate.Type
 const event = <const K extends string, const F extends Schema.Struct.Fields>(kind: K, fields: F) =>
   Schema.Struct({ kind: Schema.Literal(kind), ...fields })
 
-export const RunStart = event("run.start", { ...common, spec: SpecNumber })
+export const RunStart = event("run.start", {
+  ...common,
+  spec: SpecNumber,
+  /** Whether the run may notify its starter when it ends or a ticket fails (#54); absent in runs started before it, read as on. */
+  notify: Schema.optionalKey(Schema.Boolean)
+})
 export const RunFinish = event("run.finish", {
   ...common,
   reason: FinishReason,
-  message: Schema.optionalKey(Schema.NonEmptyString)
+  message: Schema.optionalKey(Schema.NonEmptyString),
+  /** With `rate-limited`: when the limit lifts, so a screen can say until when a new run would be held (#55). */
+  until: Schema.optionalKey(Timestamp),
+  /** The lane's pull request, when it has one on GitHub (#55). */
+  pr: Schema.optionalKey(Schema.NonEmptyString)
 })
 /** The tracker is waiting out a rate limit until `until`. */
 export const TrackerWaiting = event("tracker.waiting", { ...common, until: Timestamp })
@@ -65,6 +79,8 @@ export const RoundFinish = event("round.finish", { ...common, round: RoundNumber
 export const LockTakeover = event("lock.takeover", { ...common, previous: Schema.NonEmptyString, pid: PositiveInt })
 /** An instruction sent to a worker that finished before its next step boundary; it never reached an agent (#29). */
 export const InstructionDropped = event("instruction.dropped", { ...worker, text: Schema.NonEmptyString })
+/** A queued instruction reached the worker's agent at a step boundary, during `step` (#51). */
+export const InstructionDelivered = event("instruction.delivered", { ...worker, text: Schema.NonEmptyString, step: Step })
 
 export const RunEvent = Schema.Union([
   RunStart,
@@ -80,7 +96,8 @@ export const RunEvent = Schema.Union([
   DecisionRaised,
   RoundFinish,
   LockTakeover,
-  InstructionDropped
+  InstructionDropped,
+  InstructionDelivered
 ])
 export type RunEvent = typeof RunEvent.Type
 export type RunEventKind = RunEvent["kind"]

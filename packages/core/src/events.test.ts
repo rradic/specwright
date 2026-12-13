@@ -87,6 +87,33 @@ describe("run-level events and gate results", () => {
   })
 })
 
+describe("seq and instruction.delivered", () => {
+  test("an event carries its seq, the run's running number", () => {
+    const line = `{"kind":"worker.start","run":"run-1","lane":"spec-1-planning-core","at":"2026-12-11T10:00:00.000Z","ticket":9,"seq":4}`
+    expect(decodeEventLine(line)).toEqual({ ok: true, event: { kind: "worker.start", ...base, ticket: 9, seq: 4 } })
+  })
+
+  test("a line written before seq existed still decodes", () => {
+    const line = `{"kind":"run.start","run":"run-1","lane":"spec-1-planning-core","at":"2026-12-11T10:00:00.000Z","spec":1}`
+    expect(decodeEventLine(line)).toEqual({ ok: true, event: { kind: "run.start", ...base, spec: 1 } })
+  })
+
+  test("a seq that is not a positive integer is invalid", () => {
+    const decoded = decodeEventLine(
+      `{"kind":"round.finish","run":"run-1","lane":"spec-1-x","at":"2026-12-11T10:00:00.000Z","round":1,"seq":0}`
+    )
+    expect(decoded).toMatchObject({ ok: false, error: { reason: "invalid", kind: "round.finish" } })
+  })
+
+  test("an instruction.delivered line names the instruction and the step it reached", () => {
+    const line = `{"kind":"instruction.delivered","run":"run-1","lane":"spec-1-planning-core","at":"2026-12-11T10:00:00.000Z","ticket":9,"text":"Use ISO dates","step":"merge","seq":7}`
+    expect(decodeEventLine(line)).toEqual({
+      ok: true,
+      event: { kind: "instruction.delivered", ...base, ticket: 9, text: "Use ISO dates", step: "merge", seq: 7 }
+    })
+  })
+})
+
 describe("a bad line gives an error value, never a throw", () => {
   test("text that is not JSON is malformed", () => {
     const decoded = decodeEventLine(`{"kind":"round.start",`)
@@ -145,7 +172,8 @@ describe("encoding then decoding returns the same event", () => {
     { kind: "decision.raised", ...base, ticket: 9, text: "Which timestamp format?" },
     { kind: "round.finish", ...base, round: 1 },
     { kind: "lock.takeover", ...base, previous: "run-0", pid: 4242 },
-    { kind: "instruction.dropped", ...base, ticket: 9, text: "Use ISO dates" }
+    { kind: "instruction.dropped", ...base, ticket: 9, text: "Use ISO dates" },
+    { kind: "instruction.delivered", ...base, ticket: 9, text: "Use ISO dates", step: "implement", seq: 12 }
   ]
 
   test("the cases cover every kind", () => {
@@ -164,7 +192,8 @@ describe("encoding then decoding returns the same event", () => {
         "decision.raised",
         "round.finish",
         "lock.takeover",
-        "instruction.dropped"
+        "instruction.dropped",
+        "instruction.delivered"
       ])
     )
   })

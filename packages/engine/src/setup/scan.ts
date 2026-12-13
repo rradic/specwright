@@ -67,8 +67,8 @@ export interface ScanOptions {
   readonly path?: string
 }
 
-const ADR_FOLDERS = ["docs/adr/", "docs/adrs/", "docs/decisions/", "doc/adr/", "adr/", "architecture/decisions/"]
-const GLOSSARIES = ["GLOSSARY.md", "docs/GLOSSARY.md", "glossary.md", "docs/glossary.md"]
+export const ADR_FOLDERS = ["docs/adr/", "docs/adrs/", "docs/decisions/", "doc/adr/", "adr/", "architecture/decisions/"]
+export const GLOSSARIES = ["GLOSSARY.md", "docs/GLOSSARY.md", "glossary.md", "docs/glossary.md"]
 
 /** Marker file → the stack hint it gives, in the order hints are listed. */
 const STACK: ReadonlyArray<readonly [string, string]> = [
@@ -180,7 +180,7 @@ async function subfolders(dir: string): Promise<string[]> {
     .sort()
 }
 
-async function firstExisting(root: string, candidates: readonly string[]): Promise<string | undefined> {
+export async function firstExisting(root: string, candidates: readonly string[]): Promise<string | undefined> {
   for (const candidate of candidates) {
     if (await exists(join(root, candidate))) return candidate
   }

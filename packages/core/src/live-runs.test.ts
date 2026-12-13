@@ -18,7 +18,20 @@ describe("live runs (#48)", () => {
       event("/a", { kind: "round.start", run: "run-1", lane: "spec-3-x", at, round: 1, tickets: [4] }),
       event("/a", { kind: "run.finish", run: "run-1", lane: "spec-3-x", at, reason: "done" })
     ]
-    expect(liveRuns(inputs)).toEqual([{ project: "/b", run: "run-2", lane: "spec-7-x", spec: 7, since: at }])
+    expect(liveRuns(inputs)).toEqual([{ project: "/b", run: "run-2", lane: "spec-7-x", spec: 7, since: at, notify: true }])
+  })
+
+  test("a run started with Notify on or off carries the choice; one written before Notify counts as on (#54)", () => {
+    const begin = (run: string, notify?: boolean): RunsInput => ({
+      kind: "event",
+      project: "/a",
+      event: { kind: "run.start", run, lane: "spec-3-x", at, spec: 3, ...(notify === undefined ? {} : { notify }) }
+    })
+    expect(liveRuns([begin("quiet", false), begin("loud", true), begin("old")]).map((r) => [r.run, r.notify])).toEqual([
+      ["quiet", false],
+      ["loud", true],
+      ["old", true]
+    ])
   })
 
   test("the same run id in two projects are two runs", () => {

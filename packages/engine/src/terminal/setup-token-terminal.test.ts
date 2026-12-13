@@ -1,59 +1,25 @@
 import { describe, expect, it } from "vitest"
-import { eventChannel, type SaveCredentialResult } from "../shared/bridge"
-import { createSetupTokenTerminals, type Pty } from "./terminal"
+import { fakePtys } from "./pty.fake.js"
+import { createSetupTokenTerminals, type SetupTokenEvent } from "./setup-token-terminal.js"
+
+type SaveResult = { ok: true; summary: { kind: string; label: string; lastFour: string } }
 
 // The engine's capture tests cover the real output; this is enough of its shape to be found.
 const token = `sk-ant-oat01-${"Ab3_".repeat(20)}`
 const prompt = "Paste code here if prompted\r\n> "
 const success = `\r\nYour OAuth token (valid for 1 year):\r\n\r\n${token}\r\n\r\nStore this token securely.\r\n`
 
-/** Stand-in ptys, recording what was written to them and whether they were killed. */
-function fakePtys() {
-  const made: {
-    size: { cols: number; rows: number }
-    written: string[]
-    killed: boolean
-    data(s: string): void
-    exit(code: number): void
-  }[] = []
-  const spawn = (size: { cols: number; rows: number }): Pty => {
-    let onData: (s: string) => void = () => {}
-    let onExit: (e: { exitCode: number }) => void = () => {}
-    const pty = {
-      size,
-      written: [] as string[],
-      killed: false,
-      data: (s: string) => onData(s),
-      exit: (exitCode: number) => onExit({ exitCode })
-    }
-    made.push(pty)
-    return {
-      onData: (l) => {
-        onData = l
-      },
-      onExit: (l) => {
-        onExit = l
-      },
-      write: (d) => pty.written.push(d),
-      kill: () => {
-        pty.killed = true
-      }
-    }
-  }
-  return { spawn, made }
-}
-
 function setup() {
   const ptys = fakePtys()
   const stored: string[] = []
-  const sent: { project: string; channel: string; payload: unknown }[] = []
-  const terminals = createSetupTokenTerminals({
-    spawn: ptys.spawn,
-    store: async (secret): Promise<SaveCredentialResult> => {
+  const sent: { project: string; event: SetupTokenEvent<SaveResult> }[] = []
+  const terminals = createSetupTokenTerminals<SaveResult>({
+    spawn: (size) => ptys.spawn({ ...size, cwd: "/" }),
+    store: async (secret) => {
       stored.push(secret)
       return { ok: true, summary: { kind: "claude", label: "oauthToken", lastFour: secret.slice(-4) } }
     },
-    send: (project, channel, payload) => sent.push({ project, channel, payload })
+    emit: (project, event) => sent.push({ project, event })
   })
   return { ptys, stored, sent, terminals }
 }
@@ -69,12 +35,14 @@ describe("the setup-token terminal (#43)", () => {
     expect(stored).toEqual([token])
     // The secret never crosses to the window: everything shown has the token masked.
     expect(JSON.stringify(sent)).not.toContain(token.slice(10))
-    const shown = sent.filter((s) => s.channel === eventChannel("terminalOutput")).map((s) => s.payload)
+    const shown = sent.flatMap((s) => (s.event.type === "output" ? [s.event.data] : []))
     expect(shown.join("")).toContain("Store this token securely.")
     expect(sent.at(-1)).toEqual({
       project: "/a",
-      channel: eventChannel("claudeCaptured"),
-      payload: { ok: true, summary: { kind: "claude", label: "oauthToken", lastFour: token.slice(-4) } }
+      event: {
+        type: "captured",
+        result: { ok: true, summary: { kind: "claude", label: "oauthToken", lastFour: token.slice(-4) } }
+      }
     })
   })
 
@@ -84,7 +52,7 @@ describe("the setup-token terminal (#43)", () => {
     ptys.made[0]?.data(prompt)
     ptys.made[0]?.exit(1)
     expect(stored).toEqual([])
-    expect(sent.at(-1)).toEqual({ project: "/a", channel: eventChannel("terminalExit"), payload: 1 })
+    expect(sent.at(-1)).toEqual({ project: "/a", event: { type: "exit", code: 1 } })
   })
 
   it("passes keys and size to the command, and starting again replaces it", () => {
@@ -93,7 +61,7 @@ describe("the setup-token terminal (#43)", () => {
     terminals.input("/a", "code#123\r")
     terminals.start("/a", { cols: 80, rows: 24 })
     terminals.stop("/a")
-    expect(ptys.made.map((p) => ({ written: p.written, size: p.size, killed: p.killed }))).toEqual([
+    expect(ptys.made.map((p) => ({ written: p.written, size: { cols: p.options.cols, rows: p.options.rows }, killed: p.killed }))).toEqual([
       { written: ["code#123\r"], size: { cols: 80, rows: 24 }, killed: true },
       { written: [], size: { cols: 80, rows: 24 }, killed: true }
     ])

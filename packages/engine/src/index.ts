@@ -8,11 +8,14 @@ export {
   type CredentialKind,
   type CredentialSummary,
   describeProject,
+  type NewSession,
   openAppState,
   type ProjectSource,
   type ProjectSummary,
   type ProjectTabs,
   type RecentProject,
+  type SessionChange,
+  type SessionRecord,
   type StoredCredential,
   type Tab,
   type WindowRecord
@@ -38,12 +41,57 @@ export {
   type Overview,
   type OverviewSpec,
   type OverviewUpdate,
+  type RunHistory,
+  type RunSummary,
   type Started,
+  type StartOptions,
+  type TakeOver,
   type WorkerOutput
 } from "./build/engine.js"
 export { containerImages, DEFAULT_DOCKERFILE, effectiveImage, type Image, type Images } from "./build/image.js"
-export type { AgentRequest, AgentResult, ExecResult, OpenSandbox, Sandbox, SandboxSession } from "./build/sandbox.js"
+export type { AgentOutput, AgentRequest, AgentResult, ExecResult, OpenSandbox, Sandbox, SandboxSession } from "./build/sandbox.js"
 export { type SandcastleRun, type SandcastleSandboxOptions, sandcastleSandbox } from "./build/sandcastle.js"
+export type { AgentConnection, AgentEvent, AgentOptions, AgentTool, ChatAgent, SettingSource } from "./chat/agent.js"
+export type { ArtifactDecision, Chip, PermissionMode, SessionBlock, SessionEvent, TurnEnd } from "./chat/blocks.js"
+export {
+  type ArtifactView,
+  type Chat,
+  type ChatOptions,
+  type ChatTracker,
+  type ChatUpdate,
+  COMMIT_REQUEST,
+  createChat,
+  FILE_TOOLS,
+  type NewSessionRequest,
+  SCRATCH,
+  type SessionStatus,
+  type TakeOverRequest,
+  TITLE_LENGTH,
+  titleFrom
+} from "./chat/chat.js"
+export {
+  type Attachment,
+  type ChipChoices,
+  type ChipTracker,
+  chipChoices,
+  readAttachments,
+  type SlashCommand,
+  slashCommands
+} from "./chat/context.js"
+export { type ItemTracker, type ItemView, readItem, type SaveItemResult, saveItem } from "./chat/items.js"
+export { agentEvents, type QueryFn, sdkChatAgent } from "./chat/sdk-agent.js"
+export {
+  type Proposal,
+  type ProposedTicket,
+  type PublishResult,
+  publishProposal,
+  runTrackerTool,
+  type ToolAnswer,
+  type ToolsTracker,
+  TRACKER_TOOL_NAMES,
+  TRACKER_TOOLS,
+  type TrackerToolName
+} from "./chat/tracker-tools.js"
 export { captureSetupToken, maskSetupToken, maskSetupTokenOutput, watchSetupToken } from "./claude-auth/setup-token.js"
 export {
   type AgentConfig,
@@ -81,6 +129,15 @@ export {
 export { openProjectEngine, type ProjectHostOptions, serveProject } from "./host/project.js"
 export { loginShellPath } from "./host/shell-path.js"
 export { type LocalTrackerOptions, localTracker } from "./local/tracker.js"
+export {
+  collectProblems,
+  type Problem,
+  type ProblemSource,
+  type ProblemTarget,
+  type ProblemTracker,
+  type ProjectFile,
+  readProjectFile
+} from "./problems/problems.js"
 export { type Prompt, type PromptRun, renderPrompt, type UnknownPlaceholder } from "./prompts/render.js"
 export {
   applyOnboarding,
@@ -132,6 +189,23 @@ export {
   type ScanOptions,
   scanRepo
 } from "./setup/scan.js"
+export { type CommandBlock, createShellCommands, type LastCommand, plainText, type ShellCommands } from "./terminal/commands.js"
+export { SHELL_INTEGRATION, type ShellLaunch, shellLaunch, writeShellIntegration } from "./terminal/integration.js"
+export type { Pty, PtyOptions, PtySize, SpawnPty } from "./terminal/pty.js"
+export {
+  createSetupTokenTerminals,
+  type SetupTokenEvent,
+  type SetupTokenTerminals
+} from "./terminal/setup-token-terminal.js"
+export {
+  createTerminals,
+  FALLBACK_LINES,
+  type ShellOutput,
+  type ShellView,
+  type TerminalEvent,
+  type Terminals,
+  type TerminalsOptions
+} from "./terminal/terminals.js"
 export {
   type Change,
   Conflict,
@@ -139,6 +213,7 @@ export {
   type DiagnosticKind,
   Invalid,
   type Item,
+  type NewItem,
   NotFound,
   RateLimited,
   type Read,

@@ -1,13 +1,21 @@
 import { describe, expect, it } from "vitest"
-import { createHandlers, type HandlerDeps } from "../main/handlers"
+import { type ChatSessions, createHandlers, forwardChatUpdates, type HandlerDeps } from "../main/handlers"
 import {
   type BridgeHandlers,
+  type ChatUpdate,
   createBridge,
   eventChannel,
   type OverviewUpdate,
   type ProjectOverview,
   type ProjectTabs,
+  type PublishResult,
+  type RoundPlan,
+  type RunHistory,
+  type RunSummary,
   registerHandlers,
+  type SaveItemResult,
+  type SessionEvent,
+  type SessionRecord,
   type SettingsResult,
   type Started,
   sendEvent
@@ -65,7 +73,31 @@ function fakeEngine(calls: string[] = []) {
     resume: async () => {
       calls.push("resume")
     },
-    start: async (): Promise<Started> => ({ ok: true, run: "run-1" })
+    start: async (): Promise<Started> => ({ ok: true, run: "run-1" }),
+    plan: async (): Promise<RoundPlan> => ({ goes: [], waits: [], slots: { free: 2, empty: [] } }),
+    history: async (): Promise<RunHistory> => ({ events: [], blocks: [] }),
+    runs: async (): Promise<readonly RunSummary[]> => [],
+    exportRun: async () => {},
+    chipChoices: async () => ({ specs: [], adrs: [] }),
+    attachments: async () => [],
+    stopRun: async () => {},
+    stopWorker: async () => {},
+    instruct: async () => {},
+    retry: async () => {},
+    takeOver: async (_spec: number, _run: string, ticket: number) => ({
+      ticket,
+      branch: `issue-${ticket}`,
+      worktree: `/repos/app/.specwright/worktrees/takeover-${ticket}`,
+      context: "## Ticket"
+    }),
+    handBack: async () => {},
+    discardTakeOver: async () => {},
+    item: async (number: number) => ({ number, title: "Login", body: "Body\n", hash: "h1" }),
+    saveItem: async (): Promise<SaveItemResult> => ({ ok: true, hash: "h2" }),
+    trackerTool: async () => ({ text: "", isError: false }),
+    publishProposal: async (): Promise<PublishResult> => ({ ok: true, numbers: [] }),
+    problems: async () => [],
+    projectFile: async (path: string) => ({ path, content: "" })
   }
 }
 
@@ -73,7 +105,7 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
   version: "1.4.0",
   appState: { recentProjects: () => [], tabs: () => ({ tabs: [] }), saveTabs: () => {} },
   describeProject: async (path) => ({ path, name: "app", source: "unset" }),
-  windows: { open: async () => {}, openFolder: async () => {} },
+  windows: { open: async () => {}, openFolder: async () => {}, chooseFolder: async () => null, chooseSavePath: async () => null },
   setup: {
     view: async () => {
       throw new Error("no view in this test")
@@ -105,7 +137,15 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
     setClientId: () => {}
   },
   githubChanged: () => {},
-  terminals: { start: () => {}, input: () => {} },
+  setupToken: { start: () => {}, input: () => {} },
+  terminals: {
+    open: () => ({ id: "", number: 1, output: "", end: 0 }),
+    write: () => {},
+    resize: () => {},
+    close: () => {},
+    list: () => [],
+    lastOutput: () => undefined
+  },
   sandbox: {
     status: async () => ({ runtime: "docker", state: "notInstalled" }),
     start: async () => {},
@@ -113,8 +153,124 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
     build: async () => ({ ok: false, reason: "no sandbox in this test" })
   },
   agents: async () => ({ claude: true }),
+  liveRuns: () => [],
+  browser: { open: async () => {} },
+  notifications: { takeBuildToOpen: () => null },
+  chat: stubChat(),
   ...overrides
 })
+
+/** A chat that stores sessions and echoes each message as a block, telling its subscribers. */
+function stubChat(): ChatSessions & { sent: string[] } {
+  const sessions = new Map<string, SessionRecord>()
+  const events: SessionEvent[] = []
+  const listeners = new Set<(u: ChatUpdate) => void>()
+  const tell = (u: ChatUpdate) => {
+    for (const l of listeners) l(u)
+  }
+  const sent: string[] = []
+  const moves = new Map<string, string>()
+  let defaultModel = "claude-opus-5-5"
+  return {
+    sent,
+    create: ({ project }) => {
+      const session: SessionRecord = {
+        id: `s-${sessions.size + 1}`,
+        project,
+        title: "",
+        permissionMode: "default",
+        created: "t",
+        updated: "t"
+      }
+      sessions.set(session.id, session)
+      tell({ kind: "session", session })
+      return session
+    },
+    session: (id) => sessions.get(id),
+    sessions: (project) => [...sessions.values()].filter((s) => s.project === project),
+    events: (id) => events.filter((e) => e.session === id),
+    status: () => ({ working: false, queued: [] }),
+    send: async (session, text, chips = []) => {
+      sent.push(chips.length === 0 ? text : `${JSON.stringify(chips)} ${text}`)
+      const event: SessionEvent = { session, seq: events.length + 1, at: "t", block: { kind: "user", text } }
+      events.push(event)
+      tell({ kind: "event", event })
+    },
+    interrupt: async () => {},
+    commands: async () => [{ name: "to-spec", description: "Write a spec", source: "user" }],
+    rename: (id, title) => {
+      const session = { ...(sessions.get(id) as SessionRecord), title }
+      sessions.set(id, session)
+      return session
+    },
+    approve: async (session, id, answer) => {
+      sent.push(`${session} ${id} ${answer}`)
+    },
+    defaultModel: () => defaultModel,
+    setDefaultModel: (model) => {
+      defaultModel = model
+      return model
+    },
+    setModel: async (id, model) => {
+      const session = { ...(sessions.get(id) as SessionRecord), model }
+      sessions.set(id, session)
+      return session
+    },
+    setMode: async (id, permissionMode) => {
+      const session = { ...(sessions.get(id) as SessionRecord), permissionMode }
+      sessions.set(id, session)
+      return session
+    },
+    artifact: async (_session, id) => ({ id, path: "/repos/app/a.ts", before: "one\n", after: "two\n" }),
+    accept: async () => {},
+    discard: async () => {},
+    saveFile: async () => {},
+    acceptProposal: async (session, id, hash) => {
+      sent.push(`accept ${session} ${id} ${hash ?? ""}`.trim())
+      return { ok: true, numbers: [7, 8] }
+    },
+    discardProposal: async (session, id) => {
+      sent.push(`discard ${session} ${id}`)
+    },
+    startMove: (session, folder) => {
+      moves.set(folder, session)
+    },
+    pendingMove: (folder) => moves.get(folder),
+    moveClashes: async () => ["README.md"],
+    startTakeOver: ({ project, ticket, text }) => {
+      sent.push(`takeover ${ticket} ${text}`)
+      const session: SessionRecord = {
+        id: `s-${sessions.size + 1}`,
+        project,
+        title: "",
+        permissionMode: "default",
+        created: "t",
+        updated: "t",
+        takeoverTicket: ticket
+      }
+      sessions.set(session.id, session)
+      return session
+    },
+    proposeCommitMessage: async () => "Finish it (#8)",
+    endTakeOver: async (id) => {
+      const { takeoverTicket: _, ...rest } = sessions.get(id) as SessionRecord
+      sessions.set(id, rest)
+      return rest
+    },
+    move: async (id, folder, replace) => {
+      sent.push(`move ${id} ${folder} ${replace.join(",")}`)
+      const session = { ...(sessions.get(id) as SessionRecord), project: folder }
+      sessions.set(id, session)
+      tell({ kind: "session", session })
+      tell({ kind: "moved", session })
+      return session
+    },
+    subscribe: (l) => {
+      listeners.add(l)
+      return () => listeners.delete(l)
+    }
+  }
+}
 
 describe("the typed bridge", () => {
   it("carries the app version from main's handler to the renderer's call", async () => {
@@ -159,13 +315,374 @@ describe("the typed bridge", () => {
       "specwright:saveGithubClientId",
       "specwright:setupTokenStart",
       "specwright:terminalInput",
+      "specwright:shells",
+      "specwright:shellOpen",
+      "specwright:shellInput",
+      "specwright:shellResize",
+      "specwright:shellClose",
+      "specwright:shellOutput",
       "specwright:sandboxStatus",
       "specwright:startSandbox",
       "specwright:openSandboxDownload",
       "specwright:buildImage",
       "specwright:agents",
-      "specwright:start"
+      "specwright:start",
+      "specwright:chatSessions",
+      "specwright:chatSession",
+      "specwright:chatCreate",
+      "specwright:chooseFolder",
+      "specwright:chatStartMove",
+      "specwright:chatPendingMove",
+      "specwright:chatMoveClashes",
+      "specwright:chatMove",
+      "specwright:chatStartTakeOver",
+      "specwright:chatProposeCommit",
+      "specwright:chatEndTakeOver",
+      "specwright:chatSend",
+      "specwright:chatCommands",
+      "specwright:chipChoices",
+      "specwright:chatInterrupt",
+      "specwright:chatRename",
+      "specwright:chatApprove",
+      "specwright:chatSetMode",
+      "specwright:chatModel",
+      "specwright:chatSetDefaultModel",
+      "specwright:chatSetModel",
+      "specwright:chatArtifact",
+      "specwright:chatAccept",
+      "specwright:chatDiscard",
+      "specwright:chatSaveFile",
+      "specwright:chatAcceptProposal",
+      "specwright:chatDiscardProposal",
+      "specwright:problems",
+      "specwright:projectFile",
+      "specwright:item",
+      "specwright:saveItem",
+      "specwright:buildPlan",
+      "specwright:runs",
+      "specwright:runHistory",
+      "specwright:liveRuns",
+      "specwright:stopRun",
+      "specwright:stopWorker",
+      "specwright:instruct",
+      "specwright:takeOver",
+      "specwright:handBack",
+      "specwright:discardTakeOver",
+      "specwright:retry",
+      "specwright:chooseSavePath",
+      "specwright:exportRun",
+      "specwright:openPullRequest",
+      "specwright:takeBuildToOpen"
     ])
+  })
+
+  it("asks that project's engine for a lane's plan, runs and a run's history, and main for its live runs (#52)", async () => {
+    const asked: unknown[] = []
+    const at = "2026-12-13T10:00:00.000Z"
+    const history: RunHistory = {
+      events: [{ kind: "run.start", run: "r1", lane: "spec-7-x", at, spec: 7, seq: 1 }],
+      blocks: [{ kind: "text", run: "r1", at, seq: 2, ticket: 8, role: "implementer", step: "implement", text: "hi" }]
+    }
+    const summary: RunSummary = { run: "r1", start: at, merged: [], failed: [] }
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          engines: {
+            reload: () => {},
+            get: (project) => ({
+              ...fakeEngine(),
+              history: async (spec, run) => {
+                asked.push(["history", project, spec, run])
+                return history
+              },
+              runs: async (spec) => {
+                asked.push(["runs", project, spec])
+                return [summary]
+              }
+            })
+          },
+          liveRuns: () => [
+            { project: "/repos/app", run: "r1", lane: "spec-7-x", spec: 7, since: at, notify: true },
+            { project: "/repos/other", run: "r9", lane: "spec-1-y", spec: 1, since: at, notify: true }
+          ]
+        })
+      )
+    )
+
+    expect(await bridge.runHistory({ project: "/repos/app", spec: 7, run: "r1" })).toEqual(history)
+    expect(await bridge.runs({ project: "/repos/app", spec: 7 })).toEqual([summary])
+    expect((await bridge.buildPlan({ project: "/repos/app", spec: 7 })).slots.free).toBe(2)
+    expect((await bridge.liveRuns("/repos/app")).map((r) => r.run)).toEqual(["r1"])
+    expect(asked).toEqual([
+      ["history", "/repos/app", 7, "r1"],
+      ["runs", "/repos/app", 7]
+    ])
+  })
+
+  it("stops a run or a worker and sends an instruction through that project's engine (#55)", async () => {
+    const asked: unknown[] = []
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          engines: {
+            reload: () => {},
+            get: (project) => ({
+              ...fakeEngine(),
+              stopRun: async (run) => {
+                asked.push(["stopRun", project, run])
+              },
+              stopWorker: async (run, ticket) => {
+                asked.push(["stopWorker", project, run, ticket])
+              },
+              instruct: async (run, ticket, text) => {
+                asked.push(["instruct", project, run, ticket, text])
+              }
+            })
+          }
+        })
+      )
+    )
+    await bridge.stopRun({ project: "/repos/app", run: "r1" })
+    await bridge.stopWorker({ project: "/repos/app", run: "r1", ticket: 8 })
+    await bridge.instruct({ project: "/repos/app", run: "r1", ticket: 8, text: "Use the fake clock" })
+    expect(asked).toEqual([
+      ["stopRun", "/repos/app", "r1"],
+      ["stopWorker", "/repos/app", "r1", 8],
+      ["instruct", "/repos/app", "r1", 8, "Use the fake clock"]
+    ])
+  })
+
+  it("takes a ticket over, hands it back or discards it, and retries it through that project's engine and the chat (#64)", async () => {
+    const asked: unknown[] = []
+    const chat = stubChat()
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          chat,
+          engines: {
+            reload: () => {},
+            get: (project) => ({
+              ...fakeEngine(),
+              takeOver: async (spec, run, ticket) => {
+                asked.push(["takeOver", project, spec, run, ticket])
+                return { ticket, branch: `issue-${ticket}`, worktree: "/w", context: "ctx" }
+              },
+              handBack: async (ticket, message) => {
+                asked.push(["handBack", project, ticket, message])
+              },
+              discardTakeOver: async (ticket) => {
+                asked.push(["discardTakeOver", project, ticket])
+              },
+              retry: async (ticket) => {
+                asked.push(["retry", project, ticket])
+              }
+            })
+          }
+        })
+      )
+    )
+    expect(await bridge.takeOver({ project: "/repos/app", spec: 50, run: "r1", ticket: 8 })).toMatchObject({ context: "ctx" })
+    const session = await bridge.chatStartTakeOver({ project: "/repos/app", ticket: 8, label: "#8", context: "ctx", text: "Go on" })
+    expect(session.takeoverTicket).toBe(8)
+    expect(await bridge.chatProposeCommit(session.id)).toBe("Finish it (#8)")
+    await bridge.handBack({ project: "/repos/app", ticket: 8, message: "Finish it (#8)" })
+    await bridge.discardTakeOver({ project: "/repos/app", ticket: 8 })
+    expect((await bridge.chatEndTakeOver(session.id)).takeoverTicket).toBeUndefined()
+    await bridge.retry({ project: "/repos/app", ticket: 8 })
+    expect(chat.sent).toEqual(["takeover 8 Go on"])
+    expect(asked).toEqual([
+      ["takeOver", "/repos/app", 50, "r1", 8],
+      ["handBack", "/repos/app", 8, "Finish it (#8)"],
+      ["discardTakeOver", "/repos/app", 8],
+      ["retry", "/repos/app", 8]
+    ])
+  })
+
+  it("asks main's save dialog for a path and exports the run there through that project's engine (#53)", async () => {
+    const asked: unknown[] = []
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          windows: {
+            open: async () => {},
+            openFolder: async () => {},
+            chooseFolder: async () => null,
+            chooseSavePath: async (name) => {
+              asked.push(["chooseSavePath", name])
+              return "/tmp/run.log"
+            }
+          },
+          engines: {
+            reload: () => {},
+            get: (project) => ({
+              ...fakeEngine(),
+              exportRun: async (spec, run, path) => {
+                asked.push(["exportRun", project, spec, run, path])
+              }
+            })
+          }
+        })
+      )
+    )
+    const path = await bridge.chooseSavePath({ name: "r1.log" })
+    expect(path).toBe("/tmp/run.log")
+    await bridge.exportRun({ project: "/repos/app", spec: 7, run: "r1", path: "/tmp/run.log" })
+    expect(asked).toEqual([
+      ["chooseSavePath", "r1.log"],
+      ["exportRun", "/repos/app", 7, "r1", "/tmp/run.log"]
+    ])
+  })
+
+  it("opens a GitHub pull request's page in the browser, and nothing else (#55)", async () => {
+    const opened: string[] = []
+    const { bridge } = wire(createHandlers(deps({ browser: { open: async (url) => void opened.push(url) } })))
+    await bridge.openPullRequest("https://github.com/acme/shop/pull/4")
+    await expect(bridge.openPullRequest("file:///etc/passwd")).rejects.toThrow(/not a GitHub pull request/)
+    await expect(bridge.openPullRequest("https://github.com.evil.io/acme/shop/pull/4")).rejects.toThrow(/not a GitHub pull request/)
+    expect(opened).toEqual(["https://github.com/acme/shop/pull/4"])
+  })
+
+  it("holds a session's move while the folder's window opens, then moves it and tells both kinds of window (#63)", async () => {
+    const chat = stubChat()
+    const opened: string[] = []
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          chat,
+          windows: {
+            open: async (path) => void opened.push(path),
+            openFolder: async () => {},
+            chooseFolder: async () => "/repos/idea",
+            chooseSavePath: async () => null
+          }
+        })
+      )
+    )
+    const forwarded: [string | null, ChatUpdate["kind"]][] = []
+    forwardChatUpdates(chat, (project, update) => forwarded.push([project, update.kind]))
+    const session = await bridge.chatCreate({ project: null })
+    forwarded.length = 0
+
+    const folder = await bridge.chooseFolder()
+    expect(folder).toBe("/repos/idea")
+    await bridge.chatStartMove({ session: session.id, folder: "/repos/idea" })
+    expect(opened).toEqual(["/repos/idea"])
+    expect(await bridge.chatPendingMove("/repos/idea")).toBe(session.id)
+    expect(await bridge.chatPendingMove("/repos/other")).toBeNull()
+    expect(await bridge.chatMoveClashes({ session: session.id, folder: "/repos/idea" })).toEqual(["README.md"])
+    expect(await bridge.chatMove({ session: session.id, folder: "/repos/idea", replace: ["README.md"] })).toMatchObject({
+      project: "/repos/idea"
+    })
+    expect(chat.sent).toEqual([`move ${session.id} /repos/idea README.md`])
+    expect(forwarded).toEqual([
+      ["/repos/idea", "session"],
+      [null, "moved"],
+      ["/repos/idea", "moved"]
+    ])
+    expect((await bridge.chatSessions(null)).map((s) => s.session.id)).toEqual([])
+  })
+
+  it("creates a session, sends to it and reads it back, and forwards its updates to its project's window (#57)", async () => {
+    const chat = stubChat()
+    const { bridge } = wire(createHandlers(deps({ chat })))
+    const forwarded: [string | null, ChatUpdate["kind"]][] = []
+    forwardChatUpdates(chat, (project, update) => forwarded.push([project, update.kind]))
+
+    const session = await bridge.chatCreate({ project: "/repos/app" })
+    await bridge.chatSend({ session: session.id, text: "Hello" })
+    const view = await bridge.chatSession(session.id)
+
+    expect(view.events.map((e) => e.block)).toEqual([{ kind: "user", text: "Hello" }])
+    expect(view.status).toEqual({ working: false, queued: [] })
+    expect((await bridge.chatSessions("/repos/app")).map((s) => s.session.id)).toEqual([session.id])
+    expect(await bridge.chatRename({ session: session.id, title: "Greeting" })).toMatchObject({ title: "Greeting" })
+    expect(forwarded).toEqual([
+      ["/repos/app", "session"],
+      ["/repos/app", "event"]
+    ])
+    await expect(bridge.chatSession("missing")).rejects.toMatchObject({ message: "No session missing" })
+  })
+
+  it("sends a message's chips to the chat, lists its commands and asks the project's engine what can be attached (#60)", async () => {
+    const chat = stubChat()
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          chat,
+          engines: {
+            reload: () => {},
+            get: () => ({ ...fakeEngine(), chipChoices: async () => ({ specs: [], adrs: ["docs/adr/0001.md"] }) })
+          }
+        })
+      )
+    )
+    const session = await bridge.chatCreate({ project: "/repos/app" })
+
+    await bridge.chatSend({ session: session.id, text: "Read this", chips: [{ kind: "glossary" }] })
+
+    expect(chat.sent).toEqual(['[{"kind":"glossary"}] Read this'])
+    expect(await bridge.chatCommands(session.id)).toEqual([{ name: "to-spec", description: "Write a spec", source: "user" }])
+    expect(await bridge.chipChoices("/repos/app")).toEqual({ specs: [], adrs: ["docs/adr/0001.md"] })
+  })
+
+  it("asks the project's engine for its problems and for a problem's file (#67)", async () => {
+    const asked: string[] = []
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          engines: {
+            reload: () => {},
+            get: (project) => ({
+              ...fakeEngine(),
+              problems: async () => {
+                asked.push(project)
+                return [{ source: "placeholder", level: "warning", name: "STYLE", target: { kind: "file", path: ".specwright/rules.md" } }]
+              },
+              projectFile: async (path: string) => ({ path, content: `${project}:${path}` })
+            })
+          }
+        })
+      )
+    )
+
+    expect(await bridge.problems("/repos/app")).toEqual([
+      { source: "placeholder", level: "warning", name: "STYLE", target: { kind: "file", path: ".specwright/rules.md" } }
+    ])
+    expect(asked).toEqual(["/repos/app"])
+    expect(await bridge.projectFile({ project: "/repos/app", path: ".specwright/rules.md" })).toEqual({
+      path: ".specwright/rules.md",
+      content: "/repos/app:.specwright/rules.md"
+    })
+  })
+
+  it("answers a session's approval card and changes its permission mode through the chat (#58)", async () => {
+    const chat = stubChat()
+    const { bridge } = wire(createHandlers(deps({ chat })))
+    const session = await bridge.chatCreate({ project: "/repos/app" })
+
+    await bridge.chatApprove({ session: session.id, id: "t1", answer: "session" })
+
+    expect(chat.sent).toEqual([`${session.id} t1 session`])
+    expect(await bridge.chatSetMode({ session: session.id, mode: "plan" })).toMatchObject({ permissionMode: "plan" })
+  })
+
+  it("reads and chooses the model for new sessions, and changes a session's own model, through the chat (#59)", async () => {
+    const chat = stubChat()
+    const { bridge } = wire(createHandlers(deps({ chat })))
+    const session = await bridge.chatCreate({ project: "/repos/app" })
+
+    expect(await bridge.chatModel()).toBe("claude-opus-5-5")
+    expect(await bridge.chatSetDefaultModel("claude-haiku-5-5")).toBe("claude-haiku-5-5")
+    expect(await bridge.chatModel()).toBe("claude-haiku-5-5")
+    expect(await bridge.chatSetModel({ session: session.id, model: "claude-sonnet-5-5" })).toMatchObject({ model: "claude-sonnet-5-5" })
+  })
+
+  it("publishes or discards a proposal card through the chat, giving back what publishing made (#62)", async () => {
+    const chat = stubChat()
+    const { bridge } = wire(createHandlers(deps({ chat })))
+    expect(await bridge.chatAcceptProposal({ session: "s-1", id: "p1", hash: "h2" })).toEqual({ ok: true, numbers: [7, 8] })
+    await bridge.chatDiscardProposal({ session: "s-1", id: "p2" })
+    expect(chat.sent).toEqual(["accept s-1 p1 h2", "discard s-1 p2"])
   })
 
   it("reads and saves a project's tabs in app state, under that project (#47)", async () => {
@@ -200,7 +717,9 @@ describe("the typed bridge", () => {
             open: async (path) => {
               opened.push(path)
             },
-            openFolder: async () => {}
+            openFolder: async () => {},
+            chooseFolder: async () => null,
+            chooseSavePath: async () => null
           }
         })
       )
@@ -296,6 +815,10 @@ describe("the typed bridge", () => {
     expect(await bridge.start({ project: "/repos/app", spec: 7 })).toEqual({ ok: true, run: "spec-7-run-1" })
     expect(reads).toBe(1)
     expect(handed).toEqual([{ spec: 7, credentials: { claude: "sk-ant-oat01-second2222" } }])
+
+    // The dialog's "Notify me" choice goes with the run (#54).
+    await bridge.start({ project: "/repos/app", spec: 7, notify: false })
+    expect(handed[1]).toEqual({ spec: 7, credentials: { claude: "sk-ant-oat01-second2222" }, notify: false })
   })
 
   it("hands the terminal's start, keys and size to that project's terminal, and says whether claude is installed (#43)", async () => {
@@ -303,7 +826,7 @@ describe("the typed bridge", () => {
     const { bridge } = wire(
       createHandlers(
         deps({
-          terminals: {
+          setupToken: {
             start: (project, size) => calls.push(["start", project, size]),
             input: (project, data) => calls.push(["input", project, data])
           },

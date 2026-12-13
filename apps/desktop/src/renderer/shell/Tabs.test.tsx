@@ -1,9 +1,10 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { QueryClient } from "@tanstack/react-query"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 import type { ProjectTabs } from "../../shared/bridge"
 import { BridgeProvider } from "../bridge/BridgeProvider"
 import { createFakeBridge, type FakeBridgeImpl } from "../bridge/fakeBridge"
+import { ProjectData } from "../data/ProjectData"
 import { ProjectWindow } from "../projects/ProjectWindow"
 import type { ScreenDefinition } from "../screens/registry"
 
@@ -13,7 +14,10 @@ const screens: ScreenDefinition[] = [
   { id: "chat", label: "screen.chat", icon: Icon, component: () => <p>Chat body</p> }
 ]
 
+let queryClient: QueryClient
+
 function renderWindow(saved: ProjectTabs, overrides: FakeBridgeImpl = {}) {
+  queryClient = new QueryClient()
   const saves: ProjectTabs[] = []
   const bridge = createFakeBridge({
     projectInfo: async (path) => ({ path, name: "shop", source: "github" }),
@@ -34,12 +38,12 @@ function renderWindow(saved: ProjectTabs, overrides: FakeBridgeImpl = {}) {
   })
   render(
     <BridgeProvider bridge={bridge}>
-      <QueryClientProvider client={new QueryClient()}>
+      <ProjectData project="/work/shop" client={queryClient}>
         <ProjectWindow project="/work/shop" screens={screens} />
-      </QueryClientProvider>
+      </ProjectData>
     </BridgeProvider>
   )
-  return { saves }
+  return { saves, bridge }
 }
 
 const tabsNav = () => screen.getByRole("navigation", { name: "Tabs" })
@@ -126,6 +130,24 @@ describe("Tabs", () => {
     expect(await within(tabsNav()).findByRole("tab", { name: "#12 Ticket graph, Closed" })).toBeTruthy()
   })
 
+  it("shows a session's tab with its title and whether it is working, on the Chat screen (#57)", async () => {
+    const session = { id: "s-1", project: "/work/shop", title: "Fix login", permissionMode: "default", created: "t", updated: "t" } as const
+    let working = true
+    renderWindow(
+      { tabs: [{ kind: "session", ref: "s-1" }], active: { kind: "session", ref: "s-1" } },
+      { chatSessions: async () => [{ session, status: { working, queued: [] } }] }
+    )
+
+    expect(
+      await within(await screen.findByRole("navigation", { name: "Tabs" })).findByRole("tab", { name: "Fix login, Working" })
+    ).toBeTruthy()
+    expect(screen.getByText("Chat body")).toBeTruthy()
+
+    working = false
+    void queryClient.invalidateQueries({ queryKey: ["chatSessions"] })
+    expect(await within(tabsNav()).findByRole("tab", { name: "Fix login, Idle" })).toBeTruthy()
+  })
+
   it("ignores saved tabs that arrive after the user changed the tabs", async () => {
     let release: (saved: ProjectTabs) => void = () => undefined
     const { saves } = renderWindow({ tabs: [] }, { tabs: () => new Promise<ProjectTabs>((resolve) => (release = resolve)) })
@@ -143,5 +165,20 @@ describe("Tabs", () => {
     await new Promise((r) => setTimeout(r, 20))
     expect(within(tabsNav()).getByRole("tab", { name: "#35 Desktop shell, Open" })).toBeTruthy()
     expect(within(tabsNav()).queryByRole("tab", { name: "#12 Ticket graph, Closed" })).toBeNull()
+  })
+
+  it("labels a run tab Build #N, with a dot while its lane has a live run and none after its run.finish (#52)", async () => {
+    const at = "2026-12-13T10:00:00.000Z"
+    const lane = "spec-35-desktop-shell"
+    const { bridge } = renderWindow(
+      { tabs: [{ kind: "run", ref: "35" }] },
+      { liveRuns: async () => [{ project: "/work/shop", run: "r1", lane, spec: 35, since: at, notify: true }], runs: async () => [] }
+    )
+    expect(
+      await within(await screen.findByRole("navigation", { name: "Tabs" })).findByRole("tab", { name: "Build #35, Run live" })
+    ).toBeTruthy()
+
+    bridge.emit("runEvent", { kind: "run.finish", run: "r1", lane, at, seq: 9, reason: "done" })
+    expect(await within(tabsNav()).findByRole("tab", { name: "Build #35, No run live" })).toBeTruthy()
   })
 })

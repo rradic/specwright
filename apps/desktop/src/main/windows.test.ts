@@ -13,19 +13,21 @@ function fakeFactory() {
     bounds: Bounds | undefined
     events: WindowEvents
     focused: number
+    hasFocus: boolean
     closed: boolean
     sent: [string, unknown][]
   }[] = []
   const welcome: { closed: boolean; events: WindowEvents }[] = []
   const factory: WindowFactory = {
     project: (path, bounds, events) => {
-      const w = { path, bounds, events, focused: 0, closed: false, sent: [] as [string, unknown][] }
+      const w = { path, bounds, events, focused: 0, hasFocus: false, closed: false, sent: [] as [string, unknown][] }
       project.push(w)
       return {
         send: (ipcName, payload) => {
           w.sent.push([ipcName, payload])
         },
         bounds: () => bounds ?? { x: 0, y: 0, width: 1440, height: 900 },
+        focused: () => w.hasFocus,
         focus: () => {
           w.focused++
         },
@@ -41,6 +43,7 @@ function fakeFactory() {
       return {
         send: () => {},
         bounds: () => ({ x: 0, y: 0, width: 960, height: 600 }),
+        focused: () => false,
         focus: () => {},
         close: () => {
           w.closed = true
@@ -99,6 +102,28 @@ describe("project windows", () => {
     expect(fake.project.map((w) => w.path)).toEqual([join(dir, "a")])
     expect(fake.project[0]?.focused).toBe(1)
     expect(state.recentProjects().map((p) => [p.name, p.source])).toEqual([["a", "unset"]])
+  })
+
+  it("tells whether a project's window is focused, open but not focused, or closed, for notifications (#56)", async () => {
+    const fake = fakeFactory()
+    const windows = createProjectWindows({
+      appState: state,
+      describeProject,
+      factory: fake.factory,
+      engines: noEngines,
+      terminals: noTerminals
+    })
+    const a = join(dir, "a")
+    expect(windows.state(a)).toBe("closed")
+
+    await windows.open(a)
+    expect(windows.state(a)).toBe("blurred")
+    const w = fake.project[0]
+    if (w) w.hasFocus = true
+    expect(windows.state(a)).toBe("focused")
+
+    w?.events.closed()
+    expect(windows.state(a)).toBe("closed")
   })
 
   it("shows Welcome on a first launch and closes it once a project opens", async () => {

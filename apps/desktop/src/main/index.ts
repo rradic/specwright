@@ -8,8 +8,11 @@ import {
   type Cipher,
   type CommandRunner,
   connectEngine,
+  createChat,
   createGitHubAuth,
   createInitialCommit,
+  createSetupTokenTerminals,
+  createTerminals,
   describeProject,
   type Endpoint,
   gitPrerequisites,
@@ -21,24 +24,44 @@ import {
   onboardingView,
   onPath,
   openAppState,
+  type Pty,
+  type PtySize,
   projectSandboxStatus,
   projectSettingsView,
   readCredential,
   readCredentials,
   SANDBOX_DOWNLOAD,
+  SHELL_INTEGRATION,
+  type SpawnPty,
   saveProjectSettings,
+  sdkChatAgent,
   setGitIdentity,
+  shellLaunch,
   startSandbox,
-  storeClaudeCredential
+  storeClaudeCredential,
+  writeShellIntegration
 } from "@specwright/engine"
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, shell, Tray, utilityProcess } from "electron"
-import { spawn as spawnPty } from "node-pty"
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  ipcMain,
+  Menu,
+  Notification,
+  nativeImage,
+  safeStorage,
+  shell,
+  Tray,
+  utilityProcess
+} from "electron"
+import { type IPty, spawn as spawnPty } from "node-pty"
 import { toEngineArgs, toEngineEnv } from "../engine/args"
-import { eventChannel, registerHandlers } from "../shared/bridge"
+import { eventChannel, type RunNotification, registerHandlers, type ShellEvent } from "../shared/bridge"
 import { createProjectEngines, type EngineProcess } from "./engines"
-import { createHandlers } from "./handlers"
+import { createHandlers, forwardChatUpdates } from "./handlers"
+import { createRunNotifier } from "./notifications"
 import { createQuitGuard, quitDialog } from "./quit"
-import { createSetupTokenTerminals, type Pty } from "./terminal"
 import { trayMenu } from "./tray"
 import { createProjectWindows, type WindowEvents, type WindowHandle } from "./windows"
 
@@ -122,6 +145,22 @@ function createRunsTray(open: (project: string) => void, quit: () => void) {
   }
 }
 
+/** OS notifications shown and not yet clicked or closed: held so a collected one keeps its click handler. */
+const shownNotifications = new Set<Notification>()
+
+/** Shows a run's notification through the OS (#56); `onClick` runs when it is clicked. */
+function showOsNotification({ title, body }: RunNotification, onClick: () => Promise<void>): void {
+  if (!Notification.isSupported()) return
+  const notification = new Notification({ title, body })
+  shownNotifications.add(notification)
+  notification.on("click", () => {
+    shownNotifications.delete(notification)
+    void onClick()
+  })
+  notification.on("close", () => shownNotifications.delete(notification))
+  notification.show()
+}
+
 /** Runs a command on the login shell's PATH, as `gh auth token`; a missing command rejects with `ENOENT`. */
 const runCommand: CommandRunner = (command, args) =>
   new Promise((resolve, reject) => {
@@ -134,22 +173,32 @@ const runCommand: CommandRunner = (command, args) =>
 /** The user's login shell: it runs `claude setup-token` and gives the PATH `claude` and `gh` are found on. */
 const SHELL = process.env.SHELL || "/bin/zsh"
 
-/** `claude setup-token` in a pty, through the login shell so its PATH and a missing `claude` read as in Terminal. */
-function spawnSetupToken(size: { cols: number; rows: number }): Pty {
-  const pty = spawnPty(SHELL, ["-ilc", "claude setup-token"], {
-    name: "xterm-256color",
-    cols: size.cols,
-    rows: size.rows,
-    cwd: homedir(),
-    env: process.env
-  })
+/** Adapts a node-pty process to the engine's `Pty` port. */
+function toPty(pty: IPty): Pty {
   return {
     onData: (listener) => void pty.onData(listener),
     onExit: (listener) => void pty.onExit(listener),
     write: (data) => pty.write(data),
+    resize: ({ cols, rows }) => pty.resize(cols, rows),
     kill: () => pty.kill()
   }
 }
+
+/** `claude setup-token` in a pty, through the login shell so its PATH and a missing `claude` read as in Terminal. */
+const spawnSetupToken = ({ cols, rows }: PtySize): Pty =>
+  toPty(spawnPty(SHELL, ["-ilc", "claude setup-token"], { name: "xterm-256color", cols, rows, cwd: homedir(), env: process.env }))
+
+/**
+ * A shell of the terminal panel (#65): the user's login shell in a pty, started in the project's
+ * root, with shell integration on zsh and bash (#66) when its scripts were written (`integration`).
+ */
+const spawnShell =
+  (integration: string | undefined): SpawnPty =>
+  ({ cwd, cols, rows }) => {
+    const launch = shellLaunch(SHELL, integration, process.env.ZDOTDIR)
+    const env = { ...process.env, ...launch.env }
+    return toPty(spawnPty(launch.file, [...launch.args], { name: "xterm-256color", cols, rows, cwd, env }))
+  }
 
 /** The OS keychain (`safeStorage`) seals and opens credentials; nothing is stored when it is unavailable. */
 const keychain: Cipher = {
@@ -202,6 +251,7 @@ function browserWindow(
       if (!window.isDestroyed()) window.webContents.send(ipcName, payload)
     },
     bounds: () => window.getBounds(),
+    focused: () => !window.isDestroyed() && window.isFocused(),
     focus: () => {
       if (window.isMinimized()) window.restore()
       window.focus()
@@ -235,23 +285,73 @@ void app.whenReady().then(async () => {
     onUnauthorized: () => {
       if (github.unauthorized()) tellWindows()
     },
-    onRuns: showRuns
+    onRuns: showRuns,
+    // The Build screen follows these after reading the run's history (#52); a closed window gets nothing.
+    onRunEvent: (project, event, run) => {
+      windows.send(project, eventChannel("runEvent"), event)
+      notifier.notify(project, event, run)
+    },
+    onOutput: (project, block) => windows.send(project, eventChannel("workerOutput"), block)
   })
-  const terminals = createSetupTokenTerminals({
+  // The engine raises no notification (#19): main maps run events to them, for runs started with Notify on (#56).
+  const notifier = createRunNotifier({
+    window: (project) => windows.state(project),
+    toast: (notification) => windows.send(notification.project, eventChannel("runNotification"), notification),
+    show: showOsNotification,
+    open: (project) => windows.open(project),
+    openBuild: (project, spec) => windows.send(project, eventChannel("openBuild"), spec)
+  })
+  const setupToken = createSetupTokenTerminals({
     spawn: spawnSetupToken,
     store: (token) => storeClaudeCredential(appState, keychain, token),
-    send: (path, ipcName, payload) => windows.send(path, ipcName, payload)
+    emit: (path, event) => {
+      if (event.type === "output") windows.send(path, eventChannel("terminalOutput"), event.data)
+      else if (event.type === "captured") windows.send(path, eventChannel("claudeCaptured"), event.result)
+      else windows.send(path, eventChannel("terminalExit"), event.code)
+    }
+  })
+  // Without the scripts, shells start plain: no blocks, ⌘I takes the last lines.
+  const integration = await writeShellIntegration(SHELL_INTEGRATION).then(
+    () => SHELL_INTEGRATION,
+    () => undefined
+  )
+  const terminals = createTerminals({
+    spawn: spawnShell(integration),
+    // Typed as the bridge's `ShellEvent`: the engine's `TerminalEvent` must stay assignable to it.
+    emit: (project, event: ShellEvent) => windows.send(project, eventChannel("shellEvent"), event)
   })
   const windows = createProjectWindows({
     appState,
     describeProject,
     engines,
-    terminals,
+    // A closed window ends its setup-token command and its shells; shells are never restored (#65).
+    terminals: {
+      stop: (project) => {
+        setupToken.stop(project)
+        terminals.closeAll(project)
+      }
+    },
     factory: {
       project: (path, bounds, events) => browserWindow(bounds ?? { width: 1440, height: 900 }, { project: path }, events),
       welcome: (events) => browserWindow({ width: 960, height: 640 }, {}, events)
     }
   })
+
+  // Chat runs here, not in a project's engine, because a session can exist without a project (spec #50).
+  // A chip is read in its project's engine, where the tracker is, when its message is sent (#60).
+  const chat = createChat({
+    agent: sdkChatAgent(),
+    state: appState,
+    attach: async (project, chips) => [...(await engines.get(project).attachments(chips))],
+    // The tracker tools run in the project's engine too, where its tracker is (ADR 0007, #62).
+    tracker: (project) => ({
+      trackerTool: (name, input) => engines.get(project).trackerTool(name, input),
+      publishProposal: (proposal, hash) => engines.get(project).publishProposal(proposal, hash)
+    })
+  })
+  forwardChatUpdates(chat, (project, update) =>
+    project === null ? windows.broadcast(eventChannel("chatUpdated"), update) : windows.send(project, eventChannel("chatUpdated"), update)
+  )
 
   registerHandlers(
     createHandlers({
@@ -299,6 +399,7 @@ void app.whenReady().then(async () => {
         tellWindows()
       },
       engines,
+      setupToken,
       terminals,
       sandbox: {
         status: (project, answers) => projectSandboxStatus(project, answers, runCommand),
@@ -308,12 +409,24 @@ void app.whenReady().then(async () => {
           buildProjectImage(project, answers, (chunk) => windows.send(project, eventChannel("imageOutput"), chunk))
       },
       agents: async () => ({ claude: await onPath("claude") }),
+      liveRuns: () => engines.live(),
+      browser: { open: (url) => shell.openExternal(url) },
+      notifications: notifier,
+      chat,
       windows: {
         open: (path) => windows.open(path),
         openFolder: async () => {
           const chosen = await dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"] })
           const path = chosen.filePaths[0]
           if (!chosen.canceled && path !== undefined) await windows.open(path)
+        },
+        chooseFolder: async () => {
+          const chosen = await dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"] })
+          return chosen.canceled ? null : (chosen.filePaths[0] ?? null)
+        },
+        chooseSavePath: async (name) => {
+          const chosen = await dialog.showSaveDialog({ defaultPath: join(app.getPath("downloads"), name) })
+          return chosen.canceled || chosen.filePath === "" ? null : chosen.filePath
         }
       }
     }),
@@ -337,7 +450,10 @@ void app.whenReady().then(async () => {
     if (quitGuard.mayQuit()) windows.quitting()
     else event.preventDefault()
   })
-  app.on("will-quit", () => appState.close())
+  app.on("will-quit", () => {
+    chat.close()
+    appState.close()
+  })
   app.on("activate", () => {
     if (!windows.any()) windows.welcome()
   })

@@ -3,7 +3,11 @@
  * makes the git worktree on the host; a sandbox opens over it, so the real one (over
  * `@ai-hero/sandcastle`, docker or podman) bind-mounts it and the fake one runs on the host in it.
  */
+import type { OutputBody } from "@specwright/core"
 import type { AgentConfig, AgentRole } from "../config.js"
+
+/** One piece of an agent's stream: its text, a tool call, or a tool's result (#51). */
+export type AgentOutput = Exclude<OutputBody, { readonly kind: "gate-output" }>
 
 export interface ExecResult {
   readonly exitCode: number
@@ -28,8 +32,8 @@ export interface AgentRequest {
   readonly prompt: string
   /** Strings the agent ends on; the first one its output holds is the result's `signal`. */
   readonly signals: readonly string[]
-  /** Each chunk of the agent's output, as it streams. */
-  readonly onOutput: (chunk: string) => void
+  /** Each piece of the agent's output, as it streams. */
+  readonly onOutput: (output: AgentOutput) => void
   /** Continues this earlier session of the agent (its `AgentResult.session`) with `prompt` as the next message. */
   readonly resume?: string
   /** Kills the agent when aborted: the call rejects with the signal's reason. */

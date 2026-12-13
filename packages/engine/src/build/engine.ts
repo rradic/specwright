@@ -1,8 +1,8 @@
 /**
  * The build engine (spec #19), ported from `.sandcastle/main.ts` onto core's frontier, priority and
  * round plan and onto the `Tracker` interface. A library: the host calls `plan`, `start` and
- * `subscribe`; run events go to subscribers and `events.jsonl`, each worker's output to its own
- * stream and `<ticket>-<role>.log`.
+ * `subscribe`; run events go to subscribers and `events.jsonl`, each worker's output as blocks to
+ * its own stream and `<ticket>-<role>.jsonl`, all numbered by one `seq` per run (#51).
  *
  * A run plays rounds (#27): each builds the round plan's tickets side by side, each worker on its own
  * `issue-<n>`, while every write to the lane (merge, gate, revert, close, comment) goes one at a time.
@@ -39,6 +39,8 @@ import {
   type LaneCommit,
   loopPart,
   needsFix,
+  type OutputBlock,
+  type OutputBody,
   ownedByOther,
   parseReview,
   planRound,
@@ -50,11 +52,16 @@ import {
   unverifiedNotes,
   withLoopPart
 } from "@specwright/core"
-import { type AgentRole, NO_GATES, type ProjectConfig } from "../config.js"
+import type { Chip } from "../chat/blocks.js"
+import { type Attachment, type ChipChoices, chipChoices, readAttachments } from "../chat/context.js"
+import { type ItemView, readItem, type SaveItemResult, saveItem } from "../chat/items.js"
+import { type Proposal, type PublishResult, publishProposal, runTrackerTool, type ToolAnswer } from "../chat/tracker-tools.js"
+import { NO_GATES, type ProjectConfig } from "../config.js"
 import { githubPulls, type PullRequests } from "../github/pulls.js"
 import { findLane, lanesOf } from "../local/lane.js"
+import { collectProblems, type Problem, type ProjectFile, readProjectFile } from "../problems/problems.js"
 import { renderPrompt } from "../prompts/render.js"
-import { Invalid, NotFound, type SpecSummary, type Tracker } from "../tracker.js"
+import { Invalid, NotFound, RateLimited, type SpecSummary, type Tracker } from "../tracker.js"
 import { readDecisions, updateDecisions } from "./decisions.js"
 import { addWorktree, commitWip, conflictBranch, Git, gitIdentity, isAncestor, laneName, removeWorktree, unmergedFiles } from "./git.js"
 import { buildEffectiveImage, effectiveImage, type ImageBuilt, type Images } from "./image.js"
@@ -63,17 +70,26 @@ import { fetchBranch, githubRemote, push, pushWithLease, type Remote, remoteHead
 import {
   acquireLock,
   closeDeadLog,
+  exportText,
+  findRunDir,
   ignoreRunFiles,
   lastMerges,
+  listRuns,
   liveLock,
   mergedCommits,
+  type OutputSource,
+  type RunHistory,
   type RunLock,
   RunLog,
+  type RunSummary,
+  readBlocks,
+  readHistory,
   releaseLock,
   runIdOf,
   specLogDir
 } from "./run-log.js"
 import type { Sandbox, SandboxSession } from "./sandbox.js"
+import { discardTakeOver, handBack, openTakeOver, TAKEN_OVER, type TakeOver, takenOver, takeOverContext } from "./takeover.js"
 
 /** What the host hands in on `start`; the engine never reads the keychain or the environment. */
 export interface Credentials {
@@ -81,16 +97,10 @@ export interface Credentials {
   readonly github?: string
 }
 
-/** One chunk of a worker's agent or gate output: never a `RunEvent`, never in `events.jsonl`. */
-export interface WorkerOutput {
-  readonly run: string
-  /** Absent for output no ticket owns: the preflight and lane-end gates and the lane-end fix pass. */
-  readonly ticket?: number
-  readonly role: AgentRole | "gate"
-  readonly chunk: string
-}
+/** One block of a worker's agent or gate output (GLOSSARY: Worker output): never a `RunEvent`, never in `events.jsonl`. */
+export type WorkerOutput = OutputBlock
 
-export type { ImageBuilt }
+export type { ImageBuilt, RunHistory, RunSummary, TakeOver }
 
 export type Started = { readonly ok: true; readonly run: string } | { readonly ok: false; readonly reason: string }
 
@@ -111,11 +121,17 @@ export type OverviewUpdate =
   | { readonly ok: true; readonly overview: Overview }
   | { readonly ok: false; readonly reason: string; readonly tag?: string }
 
+/** How a run starts: the credentials it builds with, and whether it may notify (#54; on unless `false`). */
+export interface StartOptions {
+  readonly credentials: Credentials
+  readonly notify?: boolean
+}
+
 export interface Engine {
   /** The dry-run: the next round's plan for the spec. Writes nothing. */
   plan(spec: number): Promise<RoundPlan>
   /** Starts a run on the spec's lane and returns its id, or refuses with a reason and touches nothing. */
-  start(spec: number, options: { readonly credentials: Credentials }): Promise<Started>
+  start(spec: number, options: StartOptions): Promise<Started>
   /** Puts a ticket a live run failed back in that run's frontier; it continues from its branch. Without a live run, the next `start` does that anyway. */
   retry(ticket: number): Promise<void>
   /** Deletes the ticket's `issue-<n>`, so the next build cuts it fresh from the lane tip; refuses while a worker builds it. */
@@ -124,6 +140,16 @@ export interface Engine {
   stopRun(run: string): Promise<void>
   /** Stops one worker at once, its work kept as WIP on `issue-<n>` and its ticket released and failed; the run goes on. Nothing when no worker builds the ticket. */
   stopWorker(run: string, ticket: number): Promise<void>
+  /**
+   * "Take over in chat" (#64): stops the ticket's worker as `stopWorker` does, its ticket failed as
+   * "taken over", then opens `issue-<n>` in the take-over worktree on the host, with the session's
+   * first context. The ticket waits in the frontier while that worktree exists.
+   */
+  takeOver(spec: number, run: string, ticket: number): Promise<TakeOver>
+  /** Commits the take-over's changes on `issue-<n>` with `message`, then removes its worktree; Retry takes it from there. */
+  handBack(ticket: number, message: string): Promise<void>
+  /** Removes the take-over worktree and its uncommitted changes, leaving `issue-<n>` as it was. */
+  discardTakeOver(ticket: number): Promise<void>
   /**
    * Queues an instruction for the ticket's worker, delivered at its next step boundary: the
    * implementer's session is resumed with it before the merge, or a fix pass gets it as a finding.
@@ -141,8 +167,34 @@ export interface Engine {
   closeDecision(spec: number, id: number, answer: string): Promise<Decision>
   subscribe(onEvent: (event: RunEvent) => void): () => void
   subscribeOutput(onOutput: (output: WorkerOutput) => void): () => void
+  /**
+   * The run's events and output blocks written so far, read from its log folder (#51). A screen
+   * subscribes, calls this, then skips every live event or block whose `seq` it already has.
+   * `NotFound` when the spec's lane has no such run (run ids are only unique within a lane).
+   */
+  history(spec: number, run: string): Promise<RunHistory>
+  /** The spec's lane's runs, newest first, read from their log folders (#51). */
+  runs(spec: number): Promise<readonly RunSummary[]>
+  /** Writes the run's events and output blocks, in `seq` order, as one text file at `path` (#51). `NotFound` when the spec's lane has no such run (run ids are only unique within a lane). */
+  exportRun(spec: number, run: string, path: string): Promise<void>
   /** The project's source, base and specs, read from the tracker now. */
   overview(): Promise<Overview>
+  /** The chips a chat message can carry: every spec with its tickets, the ADRs and the glossary (#60). */
+  chipChoices(): Promise<ChipChoices>
+  /** Each chip's content read now from the tracker or the project's files, for a chat message being sent (#60). */
+  attachments(chips: readonly Chip[]): Promise<Attachment[]>
+  /** A spec or ticket for the artifact panel, with the hash its source took (#61). */
+  item(number: number): Promise<ItemView>
+  /** Saves the panel's edit of a spec or ticket through the tracker, refused as a value when it changed since `hash` (#61). */
+  saveItem(number: number, body: string, hash: string): Promise<SaveItemResult>
+  /** The Problems tab's list (#67): tracker diagnostics, Touches warnings, unfilled placeholders and each lane's red gate. */
+  problems(): Promise<Problem[]>
+  /** A project file for the artifact panel (#67), `path` relative to the root; `Invalid` outside the project. */
+  projectFile(path: string): Promise<ProjectFile>
+  /** Runs one of the chat agent's tracker tools over the tracker (ADR 0007, #62); a proposal in the answer is not published. */
+  trackerTool(name: string, input: unknown): Promise<ToolAnswer>
+  /** Publishes a proposal the human accepted through the tracker; an edit against `hash` when given (Overwrite). */
+  publishProposal(proposal: Proposal, hash?: string): Promise<PublishResult>
   /**
    * Watches the tracker while anyone is subscribed: each change it reports (a file edited, an issue
    * updated on GitHub) reaches subscribers as the overview read again, in the order they were read.
@@ -241,11 +293,23 @@ export function createEngine(options: EngineOptions): Engine {
   const live = new Map<string, Run>()
 
   const planFor = async (spec: number, skip: ReadonlySet<number>) => {
-    const [{ value: tickets }, done, me] = await Promise.all([tracker.tickets(spec), tracker.done(spec), tracker.me()])
+    const [{ value: tickets }, done, me, taken] = await Promise.all([
+      tracker.tickets(spec),
+      tracker.done(spec),
+      tracker.me(),
+      takenOver(root)
+    ])
     // Another's ticket waits as `owned`; an unowned one is claimed when its worker starts.
-    const { ready, waiting } = frontier({ tickets, done, me, skip })
+    const { ready, waiting } = frontier({ tickets, done, me, skip, takenOver: taken })
     const plan = planRound({ ready, priorities: prioritize(tickets), maxParallel: config.build.maxParallel })
     return { plan, waiting }
+  }
+
+  /** A spec's tickets as its live run, else its latest run, leaves them. */
+  const runState = async (spec: number) => {
+    for (const r of live.values()) if (r.spec === spec) return { inProgress: new Set(r.workers.keys()), failed: new Set(r.failed) }
+    const [latest] = await listRuns(root, spec)
+    return { inProgress: new Set<number>(), failed: new Set(latest?.failed ?? []) }
   }
 
   const running = (spec: number, lock: RunLock) => `A run is already running on spec #${spec}'s lane (run ${lock.runId}, pid ${lock.pid}).`
@@ -276,7 +340,7 @@ export function createEngine(options: EngineOptions): Engine {
     return { claude: credentials.claude, env: identity.env, title: specItem.ticket.title, image: tag }
   }
 
-  const start: Engine["start"] = async (spec, { credentials }) => {
+  const start: Engine["start"] = async (spec, { credentials, notify = true }) => {
     let lane: string
     let go: Go
     let took: RunLock | undefined
@@ -307,14 +371,14 @@ export function createEngine(options: EngineOptions): Engine {
       await releaseLock(root, spec, run).catch(() => undefined)
       return { ok: false, reason: why(e) }
     }
+    // Written before it is sent, so a `history` read never misses what a subscriber already got.
     const emit = (event: RunEvent) => {
-      log.event(event)
-      for (const listener of eventListeners) listener(event)
+      const numbered = log.event(event)
+      for (const listener of eventListeners) listener(numbered)
     }
-    const output = (ticket: number | undefined, role: WorkerOutput["role"]) => (chunk: string) => {
-      log.output(ticket, role, chunk)
-      const o: WorkerOutput = ticket === undefined ? { run, role, chunk } : { run, ticket, role, chunk }
-      for (const listener of outputListeners) listener(o)
+    const output = (source: OutputSource) => (body: OutputBody) => {
+      const block = log.output(run, clock().toISOString(), source, body)
+      for (const listener of outputListeners) listener(block)
     }
     // `play` settles its own failures; a throw out of its cleanup must not become an unhandled rejection.
     let tail: Promise<unknown> = Promise.resolve()
@@ -338,6 +402,7 @@ export function createEngine(options: EngineOptions): Engine {
         : undefined
     const r: Run = {
       spec,
+      notify,
       logDir: log.dir,
       pulls,
       lane,
@@ -361,14 +426,19 @@ export function createEngine(options: EngineOptions): Engine {
 
   interface Run {
     readonly spec: number
+    /** The starter's "Notify me" choice, written on `run.start` (#54). */
+    readonly notify: boolean
     /** The run's log folder, where `pr-body.md` goes with `pr: none`. */
     readonly logDir: string
     /** The lane's draft PR on GitHub, with `pr: github`. */
     readonly pulls: PullRequests | undefined
+    /** The lane's PR on GitHub once this run found or opened it; `run.finish` links it (#55). */
+    pr?: string
     readonly lane: string
     readonly run: string
     readonly emit: (event: RunEvent) => void
-    readonly output: (ticket: number | undefined, role: WorkerOutput["role"]) => (chunk: string) => void
+    /** Writes and sends one block of worker output from `source`. */
+    readonly output: (source: OutputSource) => (body: OutputBody) => void
     readonly env: Readonly<Record<string, string>>
     readonly claude: string
     /** Tickets failed this run: never dispatched again in it, unless retried. */
@@ -392,10 +462,23 @@ export function createEngine(options: EngineOptions): Engine {
     readonly signal: AbortSignal
     /** Instructions not yet delivered, oldest first. */
     readonly instructions: string[]
+    /** Resolves once the worker has failed or merged and cleaned up its worktree. */
+    readonly settled: Promise<void>
+    /** Set once the worker failed its ticket as "taken over": `takeOver` opens a session only then. */
+    takenOver: boolean
+  }
+
+  /** The log folder of `run` on the spec's lane; `NotFound` when it has none. */
+  const runDir = async (spec: number, run: string): Promise<string> => {
+    const dir = await findRunDir(root, spec, run)
+    if (dir === undefined) throw new NotFound(`Spec #${spec}'s lane has no run ${run}.`)
+    return dir
   }
 
   /** The text every `stop*` aborts with; a killed call rejects with it. */
   const stopped = () => new Error(STOPPED)
+  /** What `takeOver` aborts a worker with: its ticket fails as "taken over". */
+  class TakenOver extends Error {}
 
   /**
    * After a run that died: ends its log, then commits each leftover worktree's work as WIP on its
@@ -462,16 +545,20 @@ export function createEngine(options: EngineOptions): Engine {
     ])
   }
 
+  /** A queued instruction reached the agent at `step`. */
+  const delivered = (r: Run, ticket: number, text: string, step: "implement" | "merge") =>
+    r.emit({ kind: "instruction.delivered", run: r.run, lane: r.lane, at: clock().toISOString(), ticket, text, step })
+
   const play = async (r: Run) => {
-    const { spec, lane, run, emit, onLane } = r
+    const { spec, lane, run, emit, onLane, notify } = r
     const at = () => clock().toISOString()
     const common = () => ({ run, lane, at: at() })
     const git = new Git(root)
     const laneTree = join(root, ".specwright", "worktrees", lane)
     let laneBox: SandboxSession | undefined
-    let finish: { reason: FinishReason; message?: string } = { reason: "error", message: "The run ended unexpectedly." }
+    let finish: { reason: FinishReason; message?: string; until?: string } = { reason: "error", message: "The run ended unexpectedly." }
     try {
-      emit({ kind: "run.start", ...common(), spec })
+      emit({ kind: "run.start", ...common(), spec, notify })
       if (r.took) {
         emit({ kind: "lock.takeover", ...common(), previous: r.took.runId, pid: r.took.pid })
         await recover(r, r.took, laneTree)
@@ -492,7 +579,7 @@ export function createEngine(options: EngineOptions): Engine {
       laneBox = await sandbox.open({ worktree: laneTree, image: r.image, env: r.env, claude: r.claude })
       const box = laneBox
       const laneStart = (await git.raw(["rev-parse", lane])).trim()
-      const preflight = await runGate(box, gateCommands("merge", laneStart), r.output(undefined, "gate"), r.stop.signal)
+      const preflight = await runGate(box, gateCommands("merge", laneStart), gateOutput(r, undefined, undefined), r.stop.signal)
       emit({ kind: "gate.result", ...common(), gate: "preflight", passed: preflight.passed })
       if (!preflight.passed) {
         finish = { reason: "error", message: `The preflight gate is red on ${lane}; no ticket was dispatched.\n${preflight.failure}` }
@@ -538,13 +625,17 @@ export function createEngine(options: EngineOptions): Engine {
       }
       await publish(r, laneTree, published)
     } catch (e) {
-      finish = r.stop.signal.aborted ? { reason: "stopped" } : { reason: "error", message: why(e) || "error" }
+      finish = r.stop.signal.aborted
+        ? { reason: "stopped" }
+        : e instanceof RateLimited
+          ? { reason: "rate-limited", message: e.message, until: e.until }
+          : { reason: "error", message: why(e) || "error" }
     } finally {
       live.delete(run)
       await laneBox?.close().catch(() => undefined)
       await removeWorktree(laneTree).catch(() => undefined)
       try {
-        emit({ kind: "run.finish", ...common(), ...finish })
+        emit({ kind: "run.finish", ...common(), ...finish, ...(r.pr === undefined ? {} : { pr: r.pr }) })
       } finally {
         await releaseLock(root, spec, run).catch(() => undefined)
       }
@@ -574,7 +665,11 @@ export function createEngine(options: EngineOptions): Engine {
     const tree = join(root, ".specwright", "worktrees", branch)
     const laneGit = new Git(laneTree)
     const stop = new AbortController()
-    const w: Worker = { stop, signal: AbortSignal.any([r.stop.signal, stop.signal]), instructions: [] }
+    let settle = () => {}
+    const settled = new Promise<void>((resolve) => {
+      settle = resolve
+    })
+    const w: Worker = { stop, signal: AbortSignal.any([r.stop.signal, stop.signal]), instructions: [], settled, takenOver: false }
     r.workers.set(n, w)
     emit({ kind: "worker.start", ...common() })
     let box: SandboxSession | undefined
@@ -613,9 +708,10 @@ export function createEngine(options: EngineOptions): Engine {
       if (merged || landedLocally) throw e
       if (w.signal.aborted) {
         // Stopped (GLOSSARY: Failed): the killed agent's work survives as WIP, and the ticket is let go.
+        const reason = w.signal.reason instanceof TakenOver ? TAKEN_OVER : STOPPED
         let saved = true
         if (treeAdded) {
-          saved = await commitWip(tree, `WIP: ${STOPPED} (#${n})`, run).then(
+          saved = await commitWip(tree, `WIP: ${reason} (#${n})`, run).then(
             () => true,
             () => false
           )
@@ -623,8 +719,9 @@ export function createEngine(options: EngineOptions): Engine {
           if (!saved) treeAdded = false
         }
         await tracker.release(n).catch(() => undefined)
+        if (reason === TAKEN_OVER && saved) w.takenOver = true
         await fail(
-          saved ? STOPPED : `${STOPPED}. Its uncommitted work could not be committed and was not saved on ${branch}; it is left in ${tree}.`
+          saved ? reason : `${reason}. Its uncommitted work could not be committed and was not saved on ${branch}; it is left in ${tree}.`
         )
       } else await fail(why(e) || "The worker failed unexpectedly.")
     } finally {
@@ -633,6 +730,7 @@ export function createEngine(options: EngineOptions): Engine {
       await box?.close().catch(() => undefined)
       if (treeAdded) await removeWorktree(tree).catch(() => undefined)
       if (merged || landedLocally) await onLane(() => new Git(root).raw(["branch", "-D", branch])).catch(() => undefined)
+      settle()
     }
     return merged
   }
@@ -672,7 +770,7 @@ export function createEngine(options: EngineOptions): Engine {
           ...(previous === undefined ? {} : { previous })
         }),
         signals: [COMPLETE, BLOCKED],
-        onOutput: r.output(n, "implementer"),
+        onOutput: r.output({ ticket: n, role: "implementer", step: "implement" }),
         signal: w.signal
       })
     )
@@ -680,13 +778,14 @@ export function createEngine(options: EngineOptions): Engine {
     while (w.instructions.length > 0 && implemented.session !== undefined) {
       const session = implemented.session
       const instructions = w.instructions.splice(0)
+      for (const text of instructions) delivered(r, n, text, "implement")
       implemented = await step("implement", () =>
         box.agent({
           role: "implementer",
           agent: config.agents.implementer,
           prompt: instructionPrompt({ instructions, complete: COMPLETE, blocked: BLOCKED }),
           signals: [COMPLETE, BLOCKED],
-          onOutput: r.output(n, "implementer"),
+          onOutput: r.output({ ticket: n, role: "implementer", step: "implement" }),
           resume: session,
           signal: w.signal
         })
@@ -734,7 +833,7 @@ export function createEngine(options: EngineOptions): Engine {
         agent: config.agents.fixer,
         prompt: prompt.text,
         signals: [COMPLETE],
-        onOutput: r.output(n, "fixer"),
+        onOutput: r.output({ ticket: n, role: "fixer", step: "fix" }),
         signal: w.signal
       })
       await commitLeftovers(tree, `Commit the fix pass's uncommitted work on ${branch}`, r.run)
@@ -871,7 +970,8 @@ export function createEngine(options: EngineOptions): Engine {
       return
     }
     if (open) await r.pulls.update(open.number, withLoopPart(open.body, part))
-    else await r.pulls.create({ title: specItem.ticket.title, head: r.lane, base: config.base, body: part })
+    const number = open ? open.number : await r.pulls.create({ title: specItem.ticket.title, head: r.lane, base: config.base, body: part })
+    if (config.github) r.pr = `https://github.com/${config.github.repo}/pull/${number}`
   }
 
   /** Runs a merge or rebase in `dir`: `true`, or the conflicted files once `abort` put things back. Any other failure throws, after the abort. */
@@ -935,6 +1035,12 @@ export function createEngine(options: EngineOptions): Engine {
     return [...config.build.install, ...commands.map((c) => c.replaceAll("{base}", base))]
   }
 
+  /** A gate's terminal output as `gate-output` blocks of `ticket` (absent for a lane gate) in `step`. */
+  const gateOutput = (r: Run, ticket: number | undefined, step: "merge" | undefined) => {
+    const write = r.output({ ticket, role: "gate", step })
+    return (chunk: string) => write({ kind: "gate-output", chunk })
+  }
+
   /** Runs `commands` in order; red on the first that fails, with its output. */
   const runGate = async (
     box: SandboxSession,
@@ -974,11 +1080,16 @@ export function createEngine(options: EngineOptions): Engine {
     }
   ): Promise<boolean> => {
     const commands = gateCommands(gate, work.base)
-    const onGate = r.output(work.ticket, "gate")
+    // A merge gate runs in its ticket's merge step; the lane-end gate in no step, its fix pass in `fix`.
+    const step = gate === "merge" ? "merge" : undefined
+    const onGate = gateOutput(r, work.ticket, step)
     let result = await runGate(box, commands, onGate, signal)
     if (!result.passed) {
-      const asked = instructionsFinding(work.takeInstructions?.() ?? [])
-      await fixPass(r, box, laneTree, signal, {
+      const taken = work.takeInstructions?.() ?? []
+      const { ticket } = work
+      if (ticket !== undefined) for (const text of taken) delivered(r, ticket, text, "merge")
+      const asked = instructionsFinding(taken)
+      await fixPass(r, box, laneTree, signal, step ?? "fix", {
         ...work,
         findings: `The ${gate} gate fails after the ${work.fixedWhat}:\n\n${result.failure}${asked}`
       })
@@ -994,6 +1105,7 @@ export function createEngine(options: EngineOptions): Engine {
     box: SandboxSession,
     laneTree: string,
     signal: AbortSignal,
+    step: "merge" | "fix",
     work: { base: string; ticket: number | undefined; issue: string; spec: string; findings: string }
   ) => {
     const git = new Git(laneTree)
@@ -1013,7 +1125,7 @@ export function createEngine(options: EngineOptions): Engine {
       agent: config.agents.fixer,
       prompt: prompt.text,
       signals: [],
-      onOutput: r.output(work.ticket, "fixer"),
+      onOutput: r.output({ ticket: work.ticket, role: "fixer", step }),
       signal
     })
     if ((await git.raw(["status", "--porcelain"])).trim() !== "") {
@@ -1046,7 +1158,7 @@ export function createEngine(options: EngineOptions): Engine {
         agent: config.agents.reviewer,
         prompt: text,
         signals: [COMPLETE],
-        onOutput: r.output(n, "reviewer"),
+        onOutput: r.output({ ticket: n, role: "reviewer", step: "review" }),
         resume,
         signal
       })
@@ -1090,7 +1202,10 @@ export function createEngine(options: EngineOptions): Engine {
   }
 
   return {
-    plan: async (spec) => (await planFor(spec, new Set())).plan,
+    plan: async (spec) => {
+      const { plan, waiting } = await planFor(spec, new Set())
+      return { ...plan, waiting }
+    },
     start,
     async retry(ticket) {
       for (const run of live.values()) run.failed.delete(ticket)
@@ -1110,6 +1225,23 @@ export function createEngine(options: EngineOptions): Engine {
     async stopWorker(run, ticket) {
       liveRun(run).workers.get(ticket)?.stop.abort(stopped())
     },
+    async takeOver(spec, run, ticket) {
+      const w = live.get(run)?.workers.get(ticket)
+      if (!w) throw new Invalid(`#${ticket} has no worker in run ${run}: it can't be taken over.`)
+      w.stop.abort(new TakenOver(TAKEN_OVER))
+      await w.settled
+      if (!w.takenOver) throw new Invalid(`#${ticket} was not stopped as taken over (its worker was merging or finished first).`)
+      const [{ value: item }, { value: specItem }] = await Promise.all([tracker.item(ticket), tracker.spec(spec)])
+      const lane = laneName(spec, specItem.ticket.title)
+      const opened = await openTakeOver(root, ticket, lane)
+      const diff = await new Git(root).raw(["diff", `${lane}...${opened.branch}`]).catch(() => "")
+      const dir = await findRunDir(root, spec, run)
+      const blocks = dir === undefined ? [] : (await readBlocks(dir)).filter((b) => b.ticket === ticket)
+      const context = takeOverContext({ ticket, ...opened, lane, issue: item.body, spec: specItem.body, diff, blocks })
+      return { ticket, ...opened, context }
+    },
+    handBack: (ticket, message) => handBack(root, ticket, message),
+    discardTakeOver: (ticket) => discardTakeOver(root, ticket),
     async instruct(run, ticket, text) {
       if (text.trim() === "") throw new Error("An instruction needs some text.")
       const r = liveRun(run)
@@ -1133,6 +1265,13 @@ export function createEngine(options: EngineOptions): Engine {
         return { decisions: after.decisions, result: after.closed }
       })
     },
+    async history(spec, run) {
+      return readHistory(await runDir(spec, run))
+    },
+    runs: (spec) => listRuns(root, spec),
+    async exportRun(spec, run, path) {
+      await writeFile(path, exportText(await readHistory(await runDir(spec, run))))
+    },
     subscribe(onEvent) {
       eventListeners.add(onEvent)
       return () => eventListeners.delete(onEvent)
@@ -1142,6 +1281,14 @@ export function createEngine(options: EngineOptions): Engine {
       return () => outputListeners.delete(onOutput)
     },
     overview: readOverview,
+    chipChoices: () => chipChoices({ tracker, root, runState }),
+    attachments: (chips) => readAttachments(chips, { tracker, root }),
+    item: (number) => readItem(tracker, number),
+    saveItem: (number, body, hash) => saveItem(tracker, number, body, hash),
+    problems: () => collectProblems({ root, config, tracker }),
+    projectFile: (path) => readProjectFile(root, path),
+    trackerTool: (name, input) => runTrackerTool(tracker, name, input),
+    publishProposal: (proposal, hash) => publishProposal(tracker, proposal, hash),
     subscribeOverview(onUpdate) {
       overviewListeners.add(onUpdate)
       if (!watching) {

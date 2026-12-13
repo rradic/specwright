@@ -1,9 +1,10 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { QueryClient } from "@tanstack/react-query"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 import type { OnboardingAnswers, ProjectSettingsView, SettingsResult } from "../../shared/bridge"
 import { BridgeProvider } from "../bridge/BridgeProvider"
 import { createFakeBridge } from "../bridge/fakeBridge"
+import { ProjectData } from "../data/ProjectData"
 import { ProjectWindow } from "../projects/ProjectWindow"
 import type { ScreenDefinition } from "../screens/registry"
 
@@ -52,9 +53,9 @@ function renderProject() {
   })
   render(
     <BridgeProvider bridge={bridge}>
-      <QueryClientProvider client={client}>
+      <ProjectData project="/work/shop" client={client}>
         <ProjectWindow project="/work/shop" screens={[overview]} />
-      </QueryClientProvider>
+      </ProjectData>
     </BridgeProvider>
   )
   return { client, changes, overviewReads, write: () => settle! }

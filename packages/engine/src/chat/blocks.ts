@@ -1,0 +1,110 @@
+import type { Proposal } from "./tracker-tools.js"
+
+/**
+ * What a session shows, block by block (spec #50, ticket #57): our copy of every message and tool
+ * step, stored in `app.db`'s `session_events` and drawn by the Chat screen from there.
+ */
+
+/** How often the agent asks before a tool runs, per session; there is no bypass mode (spec #50). */
+export type PermissionMode = "default" | "acceptEdits" | "plan"
+
+/**
+ * The human's answer to a tool's approval card (#58): allow this call, allow it for the rest of the
+ * session (the tool; for Bash, the same command), or deny it.
+ */
+export type ApprovalAnswer = "once" | "session" | "deny"
+
+/** Why a turn ended: the agent finished, the user stopped it, or it failed. */
+export type TurnEnd = "done" | "interrupted" | "error"
+
+/**
+ * What a context chip points at (#60): a spec or ticket by number, an ADR by its path in the
+ * project, or the glossary; or terminal output ⌘I took (#66), which it carries itself: the
+ * selection or a command's output, with the command and its exit status when it has them.
+ */
+export type Chip =
+  | { readonly kind: "spec"; readonly number: number }
+  | { readonly kind: "ticket"; readonly number: number }
+  | { readonly kind: "adr"; readonly path: string }
+  | { readonly kind: "glossary" }
+  | {
+      readonly kind: "terminal"
+      readonly label: string
+      readonly text: string
+      readonly command?: string
+      readonly exitCode?: number
+    }
+
+export type SessionBlock =
+  /** A chip's content as read when the message below it was sent; `label` is what its chip shows. */
+  | { readonly kind: "attachment"; readonly chip: Chip; readonly label: string; readonly content: string }
+  /** What the user sent. */
+  | { readonly kind: "user"; readonly text: string }
+  /** What the agent said. */
+  | { readonly kind: "text"; readonly text: string }
+  /** A tool the agent called, its input as JSON text; `id` pairs it with its result. */
+  | { readonly kind: "tool-call"; readonly id: string; readonly name: string; readonly input: string }
+  /** What the tool gave back to the agent. */
+  | { readonly kind: "tool-result"; readonly id: string; readonly output: string; readonly isError: boolean }
+  /**
+   * A file the agent wrote or edited in a turn (#61), one per file per turn: `id` is the first
+   * edit's tool use id, `path` absolute, `before` the file as the turn found it (`null`: the turn
+   * created it). Later edits in the turn change the file, not the block.
+   */
+  | { readonly kind: "artifact"; readonly id: string; readonly path: string; readonly before: string | null }
+  /** The human kept the artifact's file as it is, or discarded it back to `before`. */
+  | { readonly kind: "artifact-decision"; readonly id: string; readonly decision: ArtifactDecision }
+  /**
+   * A spec, tickets or an edit the agent proposed through a tracker tool (ADR 0007, #62): held
+   * until the human accepts it (written through the Tracker) or discards it.
+   */
+  | { readonly kind: "proposal"; readonly id: string; readonly proposal: Proposal }
+  /** The human published the proposal, as the item numbers it made or edited, or discarded it. */
+  | {
+      readonly kind: "proposal-decision"
+      readonly id: string
+      readonly decision: ArtifactDecision
+      readonly numbers?: readonly number[]
+    }
+  /** The agent asks to run a tool (#58): `id` is its tool use id, `input` the full call as JSON text. */
+  | { readonly kind: "approval-request"; readonly id: string; readonly name: string; readonly input: string }
+  /** The answer to the request with the same `id`; `cancelled` when the turn ended unanswered, which denies it. */
+  | { readonly kind: "approval"; readonly id: string; readonly answer: ApprovalAnswer | "cancelled" }
+  /** The turn ended; `message` says why when it failed. */
+  | { readonly kind: "turn-end"; readonly reason: TurnEnd; readonly message?: string }
+
+export type ArtifactDecision = "accepted" | "discarded"
+
+/** A block as stored: its session, its place in the session (from 1) and when it was shown. */
+export interface SessionEvent {
+  readonly session: string
+  readonly seq: number
+  /** ISO 8601. */
+  readonly at: string
+  readonly block: SessionBlock
+}
+
+/** The words a block carries, for the search spec E indexes: what was said, or the tool's name. */
+export function searchableText(block: SessionBlock): string {
+  switch (block.kind) {
+    case "attachment":
+      return block.label
+    case "user":
+    case "text":
+      return block.text
+    case "tool-call":
+    case "approval-request":
+      return block.name
+    case "artifact":
+      return block.path
+    case "proposal":
+      return block.proposal.kind === "tickets" ? block.proposal.tickets.map((t) => t.title).join("\n") : block.proposal.title
+    case "tool-result":
+    case "artifact-decision":
+    case "proposal-decision":
+    case "approval":
+      return ""
+    case "turn-end":
+      return block.message ?? ""
+  }
+}

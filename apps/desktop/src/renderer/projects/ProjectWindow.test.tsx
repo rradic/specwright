@@ -1,12 +1,14 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { QueryClient } from "@tanstack/react-query"
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 import type { OnboardingAnswers, ProjectSource, Question, RepoScan } from "../../shared/bridge"
 import { BridgeProvider } from "../bridge/BridgeProvider"
-import { createFakeBridge } from "../bridge/fakeBridge"
+import { createFakeBridge, type FakeBridgeImpl } from "../bridge/fakeBridge"
+import { ProjectData } from "../data/ProjectData"
+import { initialUiState, useUiStore } from "../ui/store"
 import { ProjectWindow } from "./ProjectWindow"
 
-function renderWindow(initial: ProjectSource) {
+function renderWindow(initial: ProjectSource, overrides: FakeBridgeImpl = {}) {
   let source = initial
   const bridge = createFakeBridge({
     projectInfo: async (path) => ({ path, name: "shop", source }),
@@ -38,18 +40,78 @@ function renderWindow(initial: ProjectSource) {
     applyOnboarding: async () => {
       source = "local"
       return undefined
-    }
+    },
+    ...overrides
   })
   render(
     <BridgeProvider bridge={bridge}>
-      <QueryClientProvider client={new QueryClient()}>
+      <ProjectData project="/work/shop" client={new QueryClient()}>
         <ProjectWindow project="/work/shop" screens={[]} />
-      </QueryClientProvider>
+      </ProjectData>
     </BridgeProvider>
   )
 }
 
 describe("ProjectWindow", () => {
+  it("after onboarding, moves the session waiting for this project, asking about each clashing file (#63)", async () => {
+    useUiStore.setState(initialUiState)
+    const moved: unknown[] = []
+    let pending: string | null = "s-1"
+    renderWindow("unset", {
+      chatPendingMove: async () => pending,
+      chatMoveClashes: async () => ["README.md", "idea.md"],
+      chatSession: async () => ({
+        session: { id: "s-1", project: null, title: "An idea", permissionMode: "default", created: "t", updated: "t" },
+        status: { working: false, queued: [] },
+        events: []
+      }),
+      chatMove: async (payload) => {
+        moved.push(payload)
+        pending = null
+        return { id: "s-1", project: "/work/shop", title: "An idea", permissionMode: "default", created: "t", updated: "t" }
+      },
+      saveTabs: async () => undefined
+    })
+    // Onboarding comes first; the move waits for the project to exist.
+    fireEvent.click(await screen.findByRole("button", { name: "Skip, use defaults" }))
+    await waitFor(() => expect((screen.getByRole("button", { name: "Create project" }) as HTMLButtonElement).disabled).toBe(false))
+    expect(screen.queryByRole("region", { name: "Move a session into this project" })).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Create project" }))
+
+    const move = await screen.findByRole("region", { name: "Move a session into this project" })
+    expect(await within(move).findByText(/“An idea” moves here with its history/)).toBeTruthy()
+    const readme = await within(move).findByRole("group", { name: "README.md" })
+    expect((within(readme).getByRole("radio", { name: "Keep the project's" }) as HTMLInputElement).checked).toBe(true)
+    fireEvent.click(within(readme).getByRole("radio", { name: "Use the session's" }))
+    fireEvent.click(within(move).getByRole("button", { name: "Move session" }))
+
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Move a session into this project" })).toBeNull())
+    expect(moved).toEqual([{ session: "s-1", folder: "/work/shop", replace: ["README.md"] }])
+    expect(useUiStore.getState().activeTab).toEqual({ kind: "session", ref: "s-1" })
+  })
+
+  it("in a project window already open, shows the waiting move when the window is focused again (#63)", async () => {
+    useUiStore.setState(initialUiState)
+    let pending: string | null = null
+    renderWindow("github", {
+      chatPendingMove: async () => pending,
+      chatMoveClashes: async () => [],
+      chatSession: async () => ({
+        session: { id: "s-1", project: null, title: "An idea", permissionMode: "default", created: "t", updated: "t" },
+        status: { working: false, queued: [] },
+        events: []
+      })
+    })
+    expect(await screen.findByRole("button", { name: /Project shop/ })).toBeTruthy()
+    expect(screen.queryByRole("region", { name: "Move a session into this project" })).toBeNull()
+
+    pending = "s-1"
+    act(() => {
+      window.dispatchEvent(new Event("focus"))
+    })
+    expect(await screen.findByRole("region", { name: "Move a session into this project" })).toBeTruthy()
+  })
+
   it("starts onboarding for a folder without a project.yaml, and leaves it once the project is created", async () => {
     renderWindow("unset")
 
@@ -167,9 +229,9 @@ function renderConfigured(connected = false) {
   })
   render(
     <BridgeProvider bridge={bridge}>
-      <QueryClientProvider client={new QueryClient()}>
+      <ProjectData project="/work/shop" client={new QueryClient()}>
         <ProjectWindow project="/work/shop" screens={[]} />
-      </QueryClientProvider>
+      </ProjectData>
     </BridgeProvider>
   )
   const capture = () =>

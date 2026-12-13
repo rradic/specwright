@@ -23,7 +23,19 @@ const defaults: FakeBridgeImpl = {
   appVersion: async () => "0.0.0-fake",
   // A project window with no saved tabs, whose changes save.
   tabs: async () => ({ tabs: [] }),
-  saveTabs: async () => undefined
+  saveTabs: async () => undefined,
+  // A project with no chat sessions yet.
+  chatSessions: async () => [],
+  // A project with no specs, ADRs or glossary to show or attach.
+  chipChoices: async () => ({ specs: [], adrs: [] }),
+  // A project with nothing in its Problems tab.
+  problems: async () => [],
+  // New sessions start on Opus, as the engine's default.
+  chatModel: async () => "claude-opus-5-5",
+  // No run live in the project.
+  liveRuns: async () => [],
+  // No clicked notification waits for the window.
+  takeBuildToOpen: async () => null
 }
 
 /**

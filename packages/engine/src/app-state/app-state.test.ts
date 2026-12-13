@@ -18,7 +18,7 @@ afterEach(async () => {
 describe("appState", () => {
   it("migrates an empty database to the latest schema version", () => {
     const state = openAppState(dbFile())
-    expect(state.schemaVersion()).toBe(4)
+    expect(state.schemaVersion()).toBe(5)
     expect(state.recentProjects()).toEqual([])
     expect(state.windowsOpenAtQuit()).toEqual([])
     state.close()
@@ -26,7 +26,7 @@ describe("appState", () => {
     const raw = new DatabaseSync(dbFile())
     const versions = raw.prepare("SELECT version FROM schema_version ORDER BY version").all()
     raw.close()
-    expect(versions).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }])
+    expect(versions).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }])
   })
 
   it("reopens an existing database without migrating again or losing rows", () => {
@@ -35,14 +35,14 @@ describe("appState", () => {
     first.close()
 
     const second = openAppState(dbFile())
-    expect(second.schemaVersion()).toBe(4)
+    expect(second.schemaVersion()).toBe(5)
     expect(second.recentProjects().map((p) => p.path)).toEqual(["/repos/app"])
     second.close()
 
     const raw = new DatabaseSync(dbFile())
     const versions = raw.prepare("SELECT version FROM schema_version").all()
     raw.close()
-    expect(versions).toHaveLength(4)
+    expect(versions).toHaveLength(5)
   })
 
   it("lists recent projects by last opened, newest first, one row per path", () => {
@@ -132,7 +132,7 @@ describe("appState credentials", () => {
     raw.close()
 
     const state = openAppState(join(dir, "v1.db"))
-    expect(state.schemaVersion()).toBe(4)
+    expect(state.schemaVersion()).toBe(5)
     expect(state.recentProjects().map((p) => p.path)).toEqual(["/repos/a"])
     expect(state.credentials()).toEqual([])
     state.close()
@@ -171,7 +171,7 @@ describe("appState credentials", () => {
     raw.close()
 
     const state = openAppState(join(dir, "v2.db"))
-    expect(state.schemaVersion()).toBe(4)
+    expect(state.schemaVersion()).toBe(5)
     expect(state.credentials()).toEqual([{ kind: "claude", label: "apiKey", lastFour: "c3d4" }])
     state.close()
   })
@@ -240,14 +240,104 @@ describe("appState tabs (#47)", () => {
     first.recordOpened({ path: "/repos/a", name: "a", source: "local" }, new Date("2026-12-01T10:00:00Z"))
     first.close()
     const raw = new DatabaseSync(dbFile())
-    raw.exec("DROP TABLE tabs; DELETE FROM schema_version WHERE version = 4")
+    raw.exec("DROP TABLE sessions; DROP TABLE session_events; DROP TABLE tabs; DELETE FROM schema_version WHERE version >= 4")
     raw.close()
 
     const state = openAppState(dbFile())
-    expect(state.schemaVersion()).toBe(4)
+    expect(state.schemaVersion()).toBe(5)
     expect(state.recentProjects().map((p) => p.path)).toEqual(["/repos/a"])
     expect(state.tabs("/repos/a")).toEqual({ tabs: [] })
     state.close()
+  })
+})
+
+describe("appState sessions (#57)", () => {
+  const created = new Date("2026-12-10T09:00:00Z")
+
+  it("migrates a version 4 database, keeping its tabs, and lets a session open in a tab", () => {
+    const first = openAppState(dbFile())
+    first.saveTabs("/repos/a", { tabs: [{ kind: "spec", ref: "35" }], active: { kind: "spec", ref: "35" } })
+    first.close()
+    const raw = new DatabaseSync(dbFile())
+    raw.exec("DROP TABLE session_events; DROP TABLE sessions; DELETE FROM schema_version WHERE version = 5")
+    // Version 4's tabs refused any kind but spec, run and onboarding.
+    raw.exec(`DROP TABLE tabs; CREATE TABLE tabs (
+      project TEXT NOT NULL, position INTEGER NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('spec', 'run', 'onboarding')),
+      ref TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (project, position), UNIQUE (project, kind, ref))`)
+    raw.exec("INSERT INTO tabs (project, position, kind, ref, active) VALUES ('/repos/a', 0, 'spec', '35', 1)")
+    raw.close()
+
+    const state = openAppState(dbFile())
+    expect(state.schemaVersion()).toBe(5)
+    expect(state.tabs("/repos/a")).toEqual({ tabs: [{ kind: "spec", ref: "35" }], active: { kind: "spec", ref: "35" } })
+    expect(state.sessions("/repos/a")).toEqual([])
+    state.saveTabs("/repos/a", {
+      tabs: [
+        { kind: "spec", ref: "35" },
+        { kind: "session", ref: "s-1" }
+      ],
+      active: { kind: "session", ref: "s-1" }
+    })
+    expect(state.tabs("/repos/a").active).toEqual({ kind: "session", ref: "s-1" })
+    state.close()
+  })
+
+  it("round-trips a session and its events across a reopen, and keeps each project's sessions apart", () => {
+    const state = openAppState(dbFile())
+    state.createSession({ id: "s-1", project: "/repos/a", title: "", permissionMode: "default", created: created.toISOString() })
+    state.createSession({
+      id: "s-2",
+      project: null,
+      title: "Scratch",
+      model: "claude-opus-5-5",
+      permissionMode: "plan",
+      created: created.toISOString()
+    })
+    state.updateSession("s-1", { title: "Fix the login", sdkSessionId: "sdk-abc", updated: "2026-12-10T09:05:00.000Z" })
+    state.appendSessionEvent("s-1", { kind: "user", text: "Fix the login" }, "2026-12-10T09:01:00.000Z")
+    state.appendSessionEvent(
+      "s-1",
+      { kind: "tool-call", id: "t1", name: "Read", input: '{"file_path":"a.ts"}' },
+      "2026-12-10T09:02:00.000Z"
+    )
+    state.close()
+
+    const reopened = openAppState(dbFile())
+    expect(reopened.session("s-1")).toEqual({
+      id: "s-1",
+      project: "/repos/a",
+      title: "Fix the login",
+      permissionMode: "default",
+      sdkSessionId: "sdk-abc",
+      created: "2026-12-10T09:00:00.000Z",
+      updated: "2026-12-10T09:05:00.000Z"
+    })
+    expect(reopened.sessions("/repos/a").map((s) => s.id)).toEqual(["s-1"])
+    expect(reopened.sessions(null)).toEqual([
+      {
+        id: "s-2",
+        project: null,
+        title: "Scratch",
+        model: "claude-opus-5-5",
+        permissionMode: "plan",
+        created: "2026-12-10T09:00:00.000Z",
+        updated: "2026-12-10T09:00:00.000Z"
+      }
+    ])
+    expect(reopened.sessionEvents("s-1")).toEqual([
+      { session: "s-1", seq: 1, at: "2026-12-10T09:01:00.000Z", block: { kind: "user", text: "Fix the login" } },
+      {
+        session: "s-1",
+        seq: 2,
+        at: "2026-12-10T09:02:00.000Z",
+        block: { kind: "tool-call", id: "t1", name: "Read", input: '{"file_path":"a.ts"}' }
+      }
+    ])
+    expect(reopened.sessionEvents("s-2")).toEqual([])
+    expect(reopened.session("missing")).toBeUndefined()
+    reopened.close()
   })
 })
 

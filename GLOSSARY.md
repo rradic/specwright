@@ -39,7 +39,7 @@ A problem the source found while reading a project's specs and tickets (a malfor
 _Avoid_: error, warning (as the noun for the record), lint
 
 **Frontier**:
-The tickets that could start now: open, `ready-for-agent`, owned by me or nobody, and every blocker done. Every other open ticket waits, with each reason it waits (not `ready-for-agent`, owned by someone else, blocked by which blockers).
+The tickets that could start now: open, `ready-for-agent`, owned by me or nobody, and every blocker done. Every other open ticket waits, with each reason it waits (not `ready-for-agent`, owned by someone else, blocked by which blockers, taken over in a session).
 _Avoid_: ready queue, backlog
 
 **Priority**:
@@ -65,7 +65,7 @@ A run between its `run.start` and its end: its `run.finish`, a `lock.takeover` n
 _Avoid_: active build, running job
 
 **Run event**:
-One thing that happened in a run (`run.start`, `round.start`, `worker.start`, `step.start`, `step.finish`, `gate.result` (preflight, merge or lane-end, passed or not), `worker.failed`, `worker.merged`, `decision.raised`, `tracker.waiting`, `lock.takeover` (a start took over a dead run's lock), `instruction.dropped` (the worker finished before an instruction reached it), `round.finish`, and `run.finish` with why the run ended: `done`, `nothing-ready`, `round-cap`, `stopped`, `rate-limited`, `lane-conflict` or `error`), naming its run, lane and time; one schema in core, sent over IPC and written as one line of `events.jsonl`.
+One thing that happened in a run (`run.start` (with whether the starter chose to be notified), `round.start`, `worker.start`, `step.start`, `step.finish`, `gate.result` (preflight, merge or lane-end, passed or not), `worker.failed`, `worker.merged`, `decision.raised`, `tracker.waiting`, `lock.takeover` (a start took over a dead run's lock), `instruction.delivered` (a queued instruction reached the agent at a step boundary, with that step), `instruction.dropped` (the worker finished before an instruction reached it), `round.finish`, and `run.finish` with why the run ended: `done`, `nothing-ready`, `round-cap`, `stopped`, `rate-limited` (with when the limit lifts), `lane-conflict` or `error`, and the lane's PR when it has one on GitHub), naming its run, lane, time and `seq` (numbered per run together with the run's worker output); one schema in core, sent over IPC and written as one line of `events.jsonl`.
 _Avoid_: log line, message
 
 **Round**:
@@ -81,11 +81,11 @@ One ticket being built inside a round, in its own sandbox and branch `issue-<n>`
 _Avoid_: job, agent (a worker uses several agents)
 
 **Worker output**:
-What a worker's agents and gates produce while it builds (agent text, tool calls and their results, gate command output), kept as blocks per ticket and role. Shown on the Build screen; never part of the run events.
+What a worker's agents and gates produce while it builds (agent text, tool calls and their results, gate command output), kept as blocks (`text`, `tool-call`, `tool-result`, `gate-output`), each with its run, ticket (none for the preflight and lane-end gates and the lane-end fix pass), role, step and `seq`, in the run's `<ticket>-<role>.jsonl` (`lane-<role>.jsonl`). Shown on the Build screen; never part of the run events.
 _Avoid_: log (the run log is the run events), PTY, transcript
 
 **Take over**:
-A human stopping a worker and continuing its ticket in a chat session on the ticket's branch; the ticket fails as "taken over", and its work reaches the lane only through a later run (Retry), never by a direct merge.
+A human stopping a worker and continuing its ticket in a chat session on the ticket's branch; the ticket fails as "taken over", and waits as "taken over in a session" while its take-over worktree (`.specwright/worktrees/takeover-<n>`) exists. "Hand back" commits the session's changes on `issue-<n>` and removes the worktree; "Discard take-over" removes it and leaves the branch as it was. Its work reaches the lane only through a later run (Retry), never by a direct merge.
 _Avoid_: hand-off, intervene
 
 **Sandbox image**:
@@ -123,9 +123,17 @@ A chat with an agent, belonging to a project (or to no project). A worker is not
 _Avoid_: conversation, thread, chat (as a noun for the record)
 
 **Tab**:
-One open context in a project's window: a spec, a run, or onboarding. Its dot shows that context's state by shape and text label, never a chosen colour; the activity bar chooses which screen of it shows, and a project's tabs come back when it reopens.
+One open context in a project's window: a spec, a spec's run ("Build #N", the lane's live or latest run), a session, or onboarding. Its dot shows that context's state by shape and text label, never a chosen colour; the activity bar chooses which screen of it shows, and a project's tabs come back when it reopens.
 _Avoid_: document, editor (for the open context)
 
 **Artifact**:
-A file, spec or ticket an agent wrote or proposed in a session, shown as a card the human accepts or discards. A file is already on disk and discarding restores it; a spec or ticket is only a proposal until accepted, then written to the source.
+A file, spec or ticket an agent wrote or proposed in a session, shown as a card the human accepts or discards. A file is already on disk and discarding restores it; a spec or ticket is only a proposal until accepted, then written to the source. Proposed tickets are published together, each with its parent and blockers, or not at all: a failed step takes back (GitHub: closes as not planned) those already made.
 _Avoid_: attachment, output, document
+
+**Chip**:
+A spec, ticket, ADR or the glossary attached to a chat message from the composer. Its content is read when the message is sent, not when the chip is added, and goes above the message; the transcript shows it as a chip. Terminal output ⌘I attaches (the selection, else the last command's output, else a shell's last 200 lines) is a chip too, but carries the text it took.
+_Avoid_: context file, mention
+
+**Command block**:
+One command a shell of the terminal panel ran, drawn with its exit status and duration. A shell marks its prompts and commands (OSC 133) only with Specwright's shell integration, which zsh and bash load at start without the user's rc files being changed; any other shell is a plain terminal without blocks.
+_Avoid_: cell, output block (that is a worker's)

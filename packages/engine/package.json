@@ -16,9 +16,11 @@
   },
   "dependencies": {
     "@ai-hero/sandcastle": "^0.12.0",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.346",
     "@specwright/core": "workspace:*",
     "effect": "4.0.3",
     "simple-git": "^4.3.0",
-    "yaml": "^2.9.1"
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
   }
 }

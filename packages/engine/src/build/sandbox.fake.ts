@@ -14,7 +14,11 @@ export type FakeAgent = (turn: {
   /** The session this turn resumes, `undefined` for a fresh one. */
   readonly resume: string | undefined
   readonly exec: (command: string) => Promise<ExecResult>
-  readonly say: (chunk: string) => void
+  /** Streams agent text. */
+  readonly say: (text: string) => void
+  /** Streams a tool call, then (with `result`) what the tool gave back. */
+  readonly tool: (name: string, input: string) => void
+  readonly result: (output: string) => void
   /** Aborted when the engine kills the agent. */
   readonly signal: AbortSignal
 }) => Promise<string>
@@ -88,7 +92,9 @@ export function fakeSandbox(agents: Partial<Record<AgentRole, FakeAgent>>): Fake
             prompt,
             resume,
             exec: (c) => run(c, options, undefined, kill),
-            say: onOutput,
+            say: (text) => onOutput({ kind: "text", text }),
+            tool: (name, input) => onOutput({ kind: "tool-call", name, input }),
+            result: (output) => onOutput({ kind: "tool-result", output }),
             signal: kill
           })
           const output = await Promise.race([turn, aborted(kill)])

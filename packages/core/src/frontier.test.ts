@@ -79,4 +79,12 @@ describe("frontier", () => {
     expect(ready.map((t) => t.number)).toEqual([2])
     expect(waiting.map((w) => w.reasons)).toEqual([[{ kind: "owned", owner: ME, sentence: `owned by ${ME}` }]])
   })
+
+  test("a ticket with a take-over waits as taken over in a session, and a skipped one stays out", () => {
+    //   #3 taken over (its worktree exists), #4 taken over and failed this run, #5 ready
+    const tickets = [ticket(3), ticket(4), ticket(5)]
+    const { ready, waiting } = frontier({ tickets, done: none, me: ME, skip: new Set([4]), takenOver: new Set([3, 4]) })
+    expect(ready.map((t) => t.number)).toEqual([5])
+    expect(waiting).toEqual([{ ticket: tickets[0], reasons: [{ kind: "taken-over", sentence: "taken over in a session" }] }])
+  })
 })

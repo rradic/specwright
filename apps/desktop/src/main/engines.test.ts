@@ -1,4 +1,4 @@
-import type { LiveRun, RunEvent } from "@specwright/core"
+import type { LiveRun, OutputBlock, RunEvent } from "@specwright/core"
 import { describe, expect, it } from "vitest"
 import type { OverviewUpdate, ProjectOverview } from "../shared/bridge"
 import { createProjectEngines, type EngineProcess } from "./engines"
@@ -12,6 +12,7 @@ function fakeSpawn() {
   const listeners = new Map<string, (u: OverviewUpdate) => void>()
   const exits = new Map<string, (code: number) => void>()
   const events = new Map<string, (e: RunEvent) => void>()
+  const outputs = new Map<string, (b: OutputBlock) => void>()
   const stoppedRuns: string[] = []
   const spawn = (path: string, onExit: (code: number) => void): EngineProcess => {
     spawned.push(path)
@@ -26,6 +27,14 @@ function fakeSpawn() {
         pause: async () => {},
         resume: async () => {},
         start: async () => ({ ok: true, run: "run-1" }),
+        chipChoices: async () => ({ specs: [], adrs: [] }),
+        attachments: async () => [],
+        item: async () => ({ number: 1, title: "", body: "", hash: "" }),
+        problems: async () => [],
+        projectFile: async (path) => ({ path, content: "" }),
+        saveItem: async () => ({ ok: true, hash: "" }),
+        trackerTool: async () => ({ text: "", isError: false }),
+        publishProposal: async () => ({ ok: true, numbers: [] }),
         subscribeOverview: (l) => {
           listeners.set(path, l)
           return () => listeners.delete(path)
@@ -34,19 +43,63 @@ function fakeSpawn() {
           events.set(path, l)
           return () => events.delete(path)
         },
+        subscribeOutput: (l) => {
+          outputs.set(path, l)
+          return () => outputs.delete(path)
+        },
+        plan: async () => ({ goes: [], waits: [], slots: { free: 0, empty: [] } }),
+        history: async () => ({ events: [], blocks: [] }),
+        runs: async () => [],
+        exportRun: async () => {},
         stopRun: async (run) => {
           stoppedRuns.push(`${path} ${run}`)
-        }
+        },
+        stopWorker: async () => {},
+        instruct: async () => {},
+        retry: async () => {},
+        takeOver: async () => {
+          throw new Error("no take-over in this test")
+        },
+        handBack: async () => {},
+        discardTakeOver: async () => {}
       },
       stop: () => {
         stopped.push(path)
       }
     }
   }
-  return { spawn, spawned, stopped, listeners, exits, events, stoppedRuns }
+  return { spawn, spawned, stopped, listeners, exits, events, outputs, stoppedRuns }
 }
 
 describe("project engines (#38)", () => {
+  it("forwards each engine's run events and output blocks with its project (#52)", () => {
+    const fake = fakeSpawn()
+    const got: string[] = []
+    const engines = createProjectEngines(fake.spawn, {
+      onRunEvent: (project, event) => got.push(`${project} ${event.kind}`),
+      onOutput: (project, block) => got.push(`${project} ${block.kind} ${block.seq}`)
+    })
+    engines.start("/a", () => {})
+    const at = "2026-12-13T10:00:00.000Z"
+    fake.events.get("/a")?.({ kind: "run.start", run: "r", lane: "spec-1-x", at, spec: 1, seq: 1 })
+    fake.outputs.get("/a")?.({ kind: "text", run: "r", at, seq: 2, ticket: 3, role: "implementer", step: "implement", text: "hi" })
+    expect(got).toEqual(["/a run.start", "/a text 2"])
+  })
+
+  it("forwards each run event with its run as it was live before it, so a run's end still knows its Notify choice (#56)", () => {
+    const fake = fakeSpawn()
+    const got: (string | undefined)[] = []
+    const engines = createProjectEngines(fake.spawn, {
+      onRunEvent: (_project, event, run) => got.push(run && `${event.kind} spec ${run.spec} notify ${run.notify}`)
+    })
+    engines.start("/a", () => {})
+    const at = "2026-12-13T10:00:00.000Z"
+    fake.events.get("/a")?.({ kind: "run.start", run: "r", lane: "spec-1-x", at, spec: 1, notify: false })
+    fake.events.get("/a")?.({ kind: "run.finish", run: "r", lane: "spec-1-x", at, reason: "done" })
+    expect(got).toEqual([undefined, "run.finish spec 1 notify false"])
+    expect(engines.live()).toEqual([])
+  })
+
   it("gives each project its own engine process, forwarding its updates, until it is stopped", async () => {
     const fake = fakeSpawn()
     const engines = createProjectEngines(fake.spawn)

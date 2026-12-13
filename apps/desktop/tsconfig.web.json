@@ -7,7 +7,8 @@
     "jsx": "react-jsx",
     "resolveJsonModule": true,
     "types": ["vite/client"],
-    "noEmit": true
+    "noEmit": true,
+    "customConditions": ["@specwright/source"]
   },
   "include": ["src/renderer", "src/shared"]
 }
