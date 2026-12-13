@@ -1,5 +1,5 @@
 /**
- * Monaco, the editor brief §8 names, loaded only when the artifact panel first shows code: the
+ * Monaco, the editor brief §9 names, loaded only when the artifact panel first shows code: the
  * editor API, the syntax colouring of the basic languages (no language services), and its one
  * worker bundled by Vite so nothing is fetched from a CDN.
  */
