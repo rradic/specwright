@@ -1,11 +1,12 @@
 import { QueryClient } from "@tanstack/react-query"
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
-import { describe, expect, it } from "vitest"
-import type { ShellView } from "../../shared/bridge"
+import { beforeEach, describe, expect, it } from "vitest"
+import type { ShellOutput, ShellView } from "../../shared/bridge"
 import { BridgeProvider } from "../bridge/BridgeProvider"
 import { createFakeBridge, type FakeBridgeImpl } from "../bridge/fakeBridge"
 import { Chat } from "../chat/Chat"
 import { ProjectData } from "../data/ProjectData"
+import { initialUiState, useUiStore } from "../ui/store"
 
 const PROJECT = "/work/shop"
 
@@ -44,6 +45,10 @@ const shellTabs = () =>
   within(screen.getByRole("tablist", { name: "Shells" }))
     .queryAllByRole("tab")
     .map((tab) => tab.textContent)
+
+beforeEach(() => {
+  useUiStore.setState(initialUiState)
+})
 
 describe("the terminal panel (#65)", () => {
   it("sits under the artifact panel beside the chat, with Terminal and Problems tabs", async () => {
@@ -121,5 +126,69 @@ describe("the terminal panel (#65)", () => {
     fireEvent.keyDown(field, { key: "`", code: "Backquote", ctrlKey: true })
     expect(within(panel()).queryByRole("tab", { name: "Terminal" })).toBeNull()
     field.remove()
+  })
+})
+
+describe("⌘I (#66)", () => {
+  const session = { id: "s-1", project: PROJECT, title: "Fix tests", permissionMode: "default", created: "t", updated: "t" } as const
+
+  /** The panel with one open shell, the session s-1 active, and main answering `shellOutput` with `output`. */
+  function renderWithSession(output: ShellOutput | undefined) {
+    useUiStore.setState({ ...initialUiState, tabs: [{ kind: "session", ref: "s-1" }], activeTab: { kind: "session", ref: "s-1" } })
+    const sent: unknown[] = []
+    renderPanel([{ id: "shell-1", number: 1, output: "$ ", end: 2 }], {
+      chatSession: async () => ({ session, status: { working: false, queued: [] }, events: [] }),
+      chatSessions: async () => [{ session, status: { working: false, queued: [] } }],
+      chatSend: async (payload) => {
+        sent.push(payload)
+        return undefined
+      },
+      shellOutput: async (shell) => (shell === "shell-1" ? output : undefined)
+    })
+    return { sent }
+  }
+  const pressCmdI = () =>
+    fireEvent.keyDown(within(panel()).getByRole("tabpanel", { name: "Terminal" }), { key: "i", code: "KeyI", metaKey: true })
+
+  it("puts the last command's output in the active session's composer as an attachment, without sending it", async () => {
+    const { sent } = renderWithSession({ source: "command", command: "pnpm test", exitCode: 1, text: "1 failed" })
+    await waitFor(() => expect(shellTabs()).toEqual(["Shell 1"]))
+    const composer = await screen.findByRole("textbox", { name: "Message" })
+
+    pressCmdI()
+
+    const attached = await screen.findByRole("list", { name: "Attached" })
+    expect(within(attached).getByText("Shell 1: pnpm test")).toBeTruthy()
+    expect(sent).toEqual([])
+
+    fireEvent.change(composer, { target: { value: "Why does it fail?" } })
+    fireEvent.keyDown(composer, { key: "Enter" })
+    await waitFor(() =>
+      expect(sent).toEqual([
+        {
+          session: "s-1",
+          text: "Why does it fail?",
+          chips: [{ kind: "terminal", label: "Shell 1: pnpm test", text: "1 failed", command: "pnpm test", exitCode: 1 }]
+        }
+      ])
+    )
+  })
+
+  it("attaches the shell's last lines when it runs without integration", async () => {
+    renderWithSession({ source: "lines", text: "a\nb" })
+    await waitFor(() => expect(shellTabs()).toEqual(["Shell 1"]))
+    await screen.findByRole("textbox", { name: "Message" })
+    pressCmdI()
+    const attached = await screen.findByRole("list", { name: "Attached" })
+    expect(within(attached).getByText("Shell 1: last 200 lines")).toBeTruthy()
+  })
+
+  it("says why nothing was attached when no session is open", async () => {
+    renderPanel([{ id: "shell-1", number: 1, output: "$ ", end: 2 }], {
+      shellOutput: async () => ({ source: "lines", text: "a" })
+    })
+    await waitFor(() => expect(shellTabs()).toEqual(["Shell 1"]))
+    pressCmdI()
+    expect((await within(panel()).findByRole("alert")).textContent).toBe("Open a session to ask about this output.")
   })
 })

@@ -31,12 +31,15 @@ import {
   readCredential,
   readCredentials,
   SANDBOX_DOWNLOAD,
+  SHELL_INTEGRATION,
   type SpawnPty,
   saveProjectSettings,
   sdkChatAgent,
   setGitIdentity,
+  shellLaunch,
   startSandbox,
-  storeClaudeCredential
+  storeClaudeCredential,
+  writeShellIntegration
 } from "@specwright/engine"
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, shell, Tray, utilityProcess } from "electron"
 import { type IPty, spawn as spawnPty } from "node-pty"
@@ -155,9 +158,17 @@ function toPty(pty: IPty): Pty {
 const spawnSetupToken = ({ cols, rows }: PtySize): Pty =>
   toPty(spawnPty(SHELL, ["-ilc", "claude setup-token"], { name: "xterm-256color", cols, rows, cwd: homedir(), env: process.env }))
 
-/** A shell of the terminal panel (#65): the user's login shell in a pty, started in the project's root. */
-const spawnShell: SpawnPty = ({ cwd, cols, rows }) =>
-  toPty(spawnPty(SHELL, ["-l"], { name: "xterm-256color", cols, rows, cwd, env: process.env }))
+/**
+ * A shell of the terminal panel (#65): the user's login shell in a pty, started in the project's
+ * root, with shell integration on zsh and bash (#66) when its scripts were written (`integration`).
+ */
+const spawnShell =
+  (integration: string | undefined): SpawnPty =>
+  ({ cwd, cols, rows }) => {
+    const launch = integration === undefined ? { file: SHELL, args: ["-l"], env: {} } : shellLaunch(SHELL, integration, process.env.ZDOTDIR)
+    const env = { ...process.env, ...launch.env }
+    return toPty(spawnPty(launch.file, [...launch.args], { name: "xterm-256color", cols, rows, cwd, env }))
+  }
 
 /** The OS keychain (`safeStorage`) seals and opens credentials; nothing is stored when it is unavailable. */
 const keychain: Cipher = {
@@ -257,8 +268,13 @@ void app.whenReady().then(async () => {
       else windows.send(path, eventChannel("terminalExit"), event.code)
     }
   })
+  // Without the scripts, shells start plain: no blocks, ⌘I takes the last lines.
+  const integration = await writeShellIntegration(SHELL_INTEGRATION).then(
+    () => SHELL_INTEGRATION,
+    () => undefined
+  )
   const terminals = createTerminals({
-    spawn: spawnShell,
+    spawn: spawnShell(integration),
     // Typed as the bridge's `ShellEvent`: the engine's `TerminalEvent` must stay assignable to it.
     emit: (project, event: ShellEvent) => windows.send(project, eventChannel("shellEvent"), event)
   })

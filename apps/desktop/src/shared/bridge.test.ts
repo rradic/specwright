@@ -128,7 +128,8 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
     write: () => {},
     resize: () => {},
     close: () => {},
-    list: () => []
+    list: () => [],
+    lastOutput: () => undefined
   },
   sandbox: {
     status: async () => ({ runtime: "docker", state: "notInstalled" }),
@@ -251,6 +252,7 @@ describe("the typed bridge", () => {
       "specwright:shellInput",
       "specwright:shellResize",
       "specwright:shellClose",
+      "specwright:shellOutput",
       "specwright:sandboxStatus",
       "specwright:startSandbox",
       "specwright:openSandboxDownload",

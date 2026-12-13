@@ -35,6 +35,7 @@ import {
   type SessionRecord,
   type SessionStatus,
   type SettingsResult,
+  type ShellOutput,
   type ShellView,
   type SlashCommand,
   type Started,
@@ -163,6 +164,7 @@ export interface HandlerDeps {
     resize(shell: string, size: TerminalSize): void
     close(shell: string): void
     list(project: string): readonly ShellView[]
+    lastOutput(shell: string): ShellOutput | undefined
   }
   /** The project's sandbox (the engine's `projectSandboxStatus`, `startSandbox`, `SANDBOX_DOWNLOAD` and `buildProjectImage`). */
   readonly sandbox: {
@@ -298,6 +300,7 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       deps.terminals.close(shell)
       return undefined
     },
+    shellOutput: (shell) => deps.terminals.lastOutput(shell),
     sandboxStatus: ({ project, answers }) => deps.sandbox.status(project, answers),
     startSandbox: async (runtime) => {
       await deps.sandbox.start(runtime)
