@@ -33,6 +33,7 @@ export function ProjectWindow({ project, screens }: { project: string; screens: 
       key={setUp ? "project" : "onboarding"}
       screens={screens}
       slots={slots}
+      settingsProject={setUp ? project : undefined}
       content={setUp ? undefined : <Onboarding project={project} onCreated={() => setSetUp(true)} />}
     />
   )

@@ -7,6 +7,7 @@ import {
   type OverviewUpdate,
   type ProjectOverview,
   registerHandlers,
+  type SettingsResult,
   type Started,
   sendEvent
 } from "./bridge"
@@ -36,6 +37,13 @@ function wire(handlers: BridgeHandlers) {
   }
   return { bridge, ipcNames, send }
 }
+
+const SETTINGS = {
+  questions: [],
+  settled: { maxParallel: 2, readyBy: "human", models: { implementer: "m", reviewer: "m", fixer: "m" } },
+  models: ["m"],
+  readyBy: ["human"]
+} as const
 
 const OVERVIEW: ProjectOverview = {
   source: "local",
@@ -69,9 +77,15 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
     view: async () => {
       throw new Error("no view in this test")
     },
-    apply: async () => {}
+    apply: async () => {},
+    settings: async () => {
+      throw new Error("no settings in this test")
+    },
+    saveSettings: async () => {
+      throw new Error("no settings in this test")
+    }
   },
-  engines: { get: () => fakeEngine() },
+  engines: { get: () => fakeEngine(), reload: () => {} },
   credentials: {
     list: () => [],
     saveClaude: async () => ({ ok: true, summary: { kind: "claude", label: "oauthToken", lastFour: "0000" } }),
@@ -101,6 +115,8 @@ describe("the typed bridge", () => {
       "specwright:projectInfo",
       "specwright:onboarding",
       "specwright:applyOnboarding",
+      "specwright:projectSettings",
+      "specwright:saveProjectSettings",
       "specwright:overview",
       "specwright:refresh",
       "specwright:pausePolling",
@@ -135,6 +151,25 @@ describe("the typed bridge", () => {
     expect(opened).toEqual(["/repos/app"])
   })
 
+  it("restarts the project's engine after a saved settings change, not after a refused one", async () => {
+    const reloaded: string[] = []
+    let result: SettingsResult = { ok: true, view: SETTINGS }
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          setup: { ...deps().setup, saveSettings: async () => result },
+          engines: { get: () => fakeEngine(), reload: (path) => reloaded.push(path) }
+        })
+      )
+    )
+
+    await bridge.saveProjectSettings({ project: "/repos/app", change: { maxParallel: 2 } })
+    result = { ok: false, refusal: "parallelLimit" }
+    expect(await bridge.saveProjectSettings({ project: "/repos/app", change: { maxParallel: 0 } })).toEqual(result)
+
+    expect(reloaded).toEqual(["/repos/app"])
+  })
+
   it("asks the project's own engine for its overview and passes it the poll controls (#38)", async () => {
     const calls: string[] = []
     const asked: string[] = []
@@ -145,7 +180,8 @@ describe("the typed bridge", () => {
             get: (path) => {
               asked.push(path)
               return fakeEngine(calls)
-            }
+            },
+            reload: () => {}
           }
         })
       )
@@ -180,6 +216,7 @@ describe("the typed bridge", () => {
             }
           },
           engines: {
+            reload: () => {},
             get: () => ({
               ...fakeEngine(),
               start: async (spec, options) => {
@@ -230,6 +267,7 @@ describe("the typed bridge", () => {
       createHandlers(
         deps({
           engines: {
+            reload: () => {},
             get: () => ({
               ...fakeEngine(),
               overview: async () => {

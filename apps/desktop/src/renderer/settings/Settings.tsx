@@ -5,13 +5,15 @@ import { t } from "../i18n/t"
 import { colors, radius } from "../theme/tokens"
 import { secondaryButton } from "./buttons"
 import { ClaudeCredentialField } from "./ClaudeCredentialField"
+import { ProjectSettings } from "./ProjectSettings"
 
-/** Settings, opened from the activity bar (spec #35). Accounts is its one section until Settings → Project lands. */
-export function Settings() {
+/** Settings, opened from the activity bar (spec #35): Accounts, and Project once `project` is set up. */
+export function Settings({ project }: { project?: string | undefined }) {
   return (
     <div style={{ padding: "32px 32px 24px", display: "flex", flexDirection: "column", gap: 24, maxWidth: 720 }}>
       <h1 style={{ margin: 0, fontSize: 20, fontWeight: 600 }}>{t("settings.title")}</h1>
       <Accounts />
+      {project === undefined ? null : <ProjectSettings project={project} />}
     </div>
   )
 }

@@ -137,5 +137,21 @@
   "terminal.exited": "The command ended with code {code}.",
   "terminal.startFailed": "The terminal could not start: {reason}",
   "onboarding.claude.terminalLead": "Run claude setup-token below and sign in; the token it prints is stored for you. Or paste a token or an API key.",
-  "onboarding.claude.captureRefused": "A token was found in the output but not stored: {reason}"
+  "onboarding.claude.captureRefused": "A token was found in the output but not stored: {reason}",
+  "settings.project": "Project",
+  "settings.project.lead": "This project's .specwright/project.yaml. A change is written at once and left uncommitted; keys and comments Specwright doesn't know are kept.",
+  "settings.project.loading": "Reading the project's config…",
+  "settings.project.loadFailed": "The project's config could not be read: {reason}",
+  "settings.project.saveFailed": "The change was not saved and has been undone: {reason}",
+  "settings.project.agents": "Agents per role",
+  "settings.project.agents.implementer": "Implementer",
+  "settings.project.agents.reviewer": "Reviewer",
+  "settings.project.agents.fixer": "Fixer",
+  "settings.project.maxParallel": "Tickets built in parallel",
+  "settings.project.readyBy": "Who gives tickets ready-for-agent",
+  "settings.project.readyBy.human": "A human",
+  "settings.project.refusal.notSetUp": "the project is not set up yet (it has no .specwright/project.yaml).",
+  "settings.project.refusal.openQuestions": "a question of the config would be left unanswered.",
+  "settings.project.refusal.parallelLimit": "the parallel limit must be a whole number above 0.",
+  "settings.project.refusal.failed": "the write failed unexpectedly."
 }

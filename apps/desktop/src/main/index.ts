@@ -12,7 +12,9 @@ import {
   onboardingView,
   onPath,
   openAppState,
+  projectSettingsView,
   readCredentials,
+  saveProjectSettings,
   storeClaudeCredential
 } from "@specwright/engine"
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, utilityProcess } from "electron"
@@ -167,7 +169,9 @@ void app.whenReady().then(async () => {
       describeProject,
       setup: {
         view: (project, answers) => onboardingView(project, answers, machineAccounts(appState)),
-        apply: (project, answers) => applyOnboarding(project, answers, machineAccounts(appState))
+        apply: (project, answers) => applyOnboarding(project, answers, machineAccounts(appState)),
+        settings: (project) => projectSettingsView(project),
+        saveSettings: (project, change) => saveProjectSettings(project, change)
       },
       credentials: {
         list: () => appState.credentials(),

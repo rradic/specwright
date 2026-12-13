@@ -4,8 +4,8 @@ import { dirname, join } from "node:path"
 import { simpleGit } from "simple-git"
 import { afterEach, describe, expect, it } from "vitest"
 import { loadProjectConfig } from "../config.js"
-import { applyOnboarding, onboardingView, onboardingYaml } from "./apply.js"
-import type { MachineAccounts, OnboardingAnswers } from "./plan.js"
+import { applyOnboarding, onboardingView, onboardingYaml, projectSettingsView, saveProjectSettings } from "./apply.js"
+import type { MachineAccounts, QuestionAnswers } from "./plan.js"
 import type { RepoScan } from "./scan.js"
 
 const roots: string[] = []
@@ -32,7 +32,7 @@ async function write(root: string, files: Record<string, string>): Promise<void>
 
 const read = (root: string, path: string) => readFile(join(root, path), "utf8")
 
-const answers: Required<OnboardingAnswers> = {
+const answers: Required<QuestionAnswers> = {
   source: "local",
   pr: "github",
   base: "main",
@@ -152,6 +152,104 @@ describe("applyOnboarding", () => {
 
     await expect(applyOnboarding(root, { ...answers, glossary }, withClaude)).rejects.toThrow(/outside the repo/)
     await expect(readFile(join(root, ".specwright/project.yaml"), "utf8")).rejects.toThrow()
+  })
+})
+
+async function settingsOf(root: string) {
+  const result = await projectSettingsView(root)
+  if (!result.ok) throw new Error(result.refusal)
+  return result.view
+}
+
+describe("saveProjectSettings", () => {
+  const handWritten = [
+    "# Shop's Specwright config, kept by hand",
+    "source: local # specs live in the repo",
+    "pr: github",
+    "base: main",
+    "paths:",
+    "  adr: docs/adr/",
+    "  glossary: GLOSSARY.md",
+    "build:",
+    "  max_parallel: 4 # one per core",
+    "agents:",
+    "  implementer: { agent: claude-code, model: claude-opus-5-5 }",
+    "deploy_notes:",
+    "  owner: ops # not Specwright's",
+    ""
+  ].join("\n")
+
+  it("edits a field of a hand-written config and keeps its comments and unknown key", async () => {
+    const root = await repo({ ".specwright/project.yaml": handWritten })
+
+    await saveProjectSettings(root, { maxParallel: 2 })
+
+    const text = await read(root, ".specwright/project.yaml")
+    expect(text).toContain("# Shop's Specwright config, kept by hand\n")
+    expect(text).toContain("source: local # specs live in the repo\n")
+    expect(text).toContain("  max_parallel: 2 # one per core\n")
+    expect(text).toContain("deploy_notes:\n  owner: ops # not Specwright's\n")
+    expect((await loadProjectConfig(root)).build.maxParallel).toBe(2)
+  })
+
+  it("edits the fields Skip settled: an agent's model", async () => {
+    const root = await repo({ ".specwright/project.yaml": handWritten })
+
+    await saveProjectSettings(root, { models: { implementer: "claude-sonnet-5-5" } })
+
+    const text = await read(root, ".specwright/project.yaml")
+    expect(text).toContain("  implementer: { agent: claude-code, model: claude-sonnet-5-5 }\n")
+    const view = await settingsOf(root)
+    expect(view.settled).toEqual({
+      maxParallel: 4,
+      readyBy: "human",
+      models: { implementer: "claude-sonnet-5-5", reviewer: "claude-opus-5-5", fixer: "claude-sonnet-5-5" }
+    })
+  })
+
+  it("leaves the change in project.yaml uncommitted", async () => {
+    const root = await repo({ ".specwright/project.yaml": handWritten })
+    const git = simpleGit(root)
+
+    await saveProjectSettings(root, { base: "develop" })
+
+    expect(await read(root, ".specwright/project.yaml")).toContain("base: develop\n")
+    expect(await git.raw(["rev-list", "--count", "HEAD"])).toBe("1\n")
+    expect((await git.status()).modified).toEqual([".specwright/project.yaml"])
+  })
+
+  it("shows a value the scan did not propose as the chosen option", async () => {
+    const root = await repo({ ".specwright/project.yaml": handWritten.replace("base: main", "base: develop") })
+
+    const base = (await settingsOf(root)).questions.find((q) => q.id === "base")
+
+    expect(base?.answer).toBe("develop")
+    expect(base?.options.map((o) => o.value)).toContain("develop")
+  })
+
+  it("asks no Claude question: a credential is an account, not project config", async () => {
+    const root = await repo({ ".specwright/project.yaml": handWritten })
+
+    const result = await saveProjectSettings(root, { pr: "none" })
+
+    const view = result.ok ? result.view : undefined
+    expect(view?.questions.map((q) => q.id)).toEqual(["source", "pr", "base", "adr", "glossary"])
+    expect(view?.questions.find((q) => q.id === "pr")?.answer).toBe("none")
+  })
+
+  it("refuses a project that is not set up, writing nothing", async () => {
+    const root = await repo()
+
+    expect(await saveProjectSettings(root, { maxParallel: 2 })).toEqual({ ok: false, refusal: "notSetUp" })
+    expect(await projectSettingsView(root)).toEqual({ ok: false, refusal: "notSetUp" })
+    await expect(read(root, ".specwright/project.yaml")).rejects.toThrow()
+  })
+
+  it.each([0, 1.5])("refuses a parallel limit of %s, writing nothing", async (maxParallel) => {
+    const root = await repo({ ".specwright/project.yaml": handWritten })
+
+    expect(await saveProjectSettings(root, { maxParallel })).toEqual({ ok: false, refusal: "parallelLimit" })
+    expect(await read(root, ".specwright/project.yaml")).toBe(handWritten)
   })
 })
 
