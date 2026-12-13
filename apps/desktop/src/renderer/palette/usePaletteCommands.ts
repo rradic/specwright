@@ -11,7 +11,7 @@ import { useProject } from "../data/ProjectData"
 import { t } from "../i18n/t"
 import { useRecentProjects } from "../projects/useRecentProjects"
 import { reasonOf } from "../reasonOf"
-import { type ScreenDefinition, screenOrder } from "../screens/registry"
+import { orderScreens, type ScreenDefinition } from "../screens/registry"
 import { changeTabs } from "../shell/changeTabs"
 import { type UiState, useUiStore } from "../ui/store"
 import { type Availability, available, type Command, unavailable } from "./commands"
@@ -262,16 +262,16 @@ export function usePaletteCommands(
     })
   }
 
-  // Navigate: each screen, Settings, the other recent projects.
-  for (const screen of screens) {
-    const n = screenOrder.indexOf(screen.id) + 1
+  // Navigate: each screen, ⌘1–⌘8 by its place in the activity bar (#85), Settings, the other recent projects.
+  for (const [i, screen] of orderScreens(screens).entries()) {
+    const n = i + 1
     commands.push({
       id: `screen.${screen.id}`,
       group: "navigate",
       label: t("palette.navigate.screen", { screen: t(screen.label) }),
       keywords: screen.id,
-      shortcut: t("palette.shortcut.screen", { n }),
-      chord: { key: String(n) },
+      // Only ⌘1–⌘8 are bound: a ninth screen has no chord.
+      ...(n <= 8 ? { shortcut: t("palette.shortcut.screen", { n }), chord: { key: String(n) } } : {}),
       needs: [],
       check: () => available,
       run: () => useUiStore.getState().setActiveScreen(screen.id)

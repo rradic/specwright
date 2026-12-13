@@ -8,7 +8,7 @@ import { createFakeBridge, type FakeBridgeImpl } from "../bridge/fakeBridge"
 import { useComposerInbox } from "../chat/composerInbox"
 import { ProjectData } from "../data/ProjectData"
 import type { ScreenDefinition } from "../screens/registry"
-import { initialUiState, useUiStore } from "../ui/store"
+import { activeScreenOf, initialUiState, useUiStore } from "../ui/store"
 import { CommandPalette } from "./CommandPalette"
 
 const PROJECT = "/work/shop"
@@ -121,7 +121,7 @@ describe("the command palette (#84)", () => {
     expect(optionNames("Navigate")).toEqual([
       "Go to Overview⌘1",
       "Go to Chat, specs and artifacts⌘2",
-      "Go to Build: terminal and logs⌘5",
+      "Go to Build: terminal and logs⌘3",
       "Open Settings⌘,",
       "Open a project folder…"
     ])
@@ -289,5 +289,92 @@ describe("the command palette (#84)", () => {
         .getByRole("option", { name: /Mark #84 ready-for-agent/ })
         .getAttribute("aria-disabled")
     ).toBe("false")
+  })
+})
+
+describe("the fixed shortcuts (#85)", () => {
+  const live = { liveRuns: async () => [] }
+
+  it("opens the Build dialog for the active tab's spec with ⌘⇧B", async () => {
+    useUiStore.setState({ tabs: [{ kind: "spec", ref: "70" }], activeTab: { kind: "spec", ref: "70" } })
+    renderPalette(live)
+    // The command becomes runnable once the overview and the live runs are read.
+    pressCmdP()
+    await waitFor(() =>
+      expect(
+        within(group("Build"))
+          .getByRole("option", { name: /^Build spec #70…/ })
+          .getAttribute("aria-disabled")
+      ).toBe("false")
+    )
+    pressCmdP()
+
+    fireEvent.keyDown(window, { key: "B", metaKey: true, shiftKey: true })
+
+    expect(await screen.findByRole("dialog", { name: /^Build spec #70/ })).toBeTruthy()
+  })
+
+  it("does nothing on ⌘⇧B without an active spec, and says why", async () => {
+    renderPalette(live)
+
+    fireEvent.keyDown(window, { key: "B", metaKey: true, shiftKey: true })
+
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(screen.getByRole("alert").textContent).toBe("Open a spec's tab, or a session about one, first.")
+    // The palette shows the same reason beside the greyed command and its shortcut.
+    pressCmdP()
+    const build = within(group("Build")).getByRole("option", { name: /^Build spec…/ })
+    expect(build.getAttribute("aria-disabled")).toBe("true")
+    expect(build.textContent).toContain("Open a spec's tab, or a session about one, first.")
+  })
+
+  it("opens the activity bar's screens in its order with ⌘1–⌘8, and Settings with ⌘,", async () => {
+    renderPalette(live)
+
+    fireEvent.keyDown(window, { key: "3", metaKey: true })
+    expect(activeScreenOf(useUiStore.getState())).toBe("build")
+    fireEvent.keyDown(window, { key: "2", metaKey: true })
+    expect(activeScreenOf(useUiStore.getState())).toBe("chat")
+    fireEvent.keyDown(window, { key: ",", metaKey: true })
+    expect(activeScreenOf(useUiStore.getState())).toBe("settings")
+    fireEvent.keyDown(window, { key: "1", metaKey: true })
+    expect(activeScreenOf(useUiStore.getState())).toBe("overview")
+    // No fourth screen in this bar: ⌘4 changes nothing.
+    fireEvent.keyDown(window, { key: "4", metaKey: true })
+    expect(activeScreenOf(useUiStore.getState())).toBe("overview")
+  })
+
+  it("leaves ⌘N to the window's new-session shortcut and binds no chord while the palette is open", async () => {
+    const created: unknown[] = []
+    renderPalette({
+      ...live,
+      chatCreate: async (payload) => {
+        created.push(payload)
+        throw new Error("not here")
+      }
+    })
+
+    fireEvent.keyDown(window, { key: "n", metaKey: true })
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(created).toEqual([])
+
+    pressCmdP()
+    fireEvent.keyDown(window, { key: "3", metaKey: true })
+    expect(activeScreenOf(useUiStore.getState())).toBeUndefined()
+    expect(palette()).toBeTruthy()
+  })
+
+  it("lists each command's shortcut beside it", async () => {
+    renderPalette(live)
+    pressCmdP()
+
+    const shortcutOf = (name: RegExp) => within(within(palette()).getByRole("option", { name })).queryByText(/^[⌘⌃]/)?.textContent
+    expect(shortcutOf(/^Build spec…/)).toBe("⌘⇧B")
+    expect(shortcutOf(/^New session/)).toBe("⌘N")
+    expect(shortcutOf(/^Go to Overview/)).toBe("⌘1")
+    expect(shortcutOf(/^Go to Chat, specs and artifacts/)).toBe("⌘2")
+    expect(shortcutOf(/^Go to Build: terminal and logs/)).toBe("⌘3")
+    expect(shortcutOf(/^Open Settings/)).toBe("⌘,")
+    expect(shortcutOf(/^Stop run/)).toBeUndefined()
   })
 })
