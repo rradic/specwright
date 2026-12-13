@@ -4,6 +4,7 @@ import { useBridge } from "../bridge/BridgeProvider"
 import { applyRunEvent } from "./build"
 import { applyChatUpdate, chipChoicesKey } from "./chat"
 import { overviewKey } from "./overview"
+import { problemsKey } from "./problems"
 
 const ProjectContext = createContext<string | null>(null)
 
@@ -41,6 +42,8 @@ function EngineSync({ project }: { project: string }) {
         client.setQueryData(overviewKey(project), update)
         // The tracker changed: the specs and tickets the chat offers and the sidebar shows are read again (#59).
         void client.invalidateQueries({ queryKey: chipChoicesKey(project) })
+        // Diagnostics and Touches warnings come from the same read (#67).
+        void client.invalidateQueries({ queryKey: problemsKey(project) })
       }),
     [bridge, client, project]
   )
@@ -53,6 +56,8 @@ function EngineSync({ project }: { project: string }) {
         if (event.kind.startsWith("worker.") || event.kind.startsWith("run.")) {
           void client.invalidateQueries({ queryKey: chipChoicesKey(project) })
         }
+        // A gate's result or a run's start or end can turn a lane's last gate red or green (#67).
+        if (event.kind === "gate.result" || event.kind.startsWith("run.")) void client.invalidateQueries({ queryKey: problemsKey(project) })
       }),
     [bridge, client, project]
   )

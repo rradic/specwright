@@ -70,6 +70,8 @@ export function ArtifactPanel() {
       <div role="tabpanel" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", paddingTop: 8 }}>
         {current.kind === "file" ? (
           <FileTab key={panelTabKey(current)} tab={current} />
+        ) : current.kind === "path" ? (
+          <PathTab key={panelTabKey(current)} path={current.path} />
         ) : (
           <ItemTab key={panelTabKey(current)} number={current.number} />
         )}
@@ -82,6 +84,7 @@ function useTabName(tab: PanelTab): string {
   const project = useProject()
   const { data: item } = useItem(tab.kind === "item" ? tab.number : undefined)
   if (tab.kind === "file") return shownPath(project, tab.path)
+  if (tab.kind === "path") return tab.path
   return item === undefined
     ? t("artifact.panel.itemLoading", { number: tab.number })
     : t("artifact.panel.item", { number: tab.number, title: item.title })
@@ -154,6 +157,24 @@ function FileTab({ tab }: { tab: PanelTab & { kind: "file" } }) {
         </p>
       ) : null}
     </Body>
+  )
+}
+
+/** A project file a problem named (#67): read now, shown read-only, rendered when it is markdown. */
+function PathTab({ path }: { path: string }) {
+  const bridge = useBridge()
+  const project = useProject()
+  const { data, error } = useQuery({ queryKey: ["projectFile", project, path], queryFn: () => bridge.projectFile({ project, path }) })
+  if (data === undefined)
+    return <p style={note}>{error ? t("artifact.panel.notRead", { reason: reasonOf(error) }) : t("artifact.panel.loading")}</p>
+  return (
+    <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+      {isMarkdown(path) ? (
+        <Markdown text={data.content} />
+      ) : (
+        <CodeEditor value={data.content} path={path} readOnly label={t("artifact.panel.readOnly", { name: path })} />
+      )}
+    </div>
   )
 }
 

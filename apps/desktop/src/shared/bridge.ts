@@ -12,7 +12,7 @@
  * main to a window, each declared once in `events`.
  */
 
-import type { FinishReason, LiveRun, OutputBlock, RoundPlan, RunEvent, TicketState } from "@specwright/core"
+import type { FinishReason, Gate, LiveRun, OutputBlock, RoundPlan, RunEvent, TicketState } from "@specwright/core"
 
 /** Run events, output blocks, round plans and live runs cross with core's types: one shape everywhere (CODING_STANDARDS, Boundaries 5). */
 export type { LiveRun, OutputBlock, RoundPlan, RunEvent }
@@ -433,6 +433,49 @@ export interface ArtifactView {
   readonly decision?: ArtifactDecision
 }
 
+/** What a problem's click opens (the engine's `ProblemTarget`): a project file, a spec or ticket, or a gate's output in a run. */
+export type ProblemTarget =
+  | { readonly kind: "file"; readonly path: string }
+  | { readonly kind: "item"; readonly number: number }
+  | { readonly kind: "gate"; readonly spec: number; readonly run: string; readonly ticket?: number }
+
+/** One entry of the Problems tab (the engine's `Problem`, #67), with where it came from and what a click opens. */
+export type Problem =
+  | {
+      readonly source: "tracker"
+      readonly level: "error" | "warning"
+      readonly kind: string
+      readonly target: ProblemTarget
+    }
+  | {
+      readonly source: "touches"
+      readonly level: "warning"
+      readonly ticket: number
+      readonly warning: {
+        readonly kind: "runs-alone" | "new-key" | "ignored-key"
+        readonly key: string | undefined
+        readonly suggestion: string | undefined
+      }
+      readonly target: ProblemTarget
+    }
+  | { readonly source: "placeholder"; readonly level: "warning"; readonly name: string; readonly target: ProblemTarget }
+  | {
+      readonly source: "gate"
+      readonly level: "error"
+      readonly spec: number
+      readonly lane: string
+      readonly gate: Gate
+      readonly at: string
+      readonly ticket?: number
+      readonly target: ProblemTarget
+    }
+
+/** A project file the artifact panel previews (the engine's `ProjectFile`): its path relative to the root, and its text. */
+export interface ProjectFile {
+  readonly path: string
+  readonly content: string
+}
+
 /** A spec or ticket as the artifact panel edits it, with the hash to save against (the engine's `ItemView`). */
 export interface ItemView {
   readonly number: number
@@ -681,6 +724,10 @@ export const channels = {
   chatAcceptProposal: channel<ArtifactRequest & { readonly hash?: string }, PublishResult>(),
   /** Drops a proposal card, writing nothing (#62). */
   chatDiscardProposal: channel<ArtifactRequest, undefined>(),
+  /** The project's problems now, for the terminal panel's Problems tab (#67). */
+  problems: channel<string, readonly Problem[]>(),
+  /** A project file for the artifact panel, `path` relative to the root (#67). */
+  projectFile: channel<{ readonly project: string; readonly path: string }, ProjectFile>(),
   /** A spec or ticket for the artifact panel. */
   item: channel<{ readonly project: string; readonly number: number }, ItemView>(),
   /** Saves the artifact panel's edit of a spec or ticket, refused with theirs when it changed since `hash`. */

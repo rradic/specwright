@@ -53,7 +53,17 @@ function RunScreen({ spec, run, live }: { spec: number; run: string; live: boole
   const bridge = useBridge()
   const { stream, error } = useRunStream(project, spec, run)
   const view = useMemo(() => runView(stream?.events ?? []), [stream])
-  const [chosen, setChosen] = useState<number>()
+  // A red gate's click in Problems (#67) selects the gate's worker and turns the Tests filter on, whether this screen
+  // was just opened or already showed the run.
+  const focus = useUiStore((s) => s.buildFocus)
+  const [chosen, setChosen] = useState<number | undefined>()
+  const [testsRequest, setTestsRequest] = useState(0)
+  useEffect(() => {
+    if (focus?.spec !== spec || focus.run !== run) return
+    setChosen(focus.ticket)
+    setTestsRequest((n) => n + 1)
+    useUiStore.getState().clearBuildFocus()
+  }, [focus, spec, run])
   /** The instructions this screen sent, by ticket, until the run tells what became of them. */
   const [sent, setSent] = useState<ReadonlyMap<number, readonly SentInstruction[]>>(new Map())
   if (error) return <Note text={t("build.history.notRead", { reason: reasonOf(error) })} />
@@ -124,6 +134,7 @@ function RunScreen({ spec, run, live }: { spec: number; run: string; live: boole
         events={stream.events}
         blocks={stream.blocks}
         selected={selected}
+        testsRequest={testsRequest}
       />
     </div>
   )

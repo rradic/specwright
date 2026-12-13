@@ -19,6 +19,8 @@ import {
   type OnboardingView,
   type PermissionMode,
   type Prerequisite,
+  type Problem,
+  type ProjectFile,
   type ProjectOverview,
   type ProjectSummary,
   type ProjectTabs,
@@ -69,6 +71,8 @@ export interface ProjectEngine {
   /** Each chip's content read now (the engine's `attachments`). */
   attachments(chips: readonly Chip[]): Promise<readonly SessionBlockOf<"attachment">[]>
   item(number: number): Promise<ItemView>
+  problems(): Promise<readonly Problem[]>
+  projectFile(path: string): Promise<ProjectFile>
   saveItem(number: number, body: string, hash: string): Promise<SaveItemResult>
   /** One of the chat agent's tracker tools, run over the tracker (#62). */
   trackerTool(name: string, input: unknown): Promise<{ readonly text: string; readonly isError: boolean; readonly proposal?: Proposal }>
@@ -425,6 +429,8 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       await deps.chat.saveFile(session, id, content)
       return undefined
     },
+    problems: (project) => deps.engines.get(project).problems(),
+    projectFile: ({ project, path }) => deps.engines.get(project).projectFile(path),
     item: ({ project, number }) => deps.engines.get(project).item(number),
     saveItem: ({ project, number, body, hash }) => deps.engines.get(project).saveItem(number, body, hash)
   }

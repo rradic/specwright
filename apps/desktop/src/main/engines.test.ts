@@ -30,6 +30,8 @@ function fakeSpawn() {
         chipChoices: async () => ({ specs: [], adrs: [] }),
         attachments: async () => [],
         item: async () => ({ number: 1, title: "", body: "", hash: "" }),
+        problems: async () => [],
+        projectFile: async (path) => ({ path, content: "" }),
         saveItem: async () => ({ ok: true, hash: "" }),
         trackerTool: async () => ({ text: "", isError: false }),
         publishProposal: async () => ({ ok: true, numbers: [] }),
