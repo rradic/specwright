@@ -1,9 +1,10 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { QueryClient } from "@tanstack/react-query"
 import { act, fireEvent, render, screen, within } from "@testing-library/react"
 import { beforeEach, describe, expect, it } from "vitest"
 import type { ConnectGitHubResult, CredentialSummary, OnboardingView, Question } from "../../shared/bridge"
 import { BridgeProvider } from "../bridge/BridgeProvider"
 import { createFakeBridge, type FakeBridge } from "../bridge/fakeBridge"
+import { ProjectData } from "../data/ProjectData"
 import { ProjectWindow } from "../projects/ProjectWindow"
 import type { ScreenDefinition } from "../screens/registry"
 import { initialUiState, useUiStore } from "../ui/store"
@@ -84,9 +85,9 @@ function fakeMain(options: { setUp?: boolean; gh?: boolean; ghImport?: ConnectGi
   })
   render(
     <BridgeProvider bridge={bridge}>
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <ProjectData project="/work/shop" client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <ProjectWindow project="/work/shop" screens={[overview]} />
-      </QueryClientProvider>
+      </ProjectData>
     </BridgeProvider>
   )
   return {

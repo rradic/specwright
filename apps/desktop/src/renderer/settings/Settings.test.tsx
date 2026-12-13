@@ -1,9 +1,10 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { QueryClient } from "@tanstack/react-query"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, expectTypeOf, it } from "vitest"
 import type { CredentialSummary, OnboardingView, Question, SaveCredentialResult } from "../../shared/bridge"
 import { BridgeProvider } from "../bridge/BridgeProvider"
 import { createFakeBridge, type FakeBridge } from "../bridge/fakeBridge"
+import { ProjectData } from "../data/ProjectData"
 import { ProjectWindow } from "../projects/ProjectWindow"
 import type { ScreenDefinition } from "../screens/registry"
 
@@ -59,9 +60,9 @@ function renderProject(options: { removeFails?: boolean; refuseSave?: SaveCreden
   })
   render(
     <BridgeProvider bridge={bridge}>
-      <QueryClientProvider client={new QueryClient()}>
+      <ProjectData project="/work/shop" client={new QueryClient()}>
         <ProjectWindow project="/work/shop" screens={[overview]} />
-      </QueryClientProvider>
+      </ProjectData>
     </BridgeProvider>
   )
 }
