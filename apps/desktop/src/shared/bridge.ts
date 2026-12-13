@@ -286,6 +286,19 @@ export interface TerminalSize {
   readonly rows: number
 }
 
+/** A shell of the terminal panel (the engine's `ShellView`): its tab number and recent output, up to `end` characters sent in all (#65). */
+export interface ShellView {
+  readonly id: string
+  readonly number: number
+  readonly output: string
+  readonly end: number
+}
+
+/** Output of a shell of the panel, with how much it has sent in all, or that it exited (the engine's `TerminalEvent`). */
+export type ShellEvent =
+  | { readonly kind: "output"; readonly shell: string; readonly data: string; readonly end: number }
+  | { readonly kind: "exit"; readonly shell: string; readonly code: number }
+
 /** Which agents the machine has: whether `claude` is on the PATH. */
 export interface AgentAvailability {
   readonly claude: boolean
@@ -476,6 +489,14 @@ export const channels = {
   setupTokenStart: channel<{ readonly project: string; readonly size: TerminalSize }, undefined>(),
   /** Keys typed in the terminal. */
   terminalInput: channel<{ readonly project: string; readonly data: string }, undefined>(),
+  /** The terminal panel's open shells of the project, with their recent output (#65). */
+  shells: channel<string, readonly ShellView[]>(),
+  /** Starts a shell in the project's root; its output comes back as `shellEvent`. */
+  shellOpen: channel<{ readonly project: string; readonly size: TerminalSize }, ShellView>(),
+  /** Keys typed in a shell of the panel. */
+  shellInput: channel<{ readonly shell: string; readonly data: string }, undefined>(),
+  shellResize: channel<{ readonly shell: string; readonly size: TerminalSize }, undefined>(),
+  shellClose: channel<string, undefined>(),
   /**
    * The project's sandbox: its runtime installed, running, and holding the current Dockerfile's
    * image; `answers` are onboarding's so far, which may name the image's repo.
@@ -531,6 +552,8 @@ export const events = {
   terminalOutput: event<string>(),
   /** The terminal's command ended, with its exit code. */
   terminalExit: event<number>(),
+  /** Output of a shell of the window's terminal panel, or that it exited (#65). */
+  shellEvent: event<ShellEvent>(),
   /** A token was captured from `claude setup-token`'s output: what was stored, or why not. */
   claudeCaptured: event<SaveCredentialResult>(),
   /** Output of the image build the window started, as the runtime wrote it. */

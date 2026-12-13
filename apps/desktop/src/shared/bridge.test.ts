@@ -116,7 +116,14 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
     setClientId: () => {}
   },
   githubChanged: () => {},
-  terminals: { start: () => {}, input: () => {} },
+  setupToken: { start: () => {}, input: () => {} },
+  terminals: {
+    open: () => ({ id: "", number: 1, output: "", end: 0 }),
+    write: () => {},
+    resize: () => {},
+    close: () => {},
+    list: () => []
+  },
   sandbox: {
     status: async () => ({ runtime: "docker", state: "notInstalled" }),
     start: async () => {},
@@ -220,6 +227,11 @@ describe("the typed bridge", () => {
       "specwright:saveGithubClientId",
       "specwright:setupTokenStart",
       "specwright:terminalInput",
+      "specwright:shells",
+      "specwright:shellOpen",
+      "specwright:shellInput",
+      "specwright:shellResize",
+      "specwright:shellClose",
       "specwright:sandboxStatus",
       "specwright:startSandbox",
       "specwright:openSandboxDownload",
@@ -462,7 +474,7 @@ describe("the typed bridge", () => {
     const { bridge } = wire(
       createHandlers(
         deps({
-          terminals: {
+          setupToken: {
             start: (project, size) => calls.push(["start", project, size]),
             input: (project, data) => calls.push(["input", project, data])
           },

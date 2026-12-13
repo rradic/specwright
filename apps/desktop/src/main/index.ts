@@ -11,6 +11,8 @@ import {
   createChat,
   createGitHubAuth,
   createInitialCommit,
+  createSetupTokenTerminals,
+  createTerminals,
   describeProject,
   type Endpoint,
   gitPrerequisites,
@@ -22,11 +24,14 @@ import {
   onboardingView,
   onPath,
   openAppState,
+  type Pty,
+  type PtySize,
   projectSandboxStatus,
   projectSettingsView,
   readCredential,
   readCredentials,
   SANDBOX_DOWNLOAD,
+  type SpawnPty,
   saveProjectSettings,
   sdkChatAgent,
   setGitIdentity,
@@ -34,13 +39,12 @@ import {
   storeClaudeCredential
 } from "@specwright/engine"
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, shell, Tray, utilityProcess } from "electron"
-import { spawn as spawnPty } from "node-pty"
+import { type IPty, spawn as spawnPty } from "node-pty"
 import { toEngineArgs, toEngineEnv } from "../engine/args"
-import { eventChannel, registerHandlers } from "../shared/bridge"
+import { eventChannel, registerHandlers, type ShellEvent } from "../shared/bridge"
 import { createProjectEngines, type EngineProcess } from "./engines"
 import { createHandlers, forwardChatUpdates } from "./handlers"
 import { createQuitGuard, quitDialog } from "./quit"
-import { createSetupTokenTerminals, type Pty } from "./terminal"
 import { trayMenu } from "./tray"
 import { createProjectWindows, type WindowEvents, type WindowHandle } from "./windows"
 
@@ -136,22 +140,24 @@ const runCommand: CommandRunner = (command, args) =>
 /** The user's login shell: it runs `claude setup-token` and gives the PATH `claude` and `gh` are found on. */
 const SHELL = process.env.SHELL || "/bin/zsh"
 
-/** `claude setup-token` in a pty, through the login shell so its PATH and a missing `claude` read as in Terminal. */
-function spawnSetupToken(size: { cols: number; rows: number }): Pty {
-  const pty = spawnPty(SHELL, ["-ilc", "claude setup-token"], {
-    name: "xterm-256color",
-    cols: size.cols,
-    rows: size.rows,
-    cwd: homedir(),
-    env: process.env
-  })
+/** Adapts a node-pty process to the engine's `Pty` port. */
+function toPty(pty: IPty): Pty {
   return {
     onData: (listener) => void pty.onData(listener),
     onExit: (listener) => void pty.onExit(listener),
     write: (data) => pty.write(data),
+    resize: ({ cols, rows }) => pty.resize(cols, rows),
     kill: () => pty.kill()
   }
 }
+
+/** `claude setup-token` in a pty, through the login shell so its PATH and a missing `claude` read as in Terminal. */
+const spawnSetupToken = ({ cols, rows }: PtySize): Pty =>
+  toPty(spawnPty(SHELL, ["-ilc", "claude setup-token"], { name: "xterm-256color", cols, rows, cwd: homedir(), env: process.env }))
+
+/** A shell of the terminal panel (#65): the user's login shell in a pty, started in the project's root. */
+const spawnShell: SpawnPty = ({ cwd, cols, rows }) =>
+  toPty(spawnPty(SHELL, ["-l"], { name: "xterm-256color", cols, rows, cwd, env: process.env }))
 
 /** The OS keychain (`safeStorage`) seals and opens credentials; nothing is stored when it is unavailable. */
 const keychain: Cipher = {
@@ -242,16 +248,31 @@ void app.whenReady().then(async () => {
     onRunEvent: (project, event) => windows.send(project, eventChannel("runEvent"), event),
     onOutput: (project, block) => windows.send(project, eventChannel("workerOutput"), block)
   })
-  const terminals = createSetupTokenTerminals({
+  const setupToken = createSetupTokenTerminals({
     spawn: spawnSetupToken,
     store: (token) => storeClaudeCredential(appState, keychain, token),
-    send: (path, ipcName, payload) => windows.send(path, ipcName, payload)
+    emit: (path, event) => {
+      if (event.type === "output") windows.send(path, eventChannel("terminalOutput"), event.data)
+      else if (event.type === "captured") windows.send(path, eventChannel("claudeCaptured"), event.result)
+      else windows.send(path, eventChannel("terminalExit"), event.code)
+    }
+  })
+  const terminals = createTerminals({
+    spawn: spawnShell,
+    // Typed as the bridge's `ShellEvent`: the engine's `TerminalEvent` must stay assignable to it.
+    emit: (project, event: ShellEvent) => windows.send(project, eventChannel("shellEvent"), event)
   })
   const windows = createProjectWindows({
     appState,
     describeProject,
     engines,
-    terminals,
+    // A closed window ends its setup-token command and its shells; shells are never restored (#65).
+    terminals: {
+      stop: (project) => {
+        setupToken.stop(project)
+        terminals.closeAll(project)
+      }
+    },
     factory: {
       project: (path, bounds, events) => browserWindow(bounds ?? { width: 1440, height: 900 }, { project: path }, events),
       welcome: (events) => browserWindow({ width: 960, height: 640 }, {}, events)
@@ -315,6 +336,7 @@ void app.whenReady().then(async () => {
         tellWindows()
       },
       engines,
+      setupToken,
       terminals,
       sandbox: {
         status: (project, answers) => projectSandboxStatus(project, answers, runCommand),

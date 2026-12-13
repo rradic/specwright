@@ -29,6 +29,7 @@ import {
   type SessionRecord,
   type SessionStatus,
   type SettingsResult,
+  type ShellView,
   type SlashCommand,
   type Started,
   sessionOf,
@@ -134,9 +135,17 @@ export interface HandlerDeps {
   /** The GitHub account was connected, replaced or removed: every engine reads it again and every window is told. */
   readonly githubChanged: () => void
   /** The setup-token terminal of each project window (`createSetupTokenTerminals`). */
-  readonly terminals: {
+  readonly setupToken: {
     start(project: string, size: TerminalSize): void
     input(project: string, data: string): void
+  }
+  /** The terminal panel's shells of every project window (the engine's `createTerminals`, #65). */
+  readonly terminals: {
+    open(project: string, size: TerminalSize): ShellView
+    write(shell: string, data: string): void
+    resize(shell: string, size: TerminalSize): void
+    close(shell: string): void
+    list(project: string): readonly ShellView[]
   }
   /** The project's sandbox (the engine's `projectSandboxStatus`, `startSandbox`, `SANDBOX_DOWNLOAD` and `buildProjectImage`). */
   readonly sandbox: {
@@ -249,11 +258,25 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       return deps.github.clientId()
     },
     setupTokenStart: ({ project, size }) => {
-      deps.terminals.start(project, size)
+      deps.setupToken.start(project, size)
       return undefined
     },
     terminalInput: ({ project, data }) => {
-      deps.terminals.input(project, data)
+      deps.setupToken.input(project, data)
+      return undefined
+    },
+    shells: (project) => deps.terminals.list(project),
+    shellOpen: ({ project, size }) => deps.terminals.open(project, size),
+    shellInput: ({ shell, data }) => {
+      deps.terminals.write(shell, data)
+      return undefined
+    },
+    shellResize: ({ shell, size }) => {
+      deps.terminals.resize(shell, size)
+      return undefined
+    },
+    shellClose: (shell) => {
+      deps.terminals.close(shell)
       return undefined
     },
     sandboxStatus: ({ project, answers }) => deps.sandbox.status(project, answers),
