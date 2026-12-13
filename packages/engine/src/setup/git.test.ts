@@ -5,7 +5,7 @@ import { simpleGit } from "simple-git"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { applyOnboarding } from "./apply.js"
 import { createInitialCommit, initializeGit, setGitIdentity } from "./git.js"
-import { missingPrerequisites, scanRepo } from "./scan.js"
+import { gitPrerequisites, missingPrerequisites, scanRepo } from "./scan.js"
 
 const roots: string[] = []
 
@@ -32,6 +32,10 @@ afterEach(async () => {
 })
 
 describe("the scan's prerequisites", () => {
+  it("gitPrerequisites reports them for a folder in one call", async () => {
+    expect(await gitPrerequisites(await folder(), { path: "" })).toEqual(["git"])
+  })
+
   it("reports a folder that is not a git repository", async () => {
     expect(missingPrerequisites(await scanRepo(await folder(), { path: "" }))).toEqual(["git"])
   })

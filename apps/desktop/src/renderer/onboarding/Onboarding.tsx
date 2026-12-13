@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import type { OnboardingAnswers, OnboardingView, Question } from "../../shared/bridge"
+import { isMachineQuestion, type OnboardingAnswers, type OnboardingView, type Question } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 import { t } from "../i18n/t"
 import { colors, fonts, radius, target } from "../theme/tokens"
@@ -10,13 +10,10 @@ import { GitQuestion, IdentityQuestion } from "./GitQuestions"
 import { QuestionCard } from "./QuestionCard"
 import { SandboxQuestion } from "./SandboxQuestion"
 
-/** The questions this machine (an account, the sandbox) or the repository (a git prerequisite) answers, not `project.yaml`. */
-const isAccount = (q: Question) => q.id === "claude" || q.id === "github" || q.id === "sandbox" || q.id === "git" || q.id === "identity"
-
-/** Every open question of `project.yaml` answered with its recommendation, as "Skip, use defaults" does; an account has no default. */
+/** Every open question of `project.yaml` answered with its recommendation, as "Skip, use defaults" does; a machine question has no default. */
 function withDefaults(questions: readonly Question[], answers: OnboardingAnswers): OnboardingAnswers {
   return Object.fromEntries([
-    ...questions.filter((q) => !isAccount(q)).map((q) => [q.id, q.answer ?? q.recommended] as const),
+    ...questions.filter((q) => !isMachineQuestion(q.id)).map((q) => [q.id, q.answer ?? q.recommended] as const),
     ...Object.entries(answers).filter(([, value]) => value !== undefined)
   ]) as OnboardingAnswers
 }

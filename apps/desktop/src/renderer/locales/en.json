@@ -236,6 +236,7 @@
   "overview.git.git": "This folder is not a git repository.",
   "overview.git.identity": "Git has no user.name or user.email for this repository.",
   "overview.git.createCommit": "Create initial commit",
+  "overview.git.commitNeedsIdentity": "Set the git identity first; the initial commit is made under it.",
   "overview.git.commitFailed": "The initial commit failed: {reason}",
   "overview.git.checkFailed": "Couldn't check the repository: {reason}"
 }

@@ -102,6 +102,14 @@ export type Reason =
   | { readonly kind: "noGit" }
   | { readonly kind: "identity"; readonly name?: string; readonly email?: string }
 
+/** The questions `project.yaml` does not answer: an account, the sandbox, or a git prerequisite. */
+export type MachineQuestionId = "github" | "claude" | "sandbox" | "git" | "identity"
+
+/** True for a question this machine or the repository's git state answers, not a value in `project.yaml`. */
+export function isMachineQuestion(id: QuestionId): id is MachineQuestionId {
+  return id === "github" || id === "claude" || id === "sandbox" || id === "git" || id === "identity"
+}
+
 export interface Question {
   readonly id: QuestionId
   readonly options: readonly { readonly value: string; readonly disabled?: Reason }[]

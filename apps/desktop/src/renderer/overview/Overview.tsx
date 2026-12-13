@@ -98,6 +98,8 @@ function GitPrerequisites({ project }: { project: string }) {
     return <p style={{ margin: 0, color: colors.textMuted, fontSize: 13 }}>{t("overview.git.checkFailed", { reason: error.message })}</p>
   }
   if (missing === undefined || missing.length === 0) return null
+  const needsIdentity = missing.includes("commits") && missing.includes("identity")
+  const canCommit = missing.includes("commits") && !needsIdentity
   return (
     <section
       aria-labelledby="overview-git"
@@ -118,13 +120,14 @@ function GitPrerequisites({ project }: { project: string }) {
           {t(prerequisiteText[prerequisite])}
         </p>
       ))}
-      {missing.includes("commits") ? (
+      {canCommit && (
         <div>
           <button type="button" disabled={commit.isPending} onClick={() => commit.mutate()} style={secondaryButton(commit.isPending)}>
             {t("overview.git.createCommit")}
           </button>
         </div>
-      ) : null}
+      )}
+      {needsIdentity && <p style={{ margin: 0, color: colors.textMuted, fontSize: 13 }}>{t("overview.git.commitNeedsIdentity")}</p>}
       {commit.error ? (
         <p role="alert" style={{ margin: 0, fontSize: 13 }}>
           {t("overview.git.commitFailed", { reason: commit.error.message })}

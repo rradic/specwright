@@ -57,6 +57,11 @@ export function missingPrerequisites(scan: RepoScan): Prerequisite[] {
   return missing
 }
 
+/** What the folder lacks from git before a lane can be cut: one scan and its prerequisites, for the Overview. */
+export async function gitPrerequisites(folder: string, options: ScanOptions = {}): Promise<Prerequisite[]> {
+  return missingPrerequisites(await scanRepo(folder, options))
+}
+
 export interface ScanOptions {
   /** The PATH searched for `gh` and `claude`; `process.env.PATH` by default. */
   readonly path?: string

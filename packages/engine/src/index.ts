@@ -120,6 +120,7 @@ export {
   startSandbox
 } from "./setup/sandbox.js"
 export {
+  gitPrerequisites,
   missingPrerequisites,
   onPath,
   type Prerequisite,

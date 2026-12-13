@@ -11,11 +11,11 @@ import {
   createInitialCommit,
   describeProject,
   type Endpoint,
+  gitPrerequisites,
   initializeGit,
   KeychainUnavailableError,
   loginShellPath,
   machineAccounts,
-  missingPrerequisites,
   type OnboardingAnswers,
   onboardingView,
   onPath,
@@ -26,7 +26,6 @@ import {
   readCredentials,
   SANDBOX_DOWNLOAD,
   saveProjectSettings,
-  scanRepo,
   setGitIdentity,
   startSandbox,
   storeClaudeCredential
@@ -231,7 +230,7 @@ void app.whenReady().then(async () => {
       git: {
         initialize: (project, base) => initializeGit(project, base),
         setIdentity: (project, identity) => setGitIdentity(project, identity),
-        missing: async (project) => missingPrerequisites(await scanRepo(project)),
+        missing: async (project) => gitPrerequisites(project),
         initialCommit: (project) => createInitialCommit(project)
       },
       credentials: {

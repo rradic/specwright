@@ -180,6 +180,15 @@ describe("Overview", () => {
     expect(screen.getByRole("region", { name: "Nothing can build yet" })).toBeTruthy()
   })
 
+  it("offers no commit while the identity is missing, and points to the identity first", async () => {
+    const { bridge } = fake({ gitPrerequisites: async () => ["identity", "commits"] })
+    renderOverview(bridge)
+
+    const blocked = await screen.findByRole("region", { name: "Nothing can build yet" })
+    expect(within(blocked).queryByRole("button", { name: "Create initial commit" })).toBeNull()
+    expect(within(blocked).getByText("Set the git identity first; the initial commit is made under it.")).toBeTruthy()
+  })
+
   it("shows nothing about git for a repository ready to build", async () => {
     const { bridge } = fake()
     renderOverview(bridge)
