@@ -152,6 +152,16 @@ export {
 export { openProjectEngine, type ProjectHostOptions, serveProject } from "./host/project.js"
 export { loginShellPath } from "./host/shell-path.js"
 export {
+  createDocument,
+  type DocumentRef,
+  deleteDocument,
+  type EditableTab,
+  type NewKind,
+  type SaveDocumentResult,
+  saveDocument,
+  watchLibrary
+} from "./library/edit.js"
+export {
   type IncludedItem,
   type InclusionEntry,
   type InclusionTab,

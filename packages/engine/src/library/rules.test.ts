@@ -82,9 +82,9 @@ describe("listRules", () => {
     await put(root, "CLAUDE.md", "# House\n")
     await put(home, ".specwright/agent-rules/solid.md", "# SOLID\n")
 
-    expect(await readRule({ root, home }, "project", "CLAUDE.md")).toEqual({ content: "# House\n" })
-    expect(await readRule({ root, home }, "global", ".specwright/agent-rules/solid.md")).toEqual({ content: "# SOLID\n" })
-    expect(await readRule({ root, home }, "engine", "fixer.md")).toEqual({
+    expect(await readRule({ root, home }, "project", "CLAUDE.md")).toMatchObject({ content: "# House\n" })
+    expect(await readRule({ root, home }, "global", ".specwright/agent-rules/solid.md")).toMatchObject({ content: "# SOLID\n" })
+    expect(await readRule({ root, home }, "engine", "fixer.md")).toMatchObject({
       content: await readFile(new URL("fixer.md", DEFAULTS), "utf8")
     })
     await expect(readRule({ root, home }, "project", "package.json")).rejects.toBeInstanceOf(Invalid)

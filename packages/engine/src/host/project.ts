@@ -95,6 +95,9 @@ function unavailableEngine(error: unknown): Engine {
     ruleDocument: fail,
     skills: fail,
     skillDocument: fail,
+    saveDocument: fail,
+    createDocument: fail,
+    deleteDocument: fail,
     inclusion: fail,
     setInclusion: fail,
     includedItems: fail,
@@ -105,6 +108,7 @@ function unavailableEngine(error: unknown): Engine {
     resume: fail,
     subscribe: quiet,
     subscribeOutput: quiet,
-    subscribeOverview: quiet
+    subscribeOverview: quiet,
+    subscribeLibrary: quiet
   }
 }

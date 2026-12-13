@@ -9,6 +9,7 @@ import { join, relative, sep } from "node:path"
 import { adrStatus, type Citation, type CitingItem, citedBy, glossaryTerms, termsUsed } from "@specwright/core"
 import type { ProjectConfig } from "../config.js"
 import { Invalid, type Tracker } from "../tracker.js"
+import { contentHash } from "./hash.js"
 
 /** Where the user's global knowledge lives, under their home folder. */
 export const GLOBAL_KNOWLEDGE = join(".specwright", "knowledge")
@@ -50,6 +51,8 @@ export interface KnowledgeSource {
 /** A document's text, with an ADR's status (only when it states one), Cited by and glossary terms. */
 export interface KnowledgeDocument {
   readonly content: string
+  /** The content's hash at this read; Save is checked against it (#73). */
+  readonly hash: string
   readonly adr?: {
     readonly status?: string
     /** The tracker's specs and tickets citing it, or why they couldn't be read. */
@@ -161,7 +164,8 @@ export async function readKnowledge(
   if (!listed) throw new Invalid(`${path} is not knowledge in the Library.`)
   const file = scope === "project" ? join(source.root, path) : join(scan.global, path)
   const content = await readFile(file, "utf8")
-  if (!isAdr) return { content }
+  const hash = contentHash(content)
+  if (!isAdr) return { content, hash }
   const glossary = scan.glossaryFound ? await readFile(join(source.root, source.paths.glossary), "utf8").catch(() => "") : ""
   const status = adrStatus(content)
   const cited = await citingItems(source.tracker).then(
@@ -170,6 +174,7 @@ export async function readKnowledge(
   )
   return {
     content,
+    hash,
     adr: { ...(status === undefined ? {} : { status }), citedBy: cited, terms: termsUsed(content, glossaryTerms(glossary)) }
   }
 }

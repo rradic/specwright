@@ -333,3 +333,14 @@ export async function writeInclusionSetting(root: string, scope: "project" | "gl
   await mkdir(dirname(file), { recursive: true })
   await writeFile(file, String(doc))
 }
+
+/** Drops one item's inclusion (its file deleted), keeping other keys and comments; nothing is written when it has none. */
+export async function deleteInclusionSetting(root: string, scope: "project" | "global", key: string): Promise<void> {
+  const file = settingsFile(root, scope)
+  const text = await readOptional(file)
+  if (text === undefined) return
+  const doc = parseDocument(text)
+  if (doc.errors.length > 0 || !doc.hasIn(["knowledge", key])) return
+  doc.deleteIn(["knowledge", key])
+  await writeFile(file, String(doc))
+}
