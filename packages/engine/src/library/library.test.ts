@@ -81,6 +81,20 @@ describe("listKnowledge", () => {
     })
   })
 
+  it("lists a file once however the paths spell it", async () => {
+    await put(root, "docs/adr/0001-a.md", "# A")
+    await put(root, "docs/GLOSSARY.md", "# G")
+    const { items } = await listKnowledge({
+      root,
+      home,
+      paths: { adr: "./docs/adr", glossary: "./docs/GLOSSARY.md", knowledge: ["docs/"] }
+    })
+    expect(items.map((i) => [i.kind, i.path])).toEqual([
+      ["adr", "docs/adr/0001-a.md"],
+      ["glossary", "docs/GLOSSARY.md"]
+    ])
+  })
+
   it("reads the folders paths names, and says what it found nowhere", async () => {
     await put(root, "decisions/0001-use-git.md", "# Use git\n")
     await put(root, "notes/domain.md", "# Domain\n")

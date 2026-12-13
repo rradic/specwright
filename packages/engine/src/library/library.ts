@@ -85,26 +85,38 @@ async function titleOf(file: string, path: string): Promise<string> {
   return heading ?? (path.split("/").pop() ?? path).replace(/\.md$/i, "")
 }
 
-/** The project's ADRs (`paths.adr`), its glossary (`paths.glossary`), its docs (`paths.knowledge`) and the user's global knowledge. */
-export async function listKnowledge({ root, home, paths }: KnowledgeSource): Promise<KnowledgeList> {
+const normalize = (root: string, path: string) => toPosix(relative(root, join(root, path)))
+
+/** The files the Library lists, without reading any: the same project-relative spelling for every path, so they dedupe. */
+async function scanKnowledge({ root, home, paths }: KnowledgeSource) {
   const adrFolder = folderOf(paths.adr)
   const global = join(home, GLOBAL_KNOWLEDGE)
-  const [adrs, glossaryFound, adrFound] = await Promise.all([
-    markdownUnder(join(root, adrFolder)).then((files) => files.map((f) => `${adrFolder}${f}`)),
+  const glossaryPath = normalize(root, paths.glossary)
+  const [adrFiles, glossaryFound, adrFound, globalFiles] = await Promise.all([
+    markdownUnder(join(root, adrFolder)),
     stat(join(root, paths.glossary)).then(
       (s) => s.isFile(),
       () => false
     ),
-    exists(join(root, adrFolder))
+    exists(join(root, adrFolder)),
+    markdownUnder(global)
   ])
-  const taken = new Set([...adrs, toPosix(paths.glossary)])
+  const adrs = adrFiles.map((f) => normalize(root, join(adrFolder, f)))
+  const taken = new Set([...adrs, glossaryPath])
   const docs = new Set<string>()
   for (const folder of paths.knowledge.map(folderOf)) {
     for (const file of await markdownUnder(join(root, folder))) {
-      const path = toPosix(relative(root, join(root, folder, file)))
+      const path = normalize(root, join(folder, file))
       if (!taken.has(path)) docs.add(path)
     }
   }
+  return { global, adrs, glossaryPath, glossaryFound, adrFound, docs: [...docs].sort(), globalFiles }
+}
+
+/** The project's ADRs (`paths.adr`), its glossary (`paths.glossary`), its docs (`paths.knowledge`) and the user's global knowledge. */
+export async function listKnowledge(source: KnowledgeSource): Promise<KnowledgeList> {
+  const { root, paths } = source
+  const scan = await scanKnowledge(source)
   const project = async (kind: KnowledgeKind, path: string): Promise<KnowledgeItem> => ({
     scope: "project",
     kind,
@@ -112,20 +124,20 @@ export async function listKnowledge({ root, home, paths }: KnowledgeSource): Pro
     title: await titleOf(join(root, path), path)
   })
   const items = await Promise.all([
-    ...adrs.map((p) => project("adr", p)),
-    ...(glossaryFound ? [project("glossary", toPosix(paths.glossary))] : []),
-    ...[...docs].sort().map((p) => project("doc", p)),
-    ...(await markdownUnder(global)).map(
-      async (path): Promise<KnowledgeItem> => ({ scope: "global", kind: "doc", path, title: await titleOf(join(global, path), path) })
+    ...scan.adrs.map((p) => project("adr", p)),
+    ...(scan.glossaryFound ? [project("glossary", scan.glossaryPath)] : []),
+    ...scan.docs.map((p) => project("doc", p)),
+    ...scan.globalFiles.map(
+      async (path): Promise<KnowledgeItem> => ({ scope: "global", kind: "doc", path, title: await titleOf(join(scan.global, path), path) })
     )
   ])
   return {
     items,
     looked: {
-      adr: { path: paths.adr, found: adrFound },
-      glossary: { path: paths.glossary, found: glossaryFound },
-      knowledge: { paths: paths.knowledge, found: docs.size > 0 },
-      global
+      adr: { path: paths.adr, found: scan.adrFound },
+      glossary: { path: paths.glossary, found: scan.glossaryFound },
+      knowledge: { paths: paths.knowledge, found: scan.docs.length > 0 },
+      global: scan.global
     }
   }
 }
@@ -139,15 +151,17 @@ export async function readKnowledge(
   scope: LibraryScope,
   path: string
 ): Promise<KnowledgeDocument> {
-  const { items } = await listKnowledge(source)
-  const item = items.find((i) => i.scope === scope && i.path === path)
-  if (item === undefined) throw new Invalid(`${path} is not knowledge in the Library.`)
-  const file = scope === "project" ? join(source.root, path) : join(source.home, GLOBAL_KNOWLEDGE, path)
+  const scan = await scanKnowledge(source)
+  const isAdr = scope === "project" && scan.adrs.includes(path)
+  const listed =
+    scope === "global"
+      ? scan.globalFiles.includes(path)
+      : isAdr || scan.docs.includes(path) || (scan.glossaryFound && path === scan.glossaryPath)
+  if (!listed) throw new Invalid(`${path} is not knowledge in the Library.`)
+  const file = scope === "project" ? join(source.root, path) : join(scan.global, path)
   const content = await readFile(file, "utf8")
-  if (item.kind !== "adr") return { content }
-  const glossary = items.some((i) => i.kind === "glossary")
-    ? await readFile(join(source.root, source.paths.glossary), "utf8").catch(() => "")
-    : ""
+  if (!isAdr) return { content }
+  const glossary = scan.glossaryFound ? await readFile(join(source.root, source.paths.glossary), "utf8").catch(() => "") : ""
   const status = adrStatus(content)
   const cited = await citingItems(source.tracker).then(
     (all) => ({ ok: true as const, items: citedBy(path, all) }),
