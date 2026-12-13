@@ -46,6 +46,16 @@ export {
 } from "./host/ipc.js"
 export { type LocalTrackerOptions, localTracker } from "./local/tracker.js"
 export { type Prompt, type PromptRun, renderPrompt, type UnknownPlaceholder } from "./prompts/render.js"
+export { applyOnboarding, LOGS_IGNORE, type OnboardingView, onboardingView, onboardingYaml, type YamlLine } from "./setup/apply.js"
+export {
+  type OnboardingAnswers,
+  onboardingPlan,
+  type Question,
+  type QuestionId,
+  type QuestionOption,
+  type Reason
+} from "./setup/plan.js"
+export { type Remote, type RepoScan, type ScanOptions, scanRepo } from "./setup/scan.js"
 export {
   type Change,
   Conflict,
