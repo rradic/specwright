@@ -104,12 +104,15 @@ export function SkillGroups({
   skills,
   query,
   selected,
-  onSelect
+  onSelect,
+  summaryOf = () => undefined
 }: {
   skills: readonly SkillItem[]
   query: string
   selected: SkillItem | undefined
   onSelect: (skill: SkillItem) => void
+  /** A skill's inclusion in short (#78), once read. */
+  summaryOf?: (skill: SkillItem) => string | undefined
 }) {
   const filtering = query.trim() !== ""
   const shown = skills.filter((s) => skillMatches(s, query))
@@ -127,7 +130,8 @@ export function SkillGroups({
             title={skillName(skill)}
             tags={[
               ...(skill.kind === "command" ? [t("library.skills.command")] : []),
-              ...(skill.readOnly ? [t("library.skills.readOnly")] : [])
+              ...(skill.readOnly ? [t("library.skills.readOnly")] : []),
+              ...[summaryOf(skill)].filter((s): s is string => s !== undefined)
             ]}
             detail={skill.description ?? t("library.skills.noDescription")}
           />

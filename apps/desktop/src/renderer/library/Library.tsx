@@ -20,6 +20,8 @@ import {
   useRuleDocument,
   useRules,
   useSetInclusion,
+  useSetSkillInclusion,
+  useSkillInclusion,
   useSkills
 } from "../data/library"
 import { useProject } from "../data/ProjectData"
@@ -28,7 +30,7 @@ import { reasonOf } from "../reasonOf"
 import { secondaryButton } from "../settings/buttons"
 import { colors, fonts, radius, target } from "../theme/tokens"
 import { DocumentEditor } from "./DocumentEditor"
-import { InclusionControl, InclusionFooter, inclusionSummary } from "./inclusion"
+import { InclusionControl, InclusionFooter, inclusionSummary, SkillInclusionControl, skillSummary } from "./inclusion"
 import { NewDialog } from "./NewDialog"
 import { badge, groupHeading, ItemGroup, ItemRow, note } from "./parts"
 import { buildState, RuleGroups, RulePreview, SkillGroups, SkillPreview, shownPath } from "./RulesAndSkills"
@@ -55,6 +57,7 @@ type Selected = (
  * counts, a filter, each tab's groups, and the selected item in Preview (an ADR with its status,
  * Cited by and glossary terms). Each document and agent rule has an Inclusion (#75): its summary
  * in the list, its control beside Preview, and the footer's counts and per-role token estimate.
+ * Each skill is included in the project or not, and for which roles (#78), never edited.
  * Documents and rules are edited in place, created with "New" and deleted after a confirmation
  * (#73); skills and the engine's default prompts only previewed. A change outside the app reads
  * the Library again at once.
@@ -77,6 +80,10 @@ export function Library() {
     const set = inclusionOf(tab, scope, path)
     return set === undefined ? undefined : inclusionSummary(set)
   }
+  const skillInclusion = useSkillInclusion(project)
+  const saveSkill = useSetSkillInclusion(project)
+  const skillInclusionOf = (skill: SkillItem) =>
+    skillInclusion.data?.find((i) => i.scope === skill.scope && i.path === skill.path)?.inclusion
 
   const counts: Record<LibraryTab, number> = {
     knowledge: knowledge.data?.items.length ?? 0,
@@ -95,6 +102,12 @@ export function Library() {
     save.variables?.scope === controlled?.scope &&
     save.variables?.path === controlled?.path
       ? reasonOf(save.error)
+      : undefined
+  const shownSkill = shown?.tab === "skills" ? shown.item : undefined
+  const shownSkillInclusion = shownSkill && skillInclusionOf(shownSkill)
+  const saveSkillError =
+    saveSkill.error && saveSkill.variables?.scope === shownSkill?.scope && saveSkill.variables?.path === shownSkill?.path
+      ? reasonOf(saveSkill.error)
       : undefined
 
   return (
@@ -161,6 +174,10 @@ export function Library() {
                     query={query}
                     selected={shown?.tab === "skills" ? shown.item : undefined}
                     onSelect={(item) => setSelected({ tab: "skills", item })}
+                    summaryOf={(skill) => {
+                      const set = skillInclusionOf(skill)
+                      return set === undefined ? undefined : skillSummary(set)
+                    }}
                   />
                 )}
               </Loaded>
@@ -174,6 +191,14 @@ export function Library() {
               inclusion={controlledInclusion}
               onChange={(next) => save.mutate({ ...controlled, inclusion: next })}
               error={saveError}
+            />
+          )}
+          {shownSkill === undefined || shownSkillInclusion === undefined ? null : (
+            <SkillInclusionControl
+              key={`skill:${shownSkill.scope}:${shownSkill.path}`}
+              inclusion={shownSkillInclusion}
+              onChange={(next) => saveSkill.mutate({ scope: shownSkill.scope, path: shownSkill.path, inclusion: next })}
+              error={saveSkillError}
             />
           )}
           {shown === undefined ? (
