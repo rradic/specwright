@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest"
-import { TICKET_STATES, type Ticket, type TicketState, ticketState } from "./index.js"
+import { markReadyRefusal, stateMarkedReady, TICKET_STATES, type Ticket, type TicketState, ticketState } from "./index.js"
 
 const ticket = (number: number, over: Partial<Ticket> = {}): Ticket => ({
   number,
@@ -59,5 +59,24 @@ describe("ticketState", () => {
   test("the state is a name only, one of six", () => {
     const names: readonly TicketState[] = ["not-ready", "blocked", "ready", "in-progress", "failed", "done"]
     expect([...TICKET_STATES].sort()).toEqual([...names].sort())
+  })
+})
+
+describe("marking a ticket ready-for-agent (#84)", () => {
+  test("applies to a ticket not ready or blocked, whose label may be missing", () => {
+    expect(markReadyRefusal("not-ready")).toBeUndefined()
+    expect(markReadyRefusal("blocked")).toBeUndefined()
+  })
+
+  test("refuses a ticket that has the label already, is being built or is done, saying which", () => {
+    expect(markReadyRefusal("ready")).toBe("ready")
+    expect(markReadyRefusal("failed")).toBe("failed")
+    expect(markReadyRefusal("in-progress")).toBe("in-progress")
+    expect(markReadyRefusal("done")).toBe("done")
+  })
+
+  test("turns a not-ready ticket ready; a blocked one stays blocked", () => {
+    expect(stateMarkedReady("not-ready")).toBe("ready")
+    expect(stateMarkedReady("blocked")).toBe("blocked")
   })
 })

@@ -47,6 +47,11 @@ function EngineSync({ project }: { project: string }) {
       }),
     [bridge, client, project]
   )
+  // A hand edit of roles.md or a pulled project.yaml can drift the roles map; Problems shows it even with the Library closed (#79).
+  useEffect(
+    () => bridge.on("libraryChanged", () => void client.invalidateQueries({ queryKey: problemsKey(project) })),
+    [bridge, client, project]
+  )
   useEffect(() => bridge.on("chatUpdated", (update) => applyChatUpdate(client, project, update)), [bridge, client, project])
   useEffect(
     () =>

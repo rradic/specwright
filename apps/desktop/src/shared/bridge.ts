@@ -12,10 +12,22 @@
  * main to a window, each declared once in `events`.
  */
 
-import type { FinishReason, Gate, LiveRun, OutputBlock, RoundPlan, RunEvent, TicketState } from "@specwright/core"
+import type {
+  FinishReason,
+  Gate,
+  Inclusion,
+  InclusionItem,
+  InclusionRole,
+  LiveRun,
+  OutputBlock,
+  RoleEstimate,
+  RoundPlan,
+  RunEvent,
+  TicketState
+} from "@specwright/core"
 
 /** Run events, output blocks, round plans and live runs cross with core's types: one shape everywhere (CODING_STANDARDS, Boundaries 5). */
-export type { LiveRun, OutputBlock, RoundPlan, RunEvent }
+export type { Inclusion, InclusionRole, LiveRun, OutputBlock, RoleEstimate, RoundPlan, RunEvent }
 
 /** A channel's payload and result types; the value carries no data at runtime. */
 export interface Channel<Payload, Result> {
@@ -341,12 +353,16 @@ export interface SessionRecord {
   readonly takeoverTicket?: number
 }
 
-/** What a context chip points at (the engine's `Chip`): a spec or ticket, an ADR by its path, or the glossary. */
+/**
+ * What a context chip points at (the engine's `Chip`): a spec or ticket, an ADR by its path, the
+ * glossary, terminal output, or a Library item inclusion attached (#77).
+ */
 export type Chip =
   | { readonly kind: "spec"; readonly number: number }
   | { readonly kind: "ticket"; readonly number: number }
   | { readonly kind: "adr"; readonly path: string }
   | { readonly kind: "glossary" }
+  | { readonly kind: "knowledge"; readonly scope: "project" | "global"; readonly path: string }
   | {
       readonly kind: "terminal"
       readonly label: string
@@ -376,7 +392,8 @@ export interface SlashCommand {
 
 /** One block a session shows (the engine's `SessionBlock`). */
 export type SessionBlock =
-  | { readonly kind: "attachment"; readonly chip: Chip; readonly label: string; readonly content: string }
+  /** `auto`: inclusion attached it because the message or its chips mention it (#77). */
+  | { readonly kind: "attachment"; readonly chip: Chip; readonly label: string; readonly content: string; readonly auto?: true }
   | { readonly kind: "user"; readonly text: string }
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "tool-call"; readonly id: string; readonly name: string; readonly input: string }
@@ -450,6 +467,7 @@ export type ProblemTarget =
   | { readonly kind: "file"; readonly path: string }
   | { readonly kind: "item"; readonly number: number }
   | { readonly kind: "gate"; readonly spec: number; readonly run: string; readonly ticket?: number }
+  | { readonly kind: "library" }
 
 /** One entry of the Problems tab (the engine's `Problem`, #67), with where it came from and what a click opens. */
 export type Problem =
@@ -481,11 +499,166 @@ export type Problem =
       readonly ticket?: number
       readonly target: ProblemTarget
     }
+  | {
+      readonly source: "inclusion"
+      readonly level: "warning"
+      readonly kind: "missing-global"
+      /** The global item's name, its path under `~/.specwright/`. */
+      readonly name: string
+      readonly target: ProblemTarget
+    }
+  | {
+      readonly source: "inclusion"
+      readonly level: "warning"
+      /** `roles-drift`: `.specwright/roles.md` differs from what the settings render (#79), fixed by Regenerate. */
+      readonly kind: "invalid-yaml" | "roles-drift"
+      readonly target: ProblemTarget
+    }
+  | {
+      readonly source: "inclusion"
+      readonly level: "warning"
+      readonly kind: "tokens"
+      readonly role: InclusionRole
+      readonly tokens: number
+      readonly target: ProblemTarget
+    }
 
 /** A project file the artifact panel previews (the engine's `ProjectFile`): its path relative to the root, and its text. */
 export interface ProjectFile {
   readonly path: string
   readonly content: string
+}
+
+/** Whose a Library item is: the project's (shared with the team) or the user's, across projects (#71). */
+export type LibraryScope = "project" | "global"
+
+/** A knowledge document in the Library (the engine's `KnowledgeItem`, #71). */
+export interface KnowledgeItem {
+  readonly scope: LibraryScope
+  readonly kind: "adr" | "glossary" | "doc"
+  /** Relative to the project root, or to the global knowledge folder for a global item. */
+  readonly path: string
+  readonly title: string
+}
+
+/** The Library's knowledge and where the engine looked for it (the engine's `KnowledgeList`, #71). */
+export interface KnowledgeList {
+  readonly items: readonly KnowledgeItem[]
+  readonly looked: {
+    readonly adr: { readonly path: string; readonly found: boolean }
+    readonly glossary: { readonly path: string; readonly found: boolean }
+    readonly knowledge: { readonly paths: readonly string[]; readonly found: boolean }
+    readonly global: string
+  }
+}
+
+/** Where a rule's file is: the project, the user's home, or the engine's default prompts (the engine's `RuleScope`, #72). */
+export type RuleScope = LibraryScope | "engine"
+
+/** A build prompt the engine ships and a project may customize (ADR 0004). */
+export type BuildPrompt = "implementer" | "reviewer" | "fixer" | "rules"
+
+/**
+ * A rule in the Library (the engine's `RuleItem`, #72): `claude` is always loaded by Claude Code,
+ * `agent` is an agent rule, `build` a build prompt, Default (engine) or Customized.
+ */
+export type RuleItem =
+  | { readonly group: "claude" | "agent"; readonly scope: LibraryScope; readonly path: string; readonly title: string }
+  | {
+      readonly group: "build"
+      readonly prompt: BuildPrompt
+      readonly state: "default" | "customized"
+      readonly scope: "engine" | "project"
+      readonly path: string
+      /** A customized copy whose header names an older default (#74): "The default changed since you customized". */
+      readonly defaultChanged: boolean
+    }
+
+/** A customized build prompt beside the engine's current default, neither with the customize header (#74). */
+export interface PromptComparison {
+  readonly default: string
+  readonly customized: string
+}
+
+export type SkillScope = LibraryScope | "plugin"
+
+/** A skill or slash command in the Library (the engine's `SkillItem`, #72); a plugin's is read-only. */
+export interface SkillItem {
+  readonly scope: SkillScope
+  readonly kind: "skill" | "command"
+  readonly name: string
+  readonly plugin?: string
+  readonly path: string
+  readonly description?: string
+  readonly readOnly: boolean
+}
+
+/** The Library tabs whose items have an inclusion (the engine's `InclusionTab`, #75). */
+export type InclusionTab = "knowledge" | "rules"
+
+/** An item's inclusion as the Library lists it (the engine's `InclusionEntry`); `path` as its tab lists it. */
+export interface InclusionEntry {
+  readonly tab: InclusionTab
+  readonly scope: LibraryScope
+  readonly path: string
+  readonly inclusion: Inclusion
+}
+
+/** A document or agent rule with its inclusion and content (the engine's `IncludedItem`), what chat sessions are given (#77). */
+export interface IncludedItem extends InclusionItem {
+  readonly where: string
+  readonly content: string
+}
+
+/** A skill's inclusion as the Skills tab lists it (the engine's `SkillInclusionEntry`, #78): a switch (`never` is off) and roles. */
+export interface SkillInclusionEntry {
+  readonly scope: SkillScope
+  readonly path: string
+  readonly inclusion: Inclusion
+}
+
+/** Every document's and agent rule's inclusion and each role's Always tokens (the engine's `InclusionView`, #75). */
+export interface InclusionView {
+  readonly items: readonly InclusionEntry[]
+  readonly estimate: Readonly<Record<InclusionRole, RoleEstimate>>
+}
+
+/** The roles map's state (the engine's `RolesMapStatus`, #79): drifted from the settings, and imported from `CLAUDE.md`. */
+export interface RolesMapStatus {
+  readonly drifted: boolean
+  readonly imported: boolean
+}
+
+/** A spec or ticket citing an ADR (core's `Citation`). */
+export interface Citation {
+  readonly number: number
+  readonly kind: "spec" | "ticket"
+  readonly title: string
+}
+
+/** A knowledge document's text, and an ADR's status (only when stated), Cited by and glossary terms (the engine's `KnowledgeDocument`, #71). */
+export interface KnowledgeDocument {
+  readonly content: string
+  /** The content's hash at this read; Save is checked against it (#73). */
+  readonly hash: string
+  readonly adr?: {
+    readonly status?: string
+    readonly citedBy: { readonly ok: true; readonly items: readonly Citation[] } | { readonly ok: false; readonly reason: string }
+    readonly terms: readonly string[]
+  }
+}
+
+/** The Library tabs whose items can be edited (the engine's `EditableTab`, #73). */
+export type EditableTab = "knowledge" | "rules"
+
+/** What the Library's "New" creates (the engine's `NewKind`, #73). */
+export type NewKind = "doc" | "rule"
+
+/** A document or rule as its tab lists it (the engine's `DocumentRef`, #73). */
+export interface DocumentRef {
+  readonly tab: EditableTab
+  readonly scope: LibraryScope
+  readonly path: string
 }
 
 /** A spec or ticket as the artifact panel edits it, with the hash to save against (the engine's `ItemView`). */
@@ -532,6 +705,82 @@ export interface SessionView {
 export interface SessionListItem {
   readonly session: SessionRecord
   readonly status: SessionStatus
+}
+
+/** The id of the Claude Code agent, as the engine records it on a session (`CLAUDE_CODE`). */
+export const CLAUDE_CODE_AGENT = "claude-code"
+
+/** The Sessions screen's filters (the engine's `SessionScope`, #81): All projects, This project, No project, Skills. */
+export type SessionScope = "all" | "project" | "none" | "skills"
+
+/** The facets chosen on the Sessions screen (the engine's `SessionFacetChoice`); a spec is its project's. */
+export interface SessionFacetChoice {
+  readonly project?: string | null
+  readonly spec?: { readonly project: string | null; readonly number: number }
+  readonly agent?: string
+  readonly skill?: string
+}
+
+/** What the Sessions screen asks for (the engine's `SessionHistoryQuery`): `project` is the window's, `null` without one. */
+export interface SessionHistoryQuery {
+  readonly scope: SessionScope
+  readonly project: string | null
+  readonly facets?: SessionFacetChoice
+  /** Words to find in what was said or in titles (#82); blank finds every session. */
+  readonly search?: string
+}
+
+/** A piece of a search hit's snippet (the engine's `SnippetPart`); `match` for the words found. */
+export interface SnippetPart {
+  readonly text: string
+  readonly match: boolean
+}
+
+/** Where a search found a session (the engine's `SearchHit`): its block's `seq`, none for its title. */
+export interface SearchHit {
+  readonly seq?: number
+  readonly snippet: readonly SnippetPart[]
+}
+
+/** A session to open in its window, at its block `seq` when a search hit names one (#82). */
+export interface SessionToOpen {
+  readonly session: string
+  readonly seq?: number
+}
+
+/** A session as the Sessions screen's card shows it (the engine's `SessionSummary`). */
+export interface SessionSummary {
+  readonly session: SessionRecord
+  /** `claude-code` for every session until another agent ships. */
+  readonly agent: string
+  /** The spec of its latest spec ref. */
+  readonly spec?: number
+  /** The last line of its last message; empty when it has none. */
+  readonly lastLine: string
+  /** Where the search found it, when the query searched. */
+  readonly hit?: SearchHit
+}
+
+/** Why a session was not deleted (the engine's `DeleteRefusal`, #83): it is in a turn, or its take-over worktree for `ticket` exists. */
+export type SessionDeleteRefusal =
+  | { readonly session: string; readonly reason: "turn" }
+  | { readonly session: string; readonly reason: "takeover"; readonly ticket: number }
+
+/** The sessions deleted and those refused (the engine's `DeleteResult`, #83). */
+export interface SessionDeleteResult {
+  readonly deleted: readonly string[]
+  readonly refused: readonly SessionDeleteRefusal[]
+}
+
+/** The Sessions screen's list, newest first, and each facet's counts (the engine's `SessionHistory`). */
+export interface SessionHistory {
+  readonly sessions: readonly SessionSummary[]
+  readonly facets: {
+    readonly projects: readonly { readonly project: string | null; readonly count: number }[]
+    readonly specs: readonly { readonly project: string | null; readonly number: number; readonly count: number }[]
+    readonly agents: readonly { readonly agent: string; readonly count: number }[]
+    readonly skills: readonly { readonly name: string; readonly count: number }[]
+  }
 }
 
 /** A change in a session the chat pushes (the engine's `ChatUpdate`). */
@@ -691,6 +940,22 @@ export const channels = {
   start: channel<StartRequest, Started>(),
   /** The project's chat sessions (`null`: those without a project), most recently updated first, each with its status. */
   chatSessions: channel<string | null, readonly SessionListItem[]>(),
+  /** The Sessions screen (#81): every session a filter and facets leave, newest first, and the facets' counts. */
+  sessionHistory: channel<SessionHistoryQuery, SessionHistory>(),
+  /**
+   * Deletes sessions (#83): their history, the agent's transcript and a scratch session's folder,
+   * never files written into a project. One in a turn or with a take-over worktree is refused and kept.
+   */
+  deleteSessions: channel<readonly string[], SessionDeleteResult>(),
+  /** Writes a session as one Markdown file at `path`, chosen through `chooseSavePath` (#83). */
+  exportSession: channel<{ readonly session: string; readonly path: string }, undefined>(),
+  /**
+   * Opens a session in its own window (#81): its project's, opened or focused, or the window without
+   * a project; the window opens it in a `session` tab (or its pane) as `openSession` or as it loads.
+   */
+  openSession: channel<SessionToOpen, undefined>(),
+  /** The session an `openSession` left for this window (its project's folder, `null` without one) as it opens, taken once. */
+  takeSessionToOpen: channel<string | null, SessionToOpen | null>(),
   /** A session with its stored blocks and status; fails for an unknown id. */
   chatSession: channel<string, SessionView>(),
   /** Starts a new session in the project, untitled until its first message, on `model` or else the agent picker's (#59). */
@@ -710,7 +975,15 @@ export const channels = {
   chatMove: channel<{ readonly session: string; readonly folder: string; readonly replace: readonly string[] }, SessionRecord>(),
   /** Starts a take-over's session in its worktree, its first message `text` with the take-over's `context` attached as `label` (#64). */
   chatStartTakeOver: channel<
-    { readonly project: string; readonly ticket: number; readonly label: string; readonly context: string; readonly text: string },
+    {
+      readonly project: string
+      readonly ticket: number
+      /** The ticket's spec, recorded as what the session touched (#81). */
+      readonly spec?: number
+      readonly label: string
+      readonly context: string
+      readonly text: string
+    },
     SessionRecord
   >(),
   /** Asks a take-over session's agent for a commit message, in a turn; empty when it gave none (#64). */
@@ -721,6 +994,8 @@ export const channels = {
   chatSend: channel<{ readonly session: string; readonly text: string; readonly chips?: readonly Chip[] }, undefined>(),
   /** The skills and commands the session's agent loads, for the "/" menu. */
   chatCommands: channel<string, readonly SlashCommand[]>(),
+  /** The skills and commands a new session in the project (`null`: none) loads, for the command palette (#84). */
+  projectCommands: channel<string | null, readonly SlashCommand[]>(),
   /** What a message in the project can carry as chips: its specs with their tickets, ADRs and glossary. */
   chipChoices: channel<string, ChipChoices>(),
   /** Stops the session's turn. */
@@ -752,10 +1027,88 @@ export const channels = {
   problems: channel<string, readonly Problem[]>(),
   /** A project file for the artifact panel, `path` relative to the root (#67). */
   projectFile: channel<{ readonly project: string; readonly path: string }, ProjectFile>(),
+  /**
+   * The Library's knowledge: the project's ADRs, glossary and docs and the user's global knowledge (#71).
+   * For these Library reads and switches, `null` is the Welcome window's Library: global items only, their
+   * inclusion for sessions without a project kept in `app.db` (#80).
+   */
+  knowledge: channel<string | null, KnowledgeList>(),
+  /** A knowledge document with an ADR's metadata, for the Library's Preview (#71). */
+  knowledgeDocument: channel<{ readonly project: string | null; readonly scope: LibraryScope; readonly path: string }, KnowledgeDocument>(),
+  /** The Library's rules: what Claude Code always loads, the agent rules and the build prompts (#72). */
+  rules: channel<string | null, readonly RuleItem[]>(),
+  /** A listed rule's text, for the Library's Preview (#72). */
+  ruleDocument: channel<
+    { readonly project: string | null; readonly scope: RuleScope; readonly path: string },
+    { readonly content: string; readonly hash: string }
+  >(),
+  /** The Library's skills and commands: the project's, the user's and the plugins' (#72). */
+  skills: channel<string | null, readonly SkillItem[]>(),
+  /** A listed skill's text, for the Library's Preview (#72). */
+  skillDocument: channel<
+    { readonly project: string | null; readonly scope: SkillScope; readonly path: string },
+    { readonly content: string }
+  >(),
+  /** Every knowledge document's and agent rule's inclusion and each role's Always tokens (#75). */
+  inclusion: channel<string | null, InclusionView>(),
+  /** Sets one document's or agent rule's inclusion: the project's in `project.yaml`, a global one in `local.yaml` (#75). */
+  setInclusion: channel<
+    {
+      readonly project: string | null
+      readonly tab: InclusionTab
+      readonly scope: LibraryScope
+      readonly path: string
+      readonly inclusion: Inclusion
+    },
+    undefined
+  >(),
+  /** Whether `.specwright/roles.md` drifted from the settings and whether `CLAUDE.md` imports it (#79). */
+  rolesMap: channel<string, RolesMapStatus>(),
+  /** "Regenerate" (#79): writes `.specwright/roles.md` from the project's settings. */
+  regenerateRolesMap: channel<string, undefined>(),
+  /** "Add to CLAUDE.md" (#79): appends `@.specwright/roles.md` to the project's `CLAUDE.md`, once. */
+  addRolesImport: channel<string, undefined>(),
+  /** Every skill's inclusion, the default where none is set (#78). */
+  skillInclusion: channel<string | null, readonly SkillInclusionEntry[]>(),
+  /** Includes a skill or not, and for which roles, in `local.yaml` (#78); the skill is never changed. */
+  setSkillInclusion: channel<
+    { readonly project: string | null; readonly scope: SkillScope; readonly path: string; readonly inclusion: Inclusion },
+    undefined
+  >(),
+  /** Saves an edited doc or rule to the working tree, refused with theirs when it changed since `hash` (#73). */
+  saveDocument: channel<
+    {
+      readonly project: string | null
+      readonly tab: EditableTab
+      readonly scope: RuleScope
+      readonly path: string
+      readonly content: string
+      readonly hash: string
+    },
+    SaveItemResult
+  >(),
+  /** "New" (#73): creates a doc or an agent rule, project or global, and answers where the Library lists it. */
+  createDocument: channel<
+    { readonly project: string; readonly scope: LibraryScope; readonly kind: NewKind; readonly name: string },
+    DocumentRef
+  >(),
+  /** Deletes a doc or rule, a Claude-loaded one too (#73). */
+  deleteDocument: channel<
+    { readonly project: string | null; readonly tab: EditableTab; readonly scope: RuleScope; readonly path: string },
+    undefined
+  >(),
+  /** "Customize" (#74): copies the engine's default build prompt into the project; answers where the Library lists the copy. */
+  customizePrompt: channel<{ readonly project: string; readonly prompt: BuildPrompt }, DocumentRef>(),
+  /** "Compare with default" (#74): the current default and the project's copy. */
+  compareWithDefault: channel<{ readonly project: string; readonly prompt: BuildPrompt }, PromptComparison>(),
+  /** "Revert to default" (#74): deletes the project's copy of a build prompt. */
+  revertPrompt: channel<{ readonly project: string; readonly prompt: BuildPrompt }, undefined>(),
   /** A spec or ticket for the artifact panel. */
   item: channel<{ readonly project: string; readonly number: number }, ItemView>(),
   /** Saves the artifact panel's edit of a spec or ticket, refused with theirs when it changed since `hash`. */
   saveItem: channel<{ readonly project: string; readonly number: number; readonly body: string; readonly hash: string }, SaveItemResult>(),
+  /** "Mark ready-for-agent" (#84): adds the label to the ticket through the project's tracker; refused for a closed ticket. */
+  markReady: channel<{ readonly project: string; readonly ticket: number }, undefined>(),
   /** The dry-run: the lane's next round plan, written nowhere (the engine's `plan`). */
   buildPlan: channel<LaneRequest, RoundPlan>(),
   /** The lane's runs, newest first, read from their log folders. */
@@ -805,6 +1158,8 @@ const event = <Payload>(): BridgeEvent<Payload> => ({})
 export const events = {
   /** The window's project engine read the overview again after its tracker changed. */
   overviewUpdated: event<OverviewUpdate>(),
+  /** A file under the window's project's Library folders changed outside the app (#73). */
+  libraryChanged: event<null>(),
   /** Output of the window's terminal, as the command wrote it. */
   terminalOutput: event<string>(),
   /** The terminal's command ended, with its exit code. */
@@ -826,7 +1181,9 @@ export const events = {
   /** A run of the window's project raised a notification while the window was focused: shown as a toast (#56). */
   runNotification: event<RunNotification>(),
   /** An OS notification of the window's project was clicked: open the lane's Build tab (#56). */
-  openBuild: event<number>()
+  openBuild: event<number>(),
+  /** Open this session of the window's project in its tab, or in the window without a project its pane (#81). */
+  openSession: event<SessionToOpen>()
 }
 
 export type Events = typeof events

@@ -8,6 +8,7 @@ import { createFakeBridge, type FakeBridgeImpl } from "../bridge/fakeBridge"
 import { ProjectData } from "../data/ProjectData"
 import { initialUiState, useUiStore } from "../ui/store"
 import { Chat } from "./Chat"
+import { useComposerInbox } from "./composerInbox"
 
 // Monaco needs a real browser; a textarea stands in for it with the same props.
 vi.mock("../artifacts/Editor", () => ({
@@ -142,6 +143,15 @@ describe("Chat (#57)", () => {
     expect(screen.getByText("Stopped by you")).toBeTruthy()
   })
 
+  it("types the skill the command palette started the session with, without sending it (#84)", async () => {
+    useComposerInbox.getState().putDraft("s-1", "/grill-with-docs ")
+    const { calls } = renderChat({ session, status: { working: false, queued: [] }, events: [] })
+
+    const box = await screen.findByRole("textbox", { name: "Message" })
+    await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe("/grill-with-docs "))
+    expect(calls).toEqual([])
+  })
+
   it("sends a message typed during a turn, and shows it as queued until the turn ends", async () => {
     const { bridge, calls } = renderChat({
       session,
@@ -207,6 +217,30 @@ describe("Chat (#57)", () => {
 
     await waitFor(() => expect(useUiStore.getState().activeTab).toEqual({ kind: "session", ref: "s-9" }))
     expect(await screen.findByRole("heading", { name: "Untitled session" })).toBeTruthy()
+  })
+})
+
+describe("opening a session at a search hit (#82)", () => {
+  it("scrolls to the hit's block, marks it, and takes the ask", async () => {
+    const scrolled: Element[] = []
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this)
+    }
+    useUiStore.getState().revealBlock({ session: "s-1", seq: 2 })
+    renderChat({
+      session,
+      status: { working: false, queued: [] },
+      events: [event(1, { kind: "user", text: "Translate the menu" }), event(2, { kind: "text", text: "The labels are in ćirilica." })]
+    })
+
+    const block = await screen.findByText("The labels are in ćirilica.")
+    await waitFor(() => expect(scrolled).toHaveLength(1))
+    expect(scrolled[0]?.contains(block)).toBe(true)
+    expect(scrolled[0]?.contains(screen.getByText("Translate the menu"))).toBe(false)
+    expect(scrolled[0]?.getAttribute("aria-current")).toBe("true")
+    expect(useUiStore.getState().revealedBlock).toBeUndefined()
+    // jsdom has no scrollIntoView; take the stand-in back out.
+    delete (Element.prototype as Partial<Element>).scrollIntoView
   })
 })
 
@@ -300,6 +334,28 @@ describe("slash commands and chips (#60)", () => {
     fireEvent.click(chip)
     expect(screen.getByText(/\*\*Lane\*\*: a branch/)).toBeTruthy()
     expect(screen.getByText("Is lane right?")).toBeTruthy()
+  })
+
+  it("marks a chip inclusion attached as auto, beside its label (#77)", async () => {
+    renderChat({
+      ...idle,
+      events: [
+        event(1, { kind: "attachment", chip: { kind: "glossary" }, label: "GLOSSARY.md", content: "**Lane**" }),
+        event(2, {
+          kind: "attachment",
+          chip: { kind: "adr", path: "docs/adr/0014-use-sqlite.md" },
+          label: "Use SQLite",
+          content: "# Use SQLite",
+          auto: true
+        }),
+        event(3, { kind: "user", text: "Does ADR 0014 still hold?" })
+      ]
+    })
+
+    const auto = await screen.findByRole("button", { name: "Attached automatically: Use SQLite" })
+    expect(auto.textContent).toContain("Use SQLite")
+    expect(auto.textContent).toContain("auto")
+    expect(screen.getByRole("button", { name: "Attached GLOSSARY.md" }).textContent).not.toContain("auto")
   })
 })
 

@@ -68,7 +68,7 @@ interface Check {
  * "Build in background". It names no command and no parallel, agent or model option (ADR 0003;
  * those are in Settings). Starting opens the lane's Build tab; main adds the credentials.
  */
-function BuildDialog({ spec, onClose }: { spec: number; onClose: () => void }) {
+export function BuildDialog({ spec, onClose }: { spec: number; onClose: () => void }) {
   const project = useProject()
   const titleId = useId()
   const reasonId = useId()

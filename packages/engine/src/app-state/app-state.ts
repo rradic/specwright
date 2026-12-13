@@ -9,7 +9,7 @@ import { homedir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { parse } from "yaml"
-import { type PermissionMode, type SessionBlock, type SessionEvent, searchableText } from "../chat/blocks.js"
+import { type PermissionMode, type SessionBlock, type SessionEvent, type SessionRef, searchableText } from "../chat/blocks.js"
 import { CONFIG_FILE } from "../config.js"
 
 /** Where the app keeps its state: `~/.specwright/app.db`. */
@@ -102,6 +102,74 @@ export type SessionChange = Partial<Pick<SessionRecord, "project" | "title" | "m
   readonly updated: string
 }
 
+/** The agent a session talks to (#81); every session is Claude Code's until another agent ships. */
+export const CLAUDE_CODE = "claude-code"
+
+/** A session ref as stored, with when it was made (ISO 8601). */
+export type StoredSessionRef = SessionRef & { readonly at: string }
+
+/**
+ * The Sessions screen's filters (#81): every session, the window's project's, those without a
+ * project, or those that called a skill.
+ */
+export type SessionScope = "all" | "project" | "none" | "skills"
+
+/** The facets chosen on the Sessions screen; a spec is its project's. */
+export interface SessionFacetChoice {
+  readonly project?: string | null
+  readonly spec?: { readonly project: string | null; readonly number: number }
+  readonly agent?: string
+  readonly skill?: string
+}
+
+export interface SessionHistoryQuery {
+  readonly scope: SessionScope
+  /** The window's project, what "This project" means; `null` in the window without a project. */
+  readonly project: string | null
+  readonly facets?: SessionFacetChoice
+  /** Words to find in what was said or in the title (#82), each as a word prefix, diacritics ignored; blank finds every session. */
+  readonly search?: string
+}
+
+/** A piece of a search hit's snippet; `match` for the words the search found. */
+export interface SnippetPart {
+  readonly text: string
+  readonly match: boolean
+}
+
+/** Where a search found a session (#82): its best-matching block, or its title (no `seq`). */
+export interface SearchHit {
+  readonly seq?: number
+  readonly snippet: readonly SnippetPart[]
+}
+
+/** A session as the Sessions screen's card shows it. */
+export interface SessionSummary {
+  readonly session: SessionRecord
+  readonly agent: string
+  /** The spec of its latest spec ref; absent when it touched none. */
+  readonly spec?: number
+  /** The last line of its last message, the user's or the agent's; empty when it has none. */
+  readonly lastLine: string
+  /** Set when the query searched: where the session matched. */
+  readonly hit?: SearchHit
+}
+
+/** Each facet's values with how many sessions have them, most first. */
+export interface SessionFacets {
+  readonly projects: readonly { readonly project: string | null; readonly count: number }[]
+  readonly specs: readonly { readonly project: string | null; readonly number: number; readonly count: number }[]
+  readonly agents: readonly { readonly agent: string; readonly count: number }[]
+  readonly skills: readonly { readonly name: string; readonly count: number }[]
+}
+
+export interface SessionHistory {
+  /** Most recently updated first. */
+  readonly sessions: readonly SessionSummary[]
+  /** Each facet counted over the scope's sessions and the other facets chosen, not its own. */
+  readonly facets: SessionFacets
+}
+
 export interface AppState {
   /** The highest migration applied. */
   schemaVersion(): number
@@ -147,6 +215,14 @@ export interface AppState {
   appendSessionEvent(session: string, block: SessionBlock, at: string): SessionEvent
   /** The session's events in order. */
   sessionEvents(session: string): readonly SessionEvent[]
+  /** Records what the session touched at `at` (ISO 8601) (#81). */
+  addSessionRefs(session: string, refs: readonly SessionRef[], at: string): void
+  /** The session's refs in the order they were made. */
+  sessionRefs(session: string): readonly StoredSessionRef[]
+  /** The Sessions screen (#81): the sessions a filter and facets leave, and the facets' counts. */
+  sessionHistory(query: SessionHistoryQuery): SessionHistory
+  /** Removes a session's rows (#83): the session, its blocks, its refs and its tabs. */
+  deleteSession(id: string): void
   close(): void
 }
 
@@ -221,7 +297,40 @@ const MIGRATIONS: readonly string[] = [
      body TEXT NOT NULL,
      text TEXT NOT NULL,
      PRIMARY KEY (session, seq)
-   );`
+   );`,
+  // #81: the agent a session talks to, and what it touched (spec, ticket, ADR, skill) for the
+  // Sessions screen's spec, filters and facets. `name` holds an ADR's path or a skill's name.
+  `ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude-code';
+   CREATE TABLE session_refs (
+     session TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+     kind TEXT NOT NULL CHECK (kind IN ('spec', 'ticket', 'adr', 'skill')),
+     number INTEGER,
+     name TEXT,
+     at TEXT NOT NULL
+   );
+   CREATE INDEX session_refs_by_session ON session_refs (session);`,
+  // #82: full-text search over what was said (each event's \`text\`, which leaves out tool output and
+  // artifact content) and over session titles (a row with no \`seq\`). Diacritics are folded, so
+  // "cirilic" finds "ćirilica". Triggers keep it in step; the sessions already stored are indexed here.
+  `CREATE VIRTUAL TABLE session_search USING fts5(text, session UNINDEXED, seq UNINDEXED, tokenize = 'unicode61 remove_diacritics 2');
+   INSERT INTO session_search (text, session, seq) SELECT title, id, NULL FROM sessions WHERE title <> '';
+   INSERT INTO session_search (text, session, seq) SELECT text, session, seq FROM session_events WHERE text <> '';
+   CREATE TRIGGER session_titles_added AFTER INSERT ON sessions WHEN new.title <> '' BEGIN
+     INSERT INTO session_search (text, session, seq) VALUES (new.title, new.id, NULL);
+   END;
+   CREATE TRIGGER session_titles_renamed AFTER UPDATE OF title ON sessions BEGIN
+     DELETE FROM session_search WHERE session = old.id AND seq IS NULL;
+     INSERT INTO session_search (text, session, seq) SELECT new.title, new.id, NULL WHERE new.title <> '';
+   END;
+   CREATE TRIGGER sessions_removed AFTER DELETE ON sessions BEGIN
+     DELETE FROM session_search WHERE session = old.id;
+   END;
+   CREATE TRIGGER session_events_added AFTER INSERT ON session_events WHEN new.text <> '' BEGIN
+     INSERT INTO session_search (text, session, seq) VALUES (new.text, new.session, new.seq);
+   END;
+   CREATE TRIGGER session_events_removed AFTER DELETE ON session_events BEGIN
+     DELETE FROM session_search WHERE session = old.session AND seq = old.seq;
+   END;`
 ]
 
 function migrate(db: DatabaseSync): void {
@@ -398,7 +507,83 @@ export function openAppState(file: string = APP_DB): AppState {
         .prepare("SELECT seq, at, body FROM session_events WHERE session = ? ORDER BY seq")
         .all(session)
         .map((r) => ({ session, seq: Number(r.seq), at: String(r.at), block: JSON.parse(String(r.body)) as SessionBlock })),
+    addSessionRefs: (session, refs, at) => {
+      const insert = db.prepare("INSERT INTO session_refs (session, kind, number, name, at) VALUES (?, ?, ?, ?, ?)")
+      for (const ref of refs) {
+        const number = ref.kind === "spec" || ref.kind === "ticket" ? ref.number : null
+        const name = ref.kind === "adr" ? ref.path : ref.kind === "skill" ? ref.name : null
+        insert.run(session, ref.kind, number, name, at)
+      }
+    },
+    sessionRefs: (session) => readRefs(session),
+    sessionHistory: (query) => {
+      const rows = db.prepare("SELECT * FROM sessions ORDER BY updated DESC, rowid DESC").all()
+      const lastLine = db.prepare(
+        "SELECT text FROM session_events WHERE session = ? AND kind IN ('user', 'text') ORDER BY seq DESC LIMIT 1"
+      )
+      const hits = query.search === undefined ? undefined : search(query.search)
+      const entries = rows.flatMap((r) => {
+        const session = toSession(r)
+        const hit = hits?.get(session.id)
+        if (hits !== undefined && hit === undefined) return []
+        return [{ session, agent: String(r.agent), refs: readRefs(session.id), ...(hit === undefined ? {} : { hit }) }]
+      })
+      return sessionHistory(entries, query, (id) => {
+        const row = lastLine.get(id)
+        return row === undefined ? "" : lastLineOf(String(row.text))
+      })
+    },
+    deleteSession: (id) => {
+      db.exec("BEGIN")
+      try {
+        db.prepare("DELETE FROM session_events WHERE session = ?").run(id)
+        db.prepare("DELETE FROM session_refs WHERE session = ?").run(id)
+        db.prepare("DELETE FROM tabs WHERE kind = 'session' AND ref = ?").run(id)
+        db.prepare("DELETE FROM sessions WHERE id = ?").run(id)
+        db.exec("COMMIT")
+      } catch (e) {
+        db.exec("ROLLBACK")
+        throw e
+      }
+    },
     close: () => db.close()
+  }
+
+  /** Each session the words match, with its best hit; `undefined` for a search with no words. */
+  function search(words: string): Map<string, SearchHit> | undefined {
+    const match = matchExpression(words)
+    if (match === undefined) return undefined
+    const rows = db
+      .prepare(
+        `SELECT session, seq, snippet(session_search, 0, char(2), char(3), '…', 16) AS snippet
+         FROM session_search WHERE session_search MATCH ? ORDER BY rank`
+      )
+      .all(match)
+    const hits = new Map<string, SearchHit>()
+    for (const r of rows) {
+      const session = String(r.session)
+      if (hits.has(session)) continue
+      const snippet = snippetParts(String(r.snippet))
+      hits.set(session, r.seq === null ? { snippet } : { seq: Number(r.seq), snippet })
+    }
+    return hits
+  }
+
+  function readRefs(session: string): StoredSessionRef[] {
+    return db
+      .prepare("SELECT kind, number, name, at FROM session_refs WHERE session = ? ORDER BY rowid")
+      .all(session)
+      .map((r) => {
+        const at = String(r.at)
+        switch (r.kind) {
+          case "adr":
+            return { kind: "adr", path: String(r.name), at }
+          case "skill":
+            return { kind: "skill", name: String(r.name), at }
+          default:
+            return { kind: r.kind as "spec" | "ticket", number: Number(r.number), at }
+        }
+      })
   }
 
   function readSession(id: string): SessionRecord | undefined {
@@ -418,6 +603,130 @@ function toSession(r: Record<string, unknown>): SessionRecord {
     created: String(r.created),
     updated: String(r.updated),
     ...(r.takeover_ticket === null || r.takeover_ticket === undefined ? {} : { takeoverTicket: Number(r.takeover_ticket) })
+  }
+}
+
+/**
+ * The FTS5 query for what the user typed: every word, as a quoted prefix, must appear. Quoting
+ * makes \`OR\`, \`NOT\`, \`*\` and parentheses plain words; \`undefined\` when no word is left.
+ */
+function matchExpression(words: string): string | undefined {
+  const tokens = words.split(/[^\p{L}\p{N}\p{M}]+/u).filter((w) => w !== "")
+  return tokens.length === 0 ? undefined : tokens.map((w) => `"${w}"*`).join(" ")
+}
+
+/** A snippet marked by \`char(2)\` … \`char(3)\` around each match, as parts. */
+function snippetParts(marked: string): SnippetPart[] {
+  return marked
+    .split("\u0002")
+    .flatMap((piece, i) => {
+      if (i === 0) return [{ text: piece, match: false }]
+      const end = piece.indexOf("\u0003")
+      return [
+        { text: piece.slice(0, end), match: true },
+        { text: piece.slice(end + 1), match: false }
+      ]
+    })
+    .filter((p) => p.text !== "")
+}
+
+const lastLineOf = (text: string): string =>
+  text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "")
+    .at(-1) ?? ""
+
+interface HistoryEntry {
+  readonly session: SessionRecord
+  readonly agent: string
+  readonly refs: readonly StoredSessionRef[]
+  readonly hit?: SearchHit
+}
+
+const specsOf = (e: HistoryEntry) => e.refs.flatMap((r) => (r.kind === "spec" ? [r.number] : []))
+const skillsOf = (e: HistoryEntry) => e.refs.flatMap((r) => (r.kind === "skill" ? [r.name] : []))
+
+/** The Sessions screen's list and facets over every session, newest first (#81). */
+function sessionHistory(
+  entries: readonly HistoryEntry[],
+  { scope, project, facets = {} }: SessionHistoryQuery,
+  lastLine: (session: string) => string
+): SessionHistory {
+  const inScope = entries.filter((e) =>
+    scope === "project"
+      ? e.session.project === project
+      : scope === "none"
+        ? e.session.project === null
+        : scope === "skills"
+          ? skillsOf(e).length > 0
+          : true
+  )
+  type Facet = keyof SessionFacetChoice
+  const matches = (e: HistoryEntry, facet: Facet): boolean => {
+    switch (facet) {
+      case "project":
+        return facets.project === undefined || e.session.project === facets.project
+      case "spec":
+        return facets.spec === undefined || (e.session.project === facets.spec.project && specsOf(e).includes(facets.spec.number))
+      case "agent":
+        return facets.agent === undefined || e.agent === facets.agent
+      case "skill":
+        return facets.skill === undefined || skillsOf(e).includes(facets.skill)
+    }
+  }
+  const all: Facet[] = ["project", "spec", "agent", "skill"]
+  /** The scope's sessions every chosen facet but `except` leaves. */
+  const leftBy = (except?: Facet) => inScope.filter((e) => all.every((f) => f === except || matches(e, f)))
+  const count = <K>(values: readonly K[], key: (k: K) => string) => {
+    const counts = new Map<string, { value: K; count: number }>()
+    for (const value of values) {
+      const k = key(value)
+      counts.set(k, { value, count: (counts.get(k)?.count ?? 0) + 1 })
+    }
+    return [...counts.values()]
+  }
+  const byCount = <T extends { count: number }>(a: T, b: T, tie: number) => b.count - a.count || tie
+  // A project-less session sorts after every project.
+  const projectOrder = (a: string | null, b: string | null) => (a === b ? 0 : a === null ? 1 : b === null ? -1 : a.localeCompare(b))
+
+  return {
+    sessions: leftBy().map((e) => {
+      const spec = e.refs.findLast((r) => r.kind === "spec")
+      return {
+        session: e.session,
+        agent: e.agent,
+        ...(spec?.kind === "spec" ? { spec: spec.number } : {}),
+        lastLine: lastLine(e.session.id),
+        ...(e.hit === undefined ? {} : { hit: e.hit })
+      }
+    }),
+    facets: {
+      projects: count(
+        leftBy("project").map((e) => e.session.project),
+        (p) => String(p)
+      )
+        .map(({ value, count }) => ({ project: value, count }))
+        .sort((a, b) => byCount(a, b, projectOrder(a.project, b.project))),
+      specs: count(
+        leftBy("spec").flatMap((e) => [...new Set(specsOf(e))].map((number) => ({ project: e.session.project, number }))),
+        (s) => `${s.project}#${s.number}`
+      )
+        .map(({ value, count }) => ({ ...value, count }))
+        .sort((a, b) => byCount(a, b, projectOrder(a.project, b.project) || a.number - b.number)),
+      agents: count(
+        leftBy("agent").map((e) => e.agent),
+        (a) => a
+      )
+        .map(({ value, count }) => ({ agent: value, count }))
+        .sort((a, b) => byCount(a, b, a.agent.localeCompare(b.agent))),
+      skills: count(
+        leftBy("skill").flatMap((e) => [...new Set(skillsOf(e))]),
+        (s) => s
+      )
+        .map(({ value, count }) => ({ name: value, count }))
+        .sort((a, b) => byCount(a, b, a.name.localeCompare(b.name)))
+    }
   }
 }
 

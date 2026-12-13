@@ -20,6 +20,7 @@ import {
   KeychainUnavailableError,
   loginShellPath,
   machineAccounts,
+  noProjectLibrary,
   type OnboardingAnswers,
   onboardingView,
   onPath,
@@ -61,6 +62,7 @@ import { eventChannel, type RunNotification, registerHandlers, type ShellEvent }
 import { createProjectEngines, type EngineProcess } from "./engines"
 import { createHandlers, forwardChatUpdates } from "./handlers"
 import { createRunNotifier } from "./notifications"
+import { createSessionOpener } from "./open-session"
 import { createQuitGuard, quitDialog } from "./quit"
 import { trayMenu } from "./tray"
 import { createProjectWindows, type WindowEvents, type WindowHandle } from "./windows"
@@ -291,7 +293,8 @@ void app.whenReady().then(async () => {
       windows.send(project, eventChannel("runEvent"), event)
       notifier.notify(project, event, run)
     },
-    onOutput: (project, block) => windows.send(project, eventChannel("workerOutput"), block)
+    onOutput: (project, block) => windows.send(project, eventChannel("workerOutput"), block),
+    onLibraryChange: (project) => windows.send(project, eventChannel("libraryChanged"), null)
   })
   // The engine raises no notification (#19): main maps run events to them, for runs started with Notify on (#56).
   const notifier = createRunNotifier({
@@ -339,15 +342,30 @@ void app.whenReady().then(async () => {
 
   // Chat runs here, not in a project's engine, because a session can exist without a project (spec #50).
   // A chip is read in its project's engine, where the tracker is, when its message is sent (#60).
+  // The Library of sessions without a project: global items only, their inclusion in app.db (#80).
+  const welcomeLibrary = noProjectLibrary({ home: homedir(), state: appState })
+  // A global file changed by hand, by the agent or in a project window: the Welcome window's Library reads again.
+  void welcomeLibrary.watch(() => windows.send(null, eventChannel("libraryChanged"), null))
   const chat = createChat({
     agent: sdkChatAgent(),
     state: appState,
     attach: async (project, chips) => [...(await engines.get(project).attachments(chips))],
+    // The Library is read in the project's engine too, from the working tree (ADR 0008, #77);
+    // a session without a project reads the Welcome window's, its settings in app.db (#80).
+    knowledge: (project) => (project === null ? welcomeLibrary.includedItems() : engines.get(project).includedItems()),
+    // So are its skill switches, a session's allowlist (#78).
+    skills: (project, roles) => (project === null ? welcomeLibrary.skillAllowlist(roles) : engines.get(project).skillAllowlist(roles)),
     // The tracker tools run in the project's engine too, where its tracker is (ADR 0007, #62).
     tracker: (project) => ({
       trackerTool: (name, input) => engines.get(project).trackerTool(name, input),
       publishProposal: (proposal, hash) => engines.get(project).publishProposal(proposal, hash)
     })
+  })
+  const sessionOpener = createSessionOpener({
+    project: (id) => chat.session(id)?.project,
+    isOpen: (window) => windows.state(window) !== "closed",
+    open: (window) => (window === null ? Promise.resolve(windows.welcome()) : windows.open(window)),
+    send: (window, id) => windows.send(window, eventChannel("openSession"), id)
   })
   forwardChatUpdates(chat, (project, update) =>
     project === null ? windows.broadcast(eventChannel("chatUpdated"), update) : windows.send(project, eventChannel("chatUpdated"), update)
@@ -357,6 +375,7 @@ void app.whenReady().then(async () => {
     createHandlers({
       version: app.getVersion(),
       appState,
+      noProjectLibrary: welcomeLibrary,
       describeProject,
       setup: {
         view: async (project, answers) => onboardingView(project, answers, await machine(project, answers)),
@@ -413,6 +432,7 @@ void app.whenReady().then(async () => {
       browser: { open: (url) => shell.openExternal(url) },
       notifications: notifier,
       chat,
+      sessions: sessionOpener,
       windows: {
         open: (path) => windows.open(path),
         openFolder: async () => {

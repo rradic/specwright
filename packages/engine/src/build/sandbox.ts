@@ -5,6 +5,7 @@
  */
 import type { OutputBody } from "@specwright/core"
 import type { AgentConfig, AgentRole } from "../config.js"
+import type { SkillMount } from "../library/skill-inclusion.js"
 
 /** One piece of an agent's stream: its text, a tool call, or a tool's result (#51). */
 export type AgentOutput = Exclude<OutputBody, { readonly kind: "gate-output" }>
@@ -36,6 +37,12 @@ export interface AgentRequest {
   readonly onOutput: (output: AgentOutput) => void
   /** Continues this earlier session of the agent (its `AgentResult.session`) with `prompt` as the next message. */
   readonly resume?: string
+  /**
+   * The user's skills this role is given (#78): each host folder (a command's file) made available
+   * at its path under the agent's home inside the sandbox, read-only. The agent CLI has no skill
+   * allowlist, so a skill not here is simply not provided.
+   */
+  readonly skills?: readonly SkillMount[]
   /** Kills the agent when aborted: the call rejects with the signal's reason. */
   readonly signal?: AbortSignal
 }

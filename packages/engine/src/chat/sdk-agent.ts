@@ -22,9 +22,14 @@
  * zodShape, handler)`, whose handler answers an MCP `CallToolResult` (`content` of `text` parts,
  * `isError`), passed in the top-level `mcpServers`; and `allowedTools`, which lets tools run without
  * `canUseTool`.
+ * For knowledge (#77): `systemPrompt: { type: "preset", preset: "claude_code", append }`, which keeps
+ * Claude Code's own prompt and adds `append` after it; recorded on the session's first request.
+ * For skills (#78): `skills?: string[] | 'all'`, an allowlist of skill names (a SKILL.md's `name` or
+ * folder, `plugin:skill` for a plugin's); unlisted skills are hidden from the model and refused by
+ * the Skill tool, their files untouched.
  */
 
-import { cp, mkdir, stat } from "node:fs/promises"
+import { cp, mkdir, readdir, rm, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import {
@@ -225,6 +230,21 @@ export function sdkChatAgent(
       await cp(join(source, `${session}.jsonl`), join(target, `${session}.jsonl`))
       if (await exists(join(source, session))) await cp(join(source, session), join(target, session), { recursive: true })
     },
+    deleteTranscript: async (session) => {
+      // The id names files under every project folder; one that could step out of it is never a session's.
+      if (!/^[\w-]+$/.test(session)) throw new Error(`${session} is not a session id.`)
+      let folders: string[]
+      try {
+        folders = await readdir(join(config, "projects"))
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") return
+        throw e
+      }
+      for (const folder of folders) {
+        await rm(join(config, "projects", folder, `${session}.jsonl`), { force: true })
+        await rm(join(config, "projects", folder, session), { recursive: true, force: true })
+      }
+    },
     open(options, onEvent) {
       const prompt = promptStream()
       const q = run({
@@ -235,6 +255,10 @@ export function sdkChatAgent(
           settingSources: [...options.settingSources],
           ...(options.model === undefined ? {} : { model: options.model }),
           ...(options.resume === undefined ? {} : { resume: options.resume }),
+          ...(options.appendSystemPrompt === undefined
+            ? {}
+            : { systemPrompt: { type: "preset", preset: "claude_code", append: options.appendSystemPrompt } }),
+          ...(options.skills === undefined ? {} : { skills: [...options.skills] }),
           ...(options.tools === undefined ? {} : { hooks: toolHooks(options.tools) }),
           ...(options.approve === undefined ? {} : { canUseTool: canUseTool(options.approve) }),
           ...(options.inProcessTools === undefined ? {} : inProcess(options.inProcessTools))

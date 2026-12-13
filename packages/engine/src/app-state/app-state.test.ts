@@ -18,7 +18,7 @@ afterEach(async () => {
 describe("appState", () => {
   it("migrates an empty database to the latest schema version", () => {
     const state = openAppState(dbFile())
-    expect(state.schemaVersion()).toBe(5)
+    expect(state.schemaVersion()).toBe(7)
     expect(state.recentProjects()).toEqual([])
     expect(state.windowsOpenAtQuit()).toEqual([])
     state.close()
@@ -26,7 +26,15 @@ describe("appState", () => {
     const raw = new DatabaseSync(dbFile())
     const versions = raw.prepare("SELECT version FROM schema_version ORDER BY version").all()
     raw.close()
-    expect(versions).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }])
+    expect(versions).toEqual([
+      { version: 1 },
+      { version: 2 },
+      { version: 3 },
+      { version: 4 },
+      { version: 5 },
+      { version: 6 },
+      { version: 7 }
+    ])
   })
 
   it("reopens an existing database without migrating again or losing rows", () => {
@@ -35,14 +43,14 @@ describe("appState", () => {
     first.close()
 
     const second = openAppState(dbFile())
-    expect(second.schemaVersion()).toBe(5)
+    expect(second.schemaVersion()).toBe(7)
     expect(second.recentProjects().map((p) => p.path)).toEqual(["/repos/app"])
     second.close()
 
     const raw = new DatabaseSync(dbFile())
     const versions = raw.prepare("SELECT version FROM schema_version").all()
     raw.close()
-    expect(versions).toHaveLength(5)
+    expect(versions).toHaveLength(7)
   })
 
   it("lists recent projects by last opened, newest first, one row per path", () => {
@@ -132,7 +140,7 @@ describe("appState credentials", () => {
     raw.close()
 
     const state = openAppState(join(dir, "v1.db"))
-    expect(state.schemaVersion()).toBe(5)
+    expect(state.schemaVersion()).toBe(7)
     expect(state.recentProjects().map((p) => p.path)).toEqual(["/repos/a"])
     expect(state.credentials()).toEqual([])
     state.close()
@@ -171,7 +179,7 @@ describe("appState credentials", () => {
     raw.close()
 
     const state = openAppState(join(dir, "v2.db"))
-    expect(state.schemaVersion()).toBe(5)
+    expect(state.schemaVersion()).toBe(7)
     expect(state.credentials()).toEqual([{ kind: "claude", label: "apiKey", lastFour: "c3d4" }])
     state.close()
   })
@@ -240,11 +248,13 @@ describe("appState tabs (#47)", () => {
     first.recordOpened({ path: "/repos/a", name: "a", source: "local" }, new Date("2026-12-01T10:00:00Z"))
     first.close()
     const raw = new DatabaseSync(dbFile())
-    raw.exec("DROP TABLE sessions; DROP TABLE session_events; DROP TABLE tabs; DELETE FROM schema_version WHERE version >= 4")
+    raw.exec(
+      "DROP TABLE session_refs; DROP TABLE sessions; DROP TABLE session_events; DROP TABLE tabs; DROP TABLE session_search; DELETE FROM schema_version WHERE version >= 4"
+    )
     raw.close()
 
     const state = openAppState(dbFile())
-    expect(state.schemaVersion()).toBe(5)
+    expect(state.schemaVersion()).toBe(7)
     expect(state.recentProjects().map((p) => p.path)).toEqual(["/repos/a"])
     expect(state.tabs("/repos/a")).toEqual({ tabs: [] })
     state.close()
@@ -259,7 +269,9 @@ describe("appState sessions (#57)", () => {
     first.saveTabs("/repos/a", { tabs: [{ kind: "spec", ref: "35" }], active: { kind: "spec", ref: "35" } })
     first.close()
     const raw = new DatabaseSync(dbFile())
-    raw.exec("DROP TABLE session_events; DROP TABLE sessions; DELETE FROM schema_version WHERE version = 5")
+    raw.exec(
+      "DROP TABLE session_refs; DROP TABLE session_events; DROP TABLE sessions; DROP TABLE session_search; DELETE FROM schema_version WHERE version >= 5"
+    )
     // Version 4's tabs refused any kind but spec, run and onboarding.
     raw.exec(`DROP TABLE tabs; CREATE TABLE tabs (
       project TEXT NOT NULL, position INTEGER NOT NULL,
@@ -270,7 +282,7 @@ describe("appState sessions (#57)", () => {
     raw.close()
 
     const state = openAppState(dbFile())
-    expect(state.schemaVersion()).toBe(5)
+    expect(state.schemaVersion()).toBe(7)
     expect(state.tabs("/repos/a")).toEqual({ tabs: [{ kind: "spec", ref: "35" }], active: { kind: "spec", ref: "35" } })
     expect(state.sessions("/repos/a")).toEqual([])
     state.saveTabs("/repos/a", {
@@ -281,6 +293,31 @@ describe("appState sessions (#57)", () => {
       active: { kind: "session", ref: "s-1" }
     })
     expect(state.tabs("/repos/a").active).toEqual({ kind: "session", ref: "s-1" })
+    state.close()
+  })
+
+  it("deletes a session's rows, its search entries and its tab, leaving other sessions (#83)", () => {
+    const state = openAppState(dbFile())
+    for (const id of ["s-1", "s-2"]) {
+      state.createSession({ id, project: "/repos/a", title: `Login ${id}`, permissionMode: "default", created: created.toISOString() })
+      state.appendSessionEvent(id, { kind: "user", text: "Fix the login" }, created.toISOString())
+      state.addSessionRefs(id, [{ kind: "spec", number: 7 }], created.toISOString())
+    }
+    state.saveTabs("/repos/a", {
+      tabs: [
+        { kind: "spec", ref: "7" },
+        { kind: "session", ref: "s-1" }
+      ],
+      active: { kind: "session", ref: "s-1" }
+    })
+
+    state.deleteSession("s-1")
+
+    expect(state.session("s-1")).toBeUndefined()
+    expect(state.sessionEvents("s-1")).toEqual([])
+    expect(state.sessionRefs("s-1")).toEqual([])
+    expect(state.tabs("/repos/a")).toEqual({ tabs: [{ kind: "spec", ref: "7" }] })
+    expect(state.sessionHistory({ scope: "all", project: "/repos/a", search: "login" }).sessions.map((s) => s.session.id)).toEqual(["s-2"])
     state.close()
   })
 
@@ -352,5 +389,224 @@ describe("describeProject", () => {
     await writeFile(join(root, ".specwright", "project.yaml"), "source: github\nbase: main\n")
 
     expect(await describeProject(root)).toEqual({ path: root, name: "shop", source: "github" })
+  })
+})
+
+describe("appState session history (#81)", () => {
+  const at = (day: string) => `2026-12-${day}T09:00:00.000Z`
+  const session = (state: ReturnType<typeof openAppState>, id: string, project: string | null, day: string) => {
+    state.createSession({ id, project, title: `Session ${id}`, permissionMode: "default", created: at(day) })
+  }
+
+  it("migrates a version 5 database, keeping its sessions: each becomes a Claude Code session with no refs", () => {
+    const first = openAppState(dbFile())
+    session(first, "s-1", "/repos/a", "10")
+    first.appendSessionEvent("s-1", { kind: "user", text: "Fix the login" }, at("10"))
+    first.close()
+    const raw = new DatabaseSync(dbFile())
+    raw.exec(
+      "DROP TABLE session_search; DROP TRIGGER session_titles_added; DROP TRIGGER session_titles_renamed; DROP TRIGGER session_events_added; DROP TRIGGER session_events_removed; DROP TRIGGER sessions_removed; DROP TABLE session_refs; ALTER TABLE sessions DROP COLUMN agent; DELETE FROM schema_version WHERE version >= 6"
+    )
+    raw.close()
+
+    const state = openAppState(dbFile())
+    expect(state.schemaVersion()).toBe(7)
+    expect(state.sessionHistory({ scope: "all", project: null }).sessions).toEqual([
+      { session: state.session("s-1"), agent: "claude-code", lastLine: "Fix the login" }
+    ])
+    expect(state.sessionRefs("s-1")).toEqual([])
+    state.close()
+  })
+
+  it("stores a session's refs in the order they were made, each kind with its number, path or name", () => {
+    const state = openAppState(":memory:")
+    session(state, "s-1", "/repos/a", "10")
+    state.addSessionRefs(
+      "s-1",
+      [
+        { kind: "ticket", number: 12 },
+        { kind: "spec", number: 7 }
+      ],
+      at("10")
+    )
+    state.addSessionRefs("s-1", [{ kind: "adr", path: "docs/adr/0008-knowledge.md" }], at("11"))
+    state.addSessionRefs("s-1", [{ kind: "skill", name: "to-tickets" }], at("12"))
+
+    expect(state.sessionRefs("s-1")).toEqual([
+      { kind: "ticket", number: 12, at: at("10") },
+      { kind: "spec", number: 7, at: at("10") },
+      { kind: "adr", path: "docs/adr/0008-knowledge.md", at: at("11") },
+      { kind: "skill", name: "to-tickets", at: at("12") }
+    ])
+    state.close()
+  })
+
+  describe("filters and facets", () => {
+    let state: ReturnType<typeof openAppState>
+    beforeEach(() => {
+      state = openAppState(":memory:")
+      // a1 and a2 in /repos/a, b1 in /repos/b, n1 without a project; newest first: n1, b1, a2, a1.
+      session(state, "a1", "/repos/a", "08")
+      session(state, "a2", "/repos/a", "09")
+      session(state, "b1", "/repos/b", "10")
+      session(state, "n1", null, "11")
+      state.addSessionRefs("a1", [{ kind: "spec", number: 7 }], at("08"))
+      state.addSessionRefs("a1", [{ kind: "skill", name: "grill-with-docs" }], at("08"))
+      state.addSessionRefs(
+        "a2",
+        [
+          { kind: "spec", number: 7 },
+          { kind: "spec", number: 9 }
+        ],
+        at("09")
+      )
+      state.addSessionRefs(
+        "b1",
+        [
+          { kind: "ticket", number: 3 },
+          { kind: "spec", number: 7 }
+        ],
+        at("10")
+      )
+      state.addSessionRefs("b1", [{ kind: "skill", name: "to-tickets" }], at("10"))
+      state.addSessionRefs("n1", [{ kind: "skill", name: "to-tickets" }], at("11"))
+      state.appendSessionEvent("a2", { kind: "user", text: "Plan it" }, at("09"))
+      state.appendSessionEvent("a2", { kind: "text", text: "Here is the plan.\n\nShall I write the tickets?" }, at("09"))
+      state.appendSessionEvent("a2", { kind: "tool-call", id: "t1", name: "Read", input: "{}" }, at("09"))
+    })
+    afterEach(() => state.close())
+
+    const ids = (query: Parameters<typeof state.sessionHistory>[0]) => state.sessionHistory(query).sessions.map((s) => s.session.id)
+
+    it("lists every session, newest first, with its latest spec ref, its agent and its last line", () => {
+      const { sessions } = state.sessionHistory({ scope: "all", project: "/repos/a" })
+      expect(sessions.map((s) => s.session.id)).toEqual(["n1", "b1", "a2", "a1"])
+      expect(sessions[2]).toEqual({ session: state.session("a2"), agent: "claude-code", spec: 9, lastLine: "Shall I write the tickets?" })
+      expect(sessions[3]).toEqual({ session: state.session("a1"), agent: "claude-code", spec: 7, lastLine: "" })
+    })
+
+    it("narrows to this project, to no project, or to sessions that called a skill", () => {
+      expect(ids({ scope: "project", project: "/repos/a" })).toEqual(["a2", "a1"])
+      expect(ids({ scope: "none", project: "/repos/a" })).toEqual(["n1"])
+      expect(ids({ scope: "skills", project: "/repos/a" })).toEqual(["n1", "b1", "a1"])
+      expect(ids({ scope: "skills", project: "/repos/a", facets: { skill: "to-tickets" } })).toEqual(["n1", "b1"])
+    })
+
+    it("counts each facet over the filter's sessions and the other facets chosen", () => {
+      expect(state.sessionHistory({ scope: "all", project: "/repos/a" }).facets).toEqual({
+        projects: [
+          { project: "/repos/a", count: 2 },
+          { project: "/repos/b", count: 1 },
+          { project: null, count: 1 }
+        ],
+        specs: [
+          { project: "/repos/a", number: 7, count: 2 },
+          { project: "/repos/a", number: 9, count: 1 },
+          { project: "/repos/b", number: 7, count: 1 }
+        ],
+        agents: [{ agent: "claude-code", count: 4 }],
+        skills: [
+          { name: "to-tickets", count: 2 },
+          { name: "grill-with-docs", count: 1 }
+        ]
+      })
+
+      const drilled = state.sessionHistory({
+        scope: "all",
+        project: "/repos/a",
+        facets: { project: "/repos/a", spec: { project: "/repos/a", number: 9 } }
+      })
+      expect(drilled.sessions.map((s) => s.session.id)).toEqual(["a2"])
+      // The project facet counts as if no project were chosen; the spec facet within /repos/a.
+      expect(drilled.facets.projects).toEqual([{ project: "/repos/a", count: 1 }])
+      expect(drilled.facets.specs).toEqual([
+        { project: "/repos/a", number: 7, count: 2 },
+        { project: "/repos/a", number: 9, count: 1 }
+      ])
+      expect(ids({ scope: "all", project: null, facets: { agent: "claude-code", project: null } })).toEqual(["n1"])
+    })
+  })
+})
+
+describe("appState full-text search (#82)", () => {
+  const at = (day: string) => `2026-12-${day}T09:00:00.000Z`
+  const session = (state: ReturnType<typeof openAppState>, id: string, project: string | null, day: string, title = `Session ${id}`) => {
+    state.createSession({ id, project, title, permissionMode: "default", created: at(day) })
+  }
+  /** A snippet as text, its matches in brackets. */
+  const marked = (parts: readonly { text: string; match: boolean }[] | undefined) =>
+    parts?.map((p) => (p.match ? `[${p.text}]` : p.text)).join("")
+  const found = (state: ReturnType<typeof openAppState>, search: string, scope: "all" | "project" = "all") =>
+    state
+      .sessionHistory({ scope, project: "/repos/a", search })
+      .sessions.map((s) => ({ id: s.session.id, seq: s.hit?.seq, snippet: marked(s.hit?.snippet) }))
+
+  let state: ReturnType<typeof openAppState>
+  beforeEach(() => {
+    state = openAppState(":memory:")
+    session(state, "a1", "/repos/a", "08", "Alphabet work")
+    session(state, "b1", "/repos/b", "09")
+    state.appendSessionEvent("a1", { kind: "user", text: "Translate the menu" }, at("08"))
+    state.appendSessionEvent("a1", { kind: "text", text: "The labels are now in ćirilica, as the brief asks." }, at("08"))
+    state.appendSessionEvent("a1", { kind: "tool-call", id: "t1", name: "Grep", input: '{"pattern":"zanzibar"}' }, at("08"))
+    state.appendSessionEvent("a1", { kind: "tool-result", id: "t1", output: "src/zanzibar.ts", isError: false }, at("08"))
+    state.appendSessionEvent("b1", { kind: "user", text: "Rename the tokenizer" }, at("09"))
+  })
+  afterEach(() => state.close())
+
+  it('finds "ćirilica" from "cirilic": diacritics ignored, a word prefix matched, with the snippet and the hit\'s block', () => {
+    expect(found(state, "cirilic")).toEqual([{ id: "a1", seq: 2, snippet: "The labels are now in [ćirilica], as the brief asks." }])
+    expect(found(state, "token")).toEqual([{ id: "b1", seq: 1, snippet: "Rename the [tokenizer]" }])
+  })
+
+  it("finds a word typed with a combining mark (decomposed form)", () => {
+    expect(found(state, "c\u0301irilic").map((h) => h.id)).toEqual(["a1"])
+  })
+
+  it("matches every word, in any order", () => {
+    expect(found(state, "brief labels").map((h) => h.id)).toEqual(["a1"])
+    expect(found(state, "brief tokenizer")).toEqual([])
+  })
+
+  it("searches tool names but not tool output", () => {
+    expect(found(state, "grep").map((h) => h.seq)).toEqual([3])
+    expect(found(state, "zanzibar")).toEqual([])
+  })
+
+  it("matches a session's title, renamed or not, opening at its top", () => {
+    expect(found(state, "alphab")).toEqual([{ id: "a1", seq: undefined, snippet: "[Alphabet] work" }])
+    state.updateSession("b1", { title: "Payments", updated: at("09") })
+    expect(found(state, "payment").map((h) => h.id)).toEqual(["b1"])
+    expect(found(state, "session")).toEqual([])
+  })
+
+  it("combines with the filters and facets, counting the facets over the hits", () => {
+    expect(found(state, "the", "project").map((h) => h.id)).toEqual(["a1"])
+    const { facets } = state.sessionHistory({ scope: "all", project: null, search: "rename" })
+    expect(facets.projects).toEqual([{ project: "/repos/b", count: 1 }])
+  })
+
+  it("treats quotes and operators as plain words, and a blank search as none", () => {
+    expect(found(state, '"labels" OR (zzz')).toEqual([])
+    expect(found(state, "labels*").map((h) => h.id)).toEqual(["a1"])
+    expect(found(state, "  ").map((h) => h.id)).toEqual(["b1", "a1"])
+  })
+
+  it("indexes the sessions a version 6 database already holds", () => {
+    const first = openAppState(dbFile())
+    session(first, "old", "/repos/a", "05", "Old work")
+    first.appendSessionEvent("old", { kind: "user", text: "Ćirilica first" }, at("05"))
+    first.close()
+    const raw = new DatabaseSync(dbFile())
+    raw.exec(
+      "DROP TABLE session_search; DROP TRIGGER session_titles_added; DROP TRIGGER session_titles_renamed; DROP TRIGGER session_events_added; DROP TRIGGER session_events_removed; DROP TRIGGER sessions_removed; DELETE FROM schema_version WHERE version = 7"
+    )
+    raw.close()
+
+    const migrated = openAppState(dbFile())
+    expect(migrated.schemaVersion()).toBe(7)
+    expect(found(migrated, "cirilic")).toEqual([{ id: "old", seq: 1, snippet: "[Ćirilica] first" }])
+    expect(found(migrated, "old work").map((h) => h.seq)).toEqual([undefined])
+    migrated.close()
   })
 })

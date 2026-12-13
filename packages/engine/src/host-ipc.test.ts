@@ -69,6 +69,7 @@ function scriptedEngine() {
   const events = new Set<(e: RunEvent) => void>()
   const outputs = new Set<(o: WorkerOutput) => void>()
   const overviews = new Set<(u: OverviewUpdate) => void>()
+  const libraryChanges = new Set<() => void>()
   const engine: Engine = {
     async plan(spec) {
       calls.push(["plan", spec])
@@ -81,6 +82,9 @@ function scriptedEngine() {
     },
     async retry(ticket) {
       calls.push(["retry", ticket])
+    },
+    async markReady(ticket) {
+      calls.push(["markReady", ticket])
     },
     async startOver(ticket) {
       calls.push(["startOver", ticket])
@@ -165,6 +169,77 @@ function scriptedEngine() {
       calls.push(["projectFile", path])
       return { path, content: "" }
     },
+    async knowledge() {
+      calls.push(["knowledge"])
+      return {
+        items: [],
+        looked: {
+          adr: { path: "docs/adr/", found: false },
+          glossary: { path: "GLOSSARY.md", found: false },
+          knowledge: { paths: ["docs/"], found: false },
+          global: "/home/u/.specwright/knowledge"
+        }
+      }
+    },
+    async knowledgeDocument(scope, path) {
+      calls.push(["knowledgeDocument", scope, path])
+      return { content: "", hash: "h0" }
+    },
+    async rules() {
+      return []
+    },
+    async ruleDocument() {
+      return { content: "", hash: "h0" }
+    },
+    async skills() {
+      return []
+    },
+    async skillDocument() {
+      return { content: "" }
+    },
+    async inclusion() {
+      return { items: [], estimate: {} as Awaited<ReturnType<Engine["inclusion"]>>["estimate"] }
+    },
+    async setInclusion() {},
+    rolesMap: async () => ({ drifted: false, imported: false }),
+    async regenerateRolesMap() {},
+    async addRolesImport() {},
+    async includedItems() {
+      return []
+    },
+    async skillInclusion() {
+      return []
+    },
+    async setSkillInclusion() {},
+    async skillAllowlist() {
+      return []
+    },
+    async saveDocument(tab, scope, path, content, hash) {
+      calls.push(["saveDocument", tab, scope, path, content, hash])
+      return { ok: false, theirs: "Theirs\n", hash: "h2" }
+    },
+    async createDocument(scope, kind, name) {
+      calls.push(["createDocument", scope, kind, name])
+      return { tab: "rules", scope, path: ".specwright/agent-rules/ui.md" }
+    },
+    async deleteDocument(tab, scope, path) {
+      calls.push(["deleteDocument", tab, scope, path])
+    },
+    async customizePrompt(prompt) {
+      calls.push(["customizePrompt", prompt])
+      return { tab: "rules", scope: "project", path: ".specwright/prompts/reviewer.md" }
+    },
+    async compareWithDefault(prompt) {
+      calls.push(["compareWithDefault", prompt])
+      return { default: "Default.\n", customized: "Mine.\n" }
+    },
+    async revertPrompt(prompt) {
+      calls.push(["revertPrompt", prompt])
+    },
+    subscribeLibrary(onChange) {
+      libraryChanges.add(onChange)
+      return () => libraryChanges.delete(onChange)
+    },
     async trackerTool(name, input) {
       calls.push(["trackerTool", name, input])
       return { text: "#1 Spec: Login (open, 0 tickets)", isError: false }
@@ -198,6 +273,9 @@ function scriptedEngine() {
     },
     update: (u: OverviewUpdate) => {
       for (const l of overviews) l(u)
+    },
+    libraryChanged: () => {
+      for (const l of libraryChanges) l()
     }
   }
 }
@@ -318,6 +396,38 @@ describe("the IPC adapter", () => {
       { ok: true, overview: OVERVIEW },
       { ok: false, reason: "Can't read specs: gone" }
     ])
+  })
+
+  test("the Library's edits round-trip; its changes arrive on their own channel (#73)", async () => {
+    const { client, calls, libraryChanged } = host()
+    let changes = 0
+    client.subscribeLibrary(() => changes++)
+
+    expect(await client.saveDocument("knowledge", "project", "docs/brief.md", "Mine\n", "h1")).toEqual({
+      ok: false,
+      theirs: "Theirs\n",
+      hash: "h2"
+    })
+    expect(await client.createDocument("project", "rule", "UI")).toEqual({
+      tab: "rules",
+      scope: "project",
+      path: ".specwright/agent-rules/ui.md"
+    })
+    expect(await client.deleteDocument("rules", "global", ".specwright/agent-rules/solid.md")).toBeUndefined()
+    expect(await client.customizePrompt("reviewer")).toEqual({ tab: "rules", scope: "project", path: ".specwright/prompts/reviewer.md" })
+    expect(await client.compareWithDefault("reviewer")).toEqual({ default: "Default.\n", customized: "Mine.\n" })
+    expect(await client.revertPrompt("reviewer")).toBeUndefined()
+    libraryChanged()
+
+    expect(calls).toEqual([
+      ["saveDocument", "knowledge", "project", "docs/brief.md", "Mine\n", "h1"],
+      ["createDocument", "project", "rule", "UI"],
+      ["deleteDocument", "rules", "global", ".specwright/agent-rules/solid.md"],
+      ["customizePrompt", "reviewer"],
+      ["compareWithDefault", "reviewer"],
+      ["revertPrompt", "reviewer"]
+    ])
+    await expect.poll(() => changes).toBe(1)
   })
 
   test("an Electron-shaped port delivers each message's data", () => {

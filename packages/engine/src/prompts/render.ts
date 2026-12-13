@@ -3,21 +3,29 @@
  * with the engine in `defaults/`; a project's `.specwright/prompts/<role>.md` or
  * `.specwright/rules.md` replaces its default. A prompt's `{{NAME}}` placeholders are filled from
  * `project.yaml` (gates, ADR and glossary paths, the rules) and the run (spec, issue, branches,
- * commits, decisions, findings). An unknown placeholder is left as written and reported.
+ * commits, decisions, findings). `{{KNOWLEDGE}}` holds the Library's items the role gets for the
+ * ticket (ADR 0008), empty when none apply. An unknown placeholder is left as written and reported.
  */
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { AgentRole, ProjectConfig } from "../config.js"
 import { NO_GATES, PROJECT_DIR } from "../config.js"
+import type { KnowledgeEntry } from "../library/inclusion.js"
 
-const DEFAULTS = fileURLToPath(new URL("./defaults/", import.meta.url))
+/** The folder holding the engine's default prompts and `rules.md`. */
+export const DEFAULT_PROMPTS = fileURLToPath(new URL("./defaults/", import.meta.url))
 
 /**
  * What the run gives a role's prompt. Each value is inserted as written, never scanned for placeholders.
  * `gateBase` is the lane commit before the merge, which a gate's `{base}` stands for; it defaults to `base`.
  */
-export type PromptRun =
+export type PromptRun = RoleRun & {
+  /** The knowledge documents and agent rules the role gets for the ticket (ADR 0008); none when absent. */
+  readonly knowledge?: ReadonlyArray<KnowledgeEntry>
+}
+
+type RoleRun =
   | {
       readonly role: "implementer"
       readonly issue: string
@@ -111,7 +119,7 @@ function configValues(config: ProjectConfig, base: string): Record<string, strin
 }
 
 function runValues(run: PromptRun): Record<string, string> {
-  const shared = { ISSUE: run.issue, SPEC: run.spec, BASE: run.base }
+  const shared = { ISSUE: run.issue, SPEC: run.spec, BASE: run.base, KNOWLEDGE: renderKnowledge(run.knowledge ?? []) }
   switch (run.role) {
     case "implementer":
       return { ...shared, BRANCH: run.branch, COMMITS: run.commits }
@@ -122,14 +130,46 @@ function runValues(run: PromptRun): Record<string, string> {
   }
 }
 
+/** A value for a double-quoted attribute: its double quotes become single ones. */
+const attr = (value: string): string => value.replaceAll('"', "'")
+
+/** `{{KNOWLEDGE}}`'s text: a short heading and each item in its own block; empty when there are none. */
+function renderKnowledge(items: ReadonlyArray<KnowledgeEntry>): string {
+  if (items.length === 0) return ""
+  const blocks = items.map((i) => `<knowledge title="${attr(i.title)}" path="${attr(i.path)}">\n\n${i.content.trim()}\n\n</knowledge>`)
+  return [
+    "# KNOWLEDGE",
+    "",
+    "The project gives your role these documents and rules from its Library. Follow the rules, and use the documents where the ticket touches them.",
+    "",
+    blocks.join("\n\n")
+  ].join("\n")
+}
+
+/** A build prompt's override path under the project root: `rules` is the build rules, else a role's prompt. */
+export const overridePath = (prompt: string): string =>
+  prompt === "rules" ? join(PROJECT_DIR, "rules.md") : join(PROJECT_DIR, "prompts", `${prompt}.md`)
+
+/** The first line the Library's "Customize" writes in a copy (#74): the hash of the default it was copied from. */
+const CUSTOMIZED_HEADER = /^<!-- specwright: customized from ([0-9a-f]+) -->\r?(?:\n|$)/
+
+/** The header line for a copy of a default whose text hashes to `hash`. */
+export const customizedHeader = (hash: string): string => `<!-- specwright: customized from ${hash} -->\n`
+
+/** A customized copy's text without its header line, and the hash the header names; none for a copy made by hand. */
+export function splitCustomized(text: string): { readonly body: string; readonly from?: string } {
+  const match = CUSTOMIZED_HEADER.exec(text)
+  return match?.[1] === undefined ? { body: text } : { body: text.slice(match[0].length), from: match[1] }
+}
+
 /** `<root>/.specwright/<path>` when it exists, else the engine's default of the same name. */
 async function resolveFile(root: string, path: string): Promise<{ text: string; from: Prompt["from"]; file: string }> {
   const file = join(root, PROJECT_DIR, path)
   try {
-    return { text: await readFile(file, "utf8"), from: "project", file }
+    return { text: splitCustomized(await readFile(file, "utf8")).body, from: "project", file }
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
   }
-  const fallback = join(DEFAULTS, path.replace(/^prompts[/\\]/, ""))
+  const fallback = join(DEFAULT_PROMPTS, path.replace(/^prompts[/\\]/, ""))
   return { text: await readFile(fallback, "utf8"), from: "default", file: fallback }
 }

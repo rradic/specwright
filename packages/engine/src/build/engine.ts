@@ -26,6 +26,7 @@
  */
 
 import { access, writeFile } from "node:fs/promises"
+import { homedir } from "node:os"
 import { join } from "node:path"
 import {
   closeDecision,
@@ -34,6 +35,8 @@ import {
   type FinishReason,
   frontier,
   type Gate,
+  type Inclusion,
+  type InclusionRole,
   idleFinish,
   isOpen,
   type LaneCommit,
@@ -54,10 +57,49 @@ import {
 } from "@specwright/core"
 import type { Chip } from "../chat/blocks.js"
 import { type Attachment, type ChipChoices, chipChoices, readAttachments } from "../chat/context.js"
-import { type ItemView, readItem, type SaveItemResult, saveItem } from "../chat/items.js"
+import { type ItemView, markReady, readItem, type SaveItemResult, saveItem } from "../chat/items.js"
 import { type Proposal, type PublishResult, publishProposal, runTrackerTool, type ToolAnswer } from "../chat/tracker-tools.js"
-import { NO_GATES, type ProjectConfig } from "../config.js"
+import { type AgentRole, NO_GATES, type ProjectConfig } from "../config.js"
 import { githubPulls, type PullRequests } from "../github/pulls.js"
+import { compareWithDefault, customizePrompt, type PromptComparison, revertPrompt } from "../library/customize.js"
+import {
+  createDocument,
+  type DocumentRef,
+  deleteDocument,
+  type EditableTab,
+  type NewKind,
+  type SaveDocumentResult,
+  saveDocument,
+  watchLibrary
+} from "../library/edit.js"
+import {
+  type IncludedItem,
+  type InclusionTab,
+  type InclusionView,
+  includedFor,
+  includedItems,
+  listInclusion
+} from "../library/inclusion.js"
+import { type KnowledgeDocument, type KnowledgeList, type LibraryScope, listKnowledge, readKnowledge } from "../library/library.js"
+import { addRolesImport, type RolesMapStatus, regenerateRolesMap, rolesMap, setInclusionAndRegenerate } from "../library/roles-map.js"
+import {
+  type BuildPrompt,
+  listRules,
+  listSkills,
+  type RuleItem,
+  type RuleScope,
+  readRule,
+  readSkill,
+  type SkillItem,
+  type SkillScope
+} from "../library/rules.js"
+import {
+  listSkillInclusion,
+  type SkillInclusionEntry,
+  setSkillInclusion,
+  skillAllowlist,
+  skillsForRole
+} from "../library/skill-inclusion.js"
 import { findLane, lanesOf } from "../local/lane.js"
 import { collectProblems, type Problem, type ProjectFile, readProjectFile } from "../problems/problems.js"
 import { renderPrompt } from "../prompts/render.js"
@@ -65,7 +107,7 @@ import { Invalid, NotFound, RateLimited, type SpecSummary, type Tracker } from "
 import { readDecisions, updateDecisions } from "./decisions.js"
 import { addWorktree, commitWip, conflictBranch, Git, gitIdentity, isAncestor, laneName, removeWorktree, unmergedFiles } from "./git.js"
 import { buildEffectiveImage, effectiveImage, type ImageBuilt, type Images } from "./image.js"
-import { implementPrompt, instructionPrompt, instructionsFinding } from "./prompts.js"
+import { instructionPrompt, instructionsFinding, previousAttempt } from "./prompts.js"
 import { fetchBranch, githubRemote, push, pushWithLease, type Remote, remoteHead } from "./remote.js"
 import {
   acquireLock,
@@ -187,10 +229,56 @@ export interface Engine {
   item(number: number): Promise<ItemView>
   /** Saves the panel's edit of a spec or ticket through the tracker, refused as a value when it changed since `hash` (#61). */
   saveItem(number: number, body: string, hash: string): Promise<SaveItemResult>
+  /** "Mark ready-for-agent" (#84): adds the label through the tracker; `Invalid` for a closed ticket. */
+  markReady(ticket: number): Promise<void>
   /** The Problems tab's list (#67): tracker diagnostics, Touches warnings, unfilled placeholders and each lane's red gate. */
   problems(): Promise<Problem[]>
   /** A project file for the artifact panel (#67), `path` relative to the root; `Invalid` outside the project. */
   projectFile(path: string): Promise<ProjectFile>
+  /** The Library's knowledge (#71): the project's ADRs, glossary and docs and the user's global knowledge, with where it looked. */
+  knowledge(): Promise<KnowledgeList>
+  /** A listed knowledge document with an ADR's status, Cited by and glossary terms (#71); `Invalid` for anything not listed. */
+  knowledgeDocument(scope: LibraryScope, path: string): Promise<KnowledgeDocument>
+  /** The Library's rules (#72): what Claude Code always loads, the agent rules and the build prompts. */
+  rules(): Promise<RuleItem[]>
+  /** A listed rule's text and its hash (#73), the engine's default for a default build prompt (#72); `Invalid` for anything not listed. */
+  ruleDocument(scope: RuleScope, path: string): Promise<{ content: string; hash: string }>
+  /** The Library's skills and commands (#72): the project's, the user's and the plugins'. */
+  skills(): Promise<SkillItem[]>
+  /** A listed skill's text (#72); `Invalid` for anything not listed. */
+  skillDocument(scope: SkillScope, path: string): Promise<{ content: string }>
+  /** Saves a listed doc or rule to the working tree (#73), refused as a value when it changed since `hash`; never a skill or an engine default. */
+  saveDocument(tab: EditableTab, scope: RuleScope, path: string, content: string, hash: string): Promise<SaveDocumentResult>
+  /** "New" (#73): a doc or an agent rule, project or global, named `name`; answers where it is listed. */
+  createDocument(scope: LibraryScope, kind: NewKind, name: string): Promise<DocumentRef>
+  /** Deletes a listed doc or rule (#73), a Claude-loaded one too, and its inclusion; never a skill or a build prompt. */
+  deleteDocument(tab: EditableTab, scope: RuleScope, path: string): Promise<void>
+  /** "Customize" (#74): copies the engine's default build prompt into the project under its header; answers where it is listed. */
+  customizePrompt(prompt: BuildPrompt): Promise<DocumentRef>
+  /** "Compare with default" (#74): the current default and the project's copy, without its header. */
+  compareWithDefault(prompt: BuildPrompt): Promise<PromptComparison>
+  /** "Revert to default" (#74): deletes the project's copy of a build prompt. */
+  revertPrompt(prompt: BuildPrompt): Promise<void>
+  /** Watches the Library's folders while anyone is subscribed (#73): each change outside the app reaches subscribers. */
+  subscribeLibrary(onChange: () => void): () => void
+  /** Every knowledge document's and agent rule's inclusion and each role's Always tokens (#75), from the working tree. */
+  inclusion(): Promise<InclusionView>
+  /** Sets a listed document's or agent rule's inclusion (#75): `project.yaml` for the project's, `local.yaml` for a global one. */
+  setInclusion(tab: InclusionTab, scope: LibraryScope, path: string, inclusion: Inclusion): Promise<void>
+  /** Whether `.specwright/roles.md` differs from what the settings render and whether `CLAUDE.md` imports it (#79). */
+  rolesMap(): Promise<RolesMapStatus>
+  /** "Regenerate" (#79): writes `.specwright/roles.md` from the working tree's settings. */
+  regenerateRolesMap(): Promise<void>
+  /** "Add to CLAUDE.md" (#79): appends `@.specwright/roles.md` to the project's `CLAUDE.md`, creating it when absent, once. */
+  addRolesImport(): Promise<void>
+  /** Every document and agent rule with its inclusion and content (#77), from the working tree: what a chat session is given. */
+  includedItems(): Promise<IncludedItem[]>
+  /** Every listed skill's inclusion (#78), the default where `local.yaml` sets none. */
+  skillInclusion(): Promise<SkillInclusionEntry[]>
+  /** Includes a listed skill or not, and for which roles (#78), in `local.yaml`; the skill itself is never changed. */
+  setSkillInclusion(scope: SkillScope, path: string, inclusion: Inclusion): Promise<void>
+  /** The names of the skills included for any of `roles` (#78): a chat session's allowlist. */
+  skillAllowlist(roles: readonly InclusionRole[]): Promise<string[]>
   /** Runs one of the chat agent's tracker tools over the tracker (ADR 0007, #62); a proposal in the answer is not published. */
   trackerTool(name: string, input: unknown): Promise<ToolAnswer>
   /** Publishes a proposal the human accepted through the tracker; an edit against `hash` when given (Overwrite). */
@@ -220,6 +308,8 @@ export interface EngineOptions {
   readonly remote?: string
   /** With `pr: github`, the REST API root the lane's draft PR is opened through; GitHub.com's when absent. */
   readonly githubApi?: string
+  /** The user's home folder, holding their global knowledge (#71); `os.homedir()` when absent. */
+  readonly home?: string
 }
 
 export const COMPLETE = "<promise>COMPLETE</promise>"
@@ -253,12 +343,15 @@ interface GateRun {
 export function createEngine(options: EngineOptions): Engine {
   const { root, config, tracker, sandbox, images } = options
   const clock = options.clock ?? (() => new Date())
+  const home = options.home ?? homedir()
   const eventListeners = new Set<(event: RunEvent) => void>()
   const outputListeners = new Set<(output: WorkerOutput) => void>()
 
   const overviewListeners = new Set<(update: OverviewUpdate) => void>()
   /** The tracker's subscription while anyone listens for overviews. */
   let watching: Promise<() => void> | undefined
+  const libraryListeners = new Set<() => void>()
+  let libraryWatch: Promise<() => void> | undefined
   /** Reads run one after another, so an older read never lands after a newer one. */
   let overviewReads: Promise<void> = Promise.resolve()
 
@@ -576,7 +669,7 @@ export function createEngine(options: EngineOptions): Engine {
       }
       const published = { base: synced.base, laneEndRed: false }
       await closeUnpublished(r, laneTree)
-      laneBox = await sandbox.open({ worktree: laneTree, image: r.image, env: r.env, claude: r.claude })
+      laneBox = withSkills(await sandbox.open({ worktree: laneTree, image: r.image, env: r.env, claude: r.claude }))
       const box = laneBox
       const laneStart = (await git.raw(["rev-parse", lane])).trim()
       const preflight = await runGate(box, gateCommands("merge", laneStart), gateOutput(r, undefined, undefined), r.stop.signal)
@@ -681,7 +774,7 @@ export function createEngine(options: EngineOptions): Engine {
       await tracker.claim(n)
       await onLane(() => addWorktree(root, tree, branch, lane))
       treeAdded = true
-      const opened = await sandbox.open({ worktree: tree, image: r.image, env: r.env, claude: r.claude })
+      const opened = withSkills(await sandbox.open({ worktree: tree, image: r.image, env: r.env, claude: r.claude }))
       box = opened
       const [{ value: item }, { value: specItem }] = await Promise.all([tracker.item(n), tracker.spec(r.spec)])
       const work = { n, branch, issue: item.body, spec: specItem.body }
@@ -735,6 +828,23 @@ export function createEngine(options: EngineOptions): Engine {
     return merged
   }
 
+  /**
+   * A worker's sandbox whose every agent call is given the user's skills included for its role, as
+   * the working tree's `local.yaml` sets them now (#78); the project's come with the repo.
+   */
+  const withSkills = (box: SandboxSession): SandboxSession => ({
+    agent: async (request) => box.agent({ ...request, skills: await skillsForRole({ root, home }, request.role) }),
+    exec: (...args) => box.exec(...args),
+    close: () => box.close()
+  })
+
+  /**
+   * The Library's items a build role gets for the ticket, its body and its spec's the text they
+   * are matched in, with the working tree's settings as they are now (ADR 0008, #76).
+   */
+  const knowledgeFor = (role: AgentRole, work: { readonly issue: string; readonly spec: string }) =>
+    includedFor({ root, home, paths: config.paths }, role, `${work.issue}\n\n${work.spec}`)
+
   type Step = <A>(name: "implement" | "review" | "fix" | "merge", body: () => Promise<A>) => Promise<A>
 
   /** The ticket a worker builds: its number, branch, and the bodies its prompts quote. */
@@ -756,24 +866,26 @@ export function createEngine(options: EngineOptions): Engine {
     previous: string | undefined
   ): Promise<string | undefined> => {
     const { n, branch } = work
-    let implemented = await step("implement", () =>
-      box.agent({
+    let implemented = await step("implement", async () => {
+      const commits = (await laneGit.raw(["log", `${r.lane}..${branch}`, "--format=%h %s"])).trim() || "(none: a fresh start)"
+      const prompt = await renderPrompt(root, config, {
+        role: "implementer",
+        issue: work.issue,
+        spec: work.spec,
+        branch,
+        base: r.lane,
+        commits,
+        knowledge: await knowledgeFor("implementer", work)
+      })
+      return box.agent({
         role: "implementer",
         agent: config.agents.implementer,
-        prompt: implementPrompt({
-          issue: work.issue,
-          spec: work.spec,
-          branch,
-          base: r.lane,
-          complete: COMPLETE,
-          blocked: BLOCKED,
-          ...(previous === undefined ? {} : { previous })
-        }),
+        prompt: previous === undefined ? prompt.text : `${prompt.text.trimEnd()}${previousAttempt({ base: r.lane, previous })}`,
         signals: [COMPLETE, BLOCKED],
         onOutput: r.output({ ticket: n, role: "implementer", step: "implement" }),
         signal: w.signal
       })
-    )
+    })
     // The step boundary before the merge: instructions sent meanwhile resume the implementer's session.
     while (w.instructions.length > 0 && implemented.session !== undefined) {
       const session = implemented.session
@@ -826,7 +938,8 @@ export function createEngine(options: EngineOptions): Engine {
         branch,
         base: r.lane,
         commits,
-        findings: reviewed.findings.map(renderFinding).join("\n")
+        findings: reviewed.findings.map(renderFinding).join("\n"),
+        knowledge: await knowledgeFor("fixer", work)
       })
       await box.agent({
         role: "fixer",
@@ -1118,7 +1231,8 @@ export function createEngine(options: EngineOptions): Engine {
       base: r.lane,
       gateBase: work.base,
       commits,
-      findings: work.findings
+      findings: work.findings,
+      knowledge: await knowledgeFor("fixer", work)
     })
     await box.agent({
       role: "fixer",
@@ -1150,7 +1264,8 @@ export function createEngine(options: EngineOptions): Engine {
     const prompt = await renderPrompt(root, config, {
       role: "reviewer",
       ...work,
-      decisions: others.map(renderDecision).join("\n") || "None yet."
+      decisions: others.map(renderDecision).join("\n") || "None yet.",
+      knowledge: await knowledgeFor("reviewer", work)
     })
     const ask = (text: string, resume?: string) =>
       box.agent({
@@ -1285,8 +1400,54 @@ export function createEngine(options: EngineOptions): Engine {
     attachments: (chips) => readAttachments(chips, { tracker, root }),
     item: (number) => readItem(tracker, number),
     saveItem: (number, body, hash) => saveItem(tracker, number, body, hash),
-    problems: () => collectProblems({ root, config, tracker }),
+    markReady: (ticket) => markReady(tracker, ticket),
+    problems: () => collectProblems({ root, home, config, tracker }),
     projectFile: (path) => readProjectFile(root, path),
+    knowledge: () => listKnowledge({ root, home, paths: config.paths }),
+    knowledgeDocument: (scope, path) => readKnowledge({ root, home, paths: config.paths, tracker }, scope, path),
+    rules: () => listRules({ root, home }),
+    ruleDocument: (scope, path) => readRule({ root, home }, scope, path),
+    skills: () => listSkills({ root, home }),
+    skillDocument: (scope, path) => readSkill({ root, home }, scope, path),
+    saveDocument: (tab, scope, path, content, hash) => saveDocument({ root, home, paths: config.paths }, tab, scope, path, content, hash),
+    createDocument: (scope, kind, name) => createDocument({ root, home, paths: config.paths }, scope, kind, name),
+    deleteDocument: (tab, scope, path) => deleteDocument({ root, home, paths: config.paths }, tab, scope, path),
+    customizePrompt: (prompt) => customizePrompt(root, prompt),
+    compareWithDefault: (prompt) => compareWithDefault(root, prompt),
+    revertPrompt: (prompt) => revertPrompt(root, prompt),
+    subscribeLibrary(onChange) {
+      libraryListeners.add(onChange)
+      if (!libraryWatch) {
+        const started = watchLibrary({ root, home, paths: config.paths }, () => {
+          for (const l of libraryListeners) l()
+        })
+        libraryWatch = started
+        // A folder that can't be watched leaves the Library without live refresh; reads still work.
+        started.catch(() => {
+          if (libraryWatch === started) libraryWatch = undefined
+        })
+      }
+      return () => {
+        libraryListeners.delete(onChange)
+        if (libraryListeners.size > 0 || !libraryWatch) return
+        const stopping = libraryWatch
+        libraryWatch = undefined
+        stopping.then(
+          (stop) => stop(),
+          () => {}
+        )
+      }
+    },
+    inclusion: () => listInclusion({ root, home, paths: config.paths }),
+    setInclusion: (tab, scope, path, inclusion) =>
+      setInclusionAndRegenerate({ root, home, paths: config.paths }, tab, scope, path, inclusion),
+    rolesMap: () => rolesMap({ root, home, paths: config.paths }),
+    regenerateRolesMap: () => regenerateRolesMap({ root, home, paths: config.paths }),
+    addRolesImport: () => addRolesImport({ root }),
+    includedItems: () => includedItems({ root, home, paths: config.paths }),
+    skillInclusion: () => listSkillInclusion({ root, home }),
+    setSkillInclusion: (scope, path, inclusion) => setSkillInclusion({ root, home }, scope, path, inclusion),
+    skillAllowlist: (roles) => skillAllowlist({ root, home }, roles),
     trackerTool: (name, input) => runTrackerTool(tracker, name, input),
     publishProposal: (proposal, hash) => publishProposal(tracker, proposal, hash),
     subscribeOverview(onUpdate) {

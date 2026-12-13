@@ -2,10 +2,12 @@ import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { type AppState, openAppState } from "../app-state/app-state.js"
 import { type FakeConnection, fakeChatAgent } from "./agent.fake.js"
+import type { SessionBlock } from "./blocks.js"
 import { type ChatTracker, type ChatUpdate, createChat } from "./chat.js"
+import type { Attachment } from "./context.js"
 import type { PublishResult } from "./tracker-tools.js"
 
 let dir: string
@@ -218,6 +220,17 @@ describe("slash commands and chips (#60)", () => {
 
     expect((await chat.commands(inProject.id)).map((c) => c.name)).toEqual(["release", "to-spec"])
     expect((await chat.commands(scratch.id)).map((c) => c.name)).toEqual(["to-spec"])
+  })
+
+  it("lists a project's slash commands without a session, for the command palette (#84)", async () => {
+    const { chat } = withChips()
+    await mkdir(join(dir, "app", ".claude", "commands"), { recursive: true })
+    await writeFile(join(dir, "app", ".claude", "commands", "release.md"), "---\ndescription: Cut a release\n---\n")
+    await mkdir(join(dir, "home", ".claude", "skills", "to-spec"), { recursive: true })
+    await writeFile(join(dir, "home", ".claude", "skills", "to-spec", "SKILL.md"), "---\ndescription: Write a spec\n---\n")
+
+    expect((await chat.projectCommands(join(dir, "app"))).map((c) => c.name)).toEqual(["release", "to-spec"])
+    expect((await chat.projectCommands(null)).map((c) => c.name)).toEqual(["to-spec"])
   })
 })
 
@@ -698,5 +711,460 @@ describe("a take-over session (#64)", () => {
     expect(agent.hasTranscript(PROJECT, "sdk-7")).toBe(true)
     chat.send(session.id, "Thanks")
     expect(agent.last().options).toMatchObject({ cwd: PROJECT, resume: "sdk-7" })
+  })
+})
+
+describe("what a session touched (#81)", () => {
+  const refs = (session: string) => state.sessionRefs(session).map(({ at: _, ...ref }) => ref)
+  const withRefs = () => {
+    const agent = fakeChatAgent()
+    let ids = 0
+    const project: ChatTracker = {
+      trackerTool: async (name) =>
+        name === "propose_tickets"
+          ? {
+              text: "Proposed.",
+              isError: false,
+              proposal: {
+                kind: "tickets",
+                spec: 5,
+                specTitle: "Spec: Search",
+                tickets: [
+                  { title: "Index", body: "", blockedBy: [], blockedByProposed: [], warnings: [] },
+                  { title: "Query", body: "", blockedBy: [], blockedByProposed: [1], warnings: [] }
+                ]
+              }
+            }
+          : { text: "Proposed.", isError: false, proposal: { kind: "spec", title: "Spec: Export", body: "" } },
+      publishProposal: async (proposal) => ({ ok: true, numbers: proposal.kind === "tickets" ? [21, 22] : [30] })
+    }
+    const chat = createChat({
+      agent,
+      state,
+      scratch: join(dir, "scratch"),
+      now: () => at,
+      newId: () => `s-${++ids}`,
+      tracker: () => project,
+      attach: async (_, chips) =>
+        chips.map((chip) =>
+          chip.kind === "ticket"
+            ? { chip, spec: 7, label: `#${chip.number} Login`, content: "…" }
+            : { chip, label: chip.kind, content: "…" }
+        )
+    })
+    return { agent, chat }
+  }
+  const tool = (connection: FakeConnection, name: string) => {
+    const found = connection.options.inProcessTools?.find((t) => t.name === name)
+    if (found === undefined) throw new Error(`No tool ${name}`)
+    return found
+  }
+
+  it("stores a ref for each spec, ticket (with its spec) and ADR chip, and for the slash command a message starts with", async () => {
+    const { chat } = withRefs()
+    const session = chat.create({ project: "/repos/app" })
+
+    await chat.send(session.id, "/to-tickets for these, then /tdd", [
+      { kind: "spec", number: 4 },
+      { kind: "ticket", number: 12 },
+      { kind: "adr", path: "docs/adr/0008-knowledge.md" },
+      { kind: "glossary" }
+    ])
+
+    expect(refs(session.id)).toEqual([
+      { kind: "spec", number: 4 },
+      { kind: "ticket", number: 12 },
+      { kind: "spec", number: 7 },
+      { kind: "adr", path: "docs/adr/0008-knowledge.md" },
+      { kind: "skill", name: "to-tickets" }
+    ])
+  })
+
+  it("stores a proposal's spec, and the specs and tickets an accepted proposal made", async () => {
+    const { agent, chat } = withRefs()
+    const session = chat.create({ project: "/repos/app" })
+    chat.send(session.id, "Plan it")
+    await tool(agent.last(), "propose_tickets").run({})
+    await tool(agent.last(), "propose_spec").run({})
+
+    await chat.acceptProposal(session.id, "s-2")
+    await chat.acceptProposal(session.id, "s-3")
+
+    expect(refs(session.id)).toEqual([
+      { kind: "spec", number: 5 },
+      { kind: "ticket", number: 21 },
+      { kind: "ticket", number: 22 },
+      { kind: "spec", number: 5 },
+      { kind: "spec", number: 30 }
+    ])
+  })
+
+  it("stores a take-over's ticket and its spec", () => {
+    const { chat } = setUp()
+    const session = chat.startTakeOver({
+      project: "/repos/app",
+      ticket: 7,
+      spec: 3,
+      label: "Take-over of #7",
+      context: "…",
+      text: "Go on."
+    })
+
+    expect(refs(session.id)).toEqual([
+      { kind: "ticket", number: 7 },
+      { kind: "spec", number: 3 }
+    ])
+  })
+})
+
+describe("deleting and exporting a session (#83)", () => {
+  it("deletes a project session's rows and transcript, leaving the files it wrote in the project", async () => {
+    const root = join(dir, "repo")
+    await mkdir(root, { recursive: true })
+    const { agent, chat } = setUp()
+    const session = chat.create({ project: root })
+    chat.send(session.id, "Write a.ts")
+    const connection = agent.last()
+    connection.emit({ kind: "session", id: "sdk-1" })
+    const call = { id: "t1", name: "Write", input: { file_path: join(root, "a.ts") } }
+    await connection.options.tools?.before(call)
+    await writeFile(join(root, "a.ts"), "export {}\n")
+    await connection.options.tools?.after(call)
+    connection.emit({ kind: "turn-end", reason: "done" })
+
+    expect(await chat.remove([session.id])).toEqual({ deleted: [session.id], refused: [] })
+
+    expect(chat.session(session.id)).toBeUndefined()
+    expect(chat.events(session.id)).toEqual([])
+    expect(state.sessionRefs(session.id)).toEqual([])
+    expect(chat.sessions(root)).toEqual([])
+    expect(agent.hasTranscript(root, "sdk-1")).toBe(false)
+    expect(await readFile(join(root, "a.ts"), "utf8")).toBe("export {}\n")
+  })
+
+  it("counts an unknown id as already deleted without stopping the batch", async () => {
+    const { chat } = setUp()
+    const session = chat.create({ project: null })
+
+    expect(await chat.remove(["gone", session.id])).toEqual({ deleted: ["gone", session.id], refused: [] })
+    expect(chat.session(session.id)).toBeUndefined()
+  })
+
+  it("deletes several sessions, a session without a project with its scratch folder", async () => {
+    const { agent, chat } = setUp()
+    const scratch = chat.create({ project: null })
+    chat.send(scratch.id, "Hi")
+    agent.last().emit({ kind: "session", id: "sdk-s" })
+    agent.last().emit({ kind: "turn-end", reason: "done" })
+    const folder = join(dir, "scratch", scratch.id)
+    await writeFile(join(folder, "notes.md"), "# Notes\n")
+    const other = chat.create({ project: "/repos/app" })
+
+    expect(await chat.remove([scratch.id, other.id])).toEqual({ deleted: [scratch.id, other.id], refused: [] })
+
+    expect(existsSync(folder)).toBe(false)
+    expect(agent.hasTranscript(folder, "sdk-s")).toBe(false)
+    expect(chat.sessions(null)).toEqual([])
+    expect(chat.sessions("/repos/app")).toEqual([])
+  })
+
+  it("refuses a session in a turn and one whose take-over worktree exists, deleting the others", async () => {
+    const { agent, chat } = setUp()
+    const takeOver = chat.startTakeOver({ project: "/repos/app", ticket: 7, label: "Take-over of #7", context: "", text: "Continue" })
+    agent.last().emit({ kind: "turn-end", reason: "done" })
+    const working = chat.create({ project: "/repos/app" })
+    chat.send(working.id, "Go")
+    const idle = chat.create({ project: "/repos/app" })
+
+    expect(await chat.remove([working.id, takeOver.id, idle.id])).toEqual({
+      deleted: [idle.id],
+      refused: [
+        { session: working.id, reason: "turn" },
+        { session: takeOver.id, reason: "takeover", ticket: 7 }
+      ]
+    })
+    expect(chat.session(working.id)).toBeDefined()
+    expect(chat.session(takeOver.id)).toBeDefined()
+    expect(chat.session(idle.id)).toBeUndefined()
+  })
+
+  it("exports a session as one Markdown file: messages, a line per tool step, file diffs and proposals with their decisions, chips as labels", async () => {
+    const root = join(dir, "repo")
+    await mkdir(root, { recursive: true })
+    await writeFile(join(root, "login.ts"), "one\nthree\n")
+    const { chat } = setUp()
+    const session = chat.create({ project: root })
+    chat.rename(session.id, "Login fix")
+    const blocks: SessionBlock[] = [
+      { kind: "attachment", chip: { kind: "adr", path: "docs/adr/0007-x.md" }, label: "ADR 0007", content: "# ADR 0007\n" },
+      { kind: "user", text: "Why does login fail?" },
+      { kind: "text", text: "Let me look." },
+      { kind: "tool-call", id: "t1", name: "Read", input: '{"file_path":"login.ts"}' },
+      { kind: "tool-result", id: "t1", output: "export const secret = 1", isError: false },
+      { kind: "approval-request", id: "t2", name: "Bash", input: '{"command":"pnpm   test\\n  --run"}' },
+      { kind: "approval", id: "t2", answer: "once" },
+      { kind: "tool-call", id: "t2", name: "Bash", input: '{"command":"pnpm   test\\n  --run"}' },
+      { kind: "artifact", id: "t3", path: join(root, "login.ts"), before: "one\ntwo\n" },
+      { kind: "artifact-decision", id: "t3", decision: "accepted" },
+      { kind: "proposal", id: "p1", proposal: { kind: "spec", title: "Spec: Search", body: "None.\n" } },
+      { kind: "proposal-decision", id: "p1", decision: "discarded" },
+      {
+        kind: "proposal",
+        id: "p2",
+        proposal: {
+          kind: "tickets",
+          spec: 12,
+          specTitle: "Spec: Search",
+          tickets: [
+            { title: "Index", body: "", blockedBy: [], blockedByProposed: [], warnings: [] },
+            { title: "Query", body: "", blockedBy: [], blockedByProposed: [], warnings: [] }
+          ]
+        }
+      },
+      { kind: "text", text: "Done." },
+      { kind: "turn-end", reason: "done" }
+    ]
+    for (const block of blocks) state.appendSessionEvent(session.id, block, at.toISOString())
+    const path = join(dir, "login-fix.md")
+
+    await chat.exportSession(session.id, path)
+
+    expect(await readFile(path, "utf8")).toBe(
+      [
+        "# Login fix",
+        "",
+        `Project: ${root}  `,
+        "Started: 2026-12-10T09:00:00.000Z",
+        "",
+        "**Attached:** ADR 0007",
+        "",
+        "**You:**",
+        "",
+        "Why does login fail?",
+        "",
+        "**Agent:**",
+        "",
+        "Let me look.",
+        "",
+        "- Tool: Read `login.ts`",
+        "- Tool: Bash `pnpm test --run`",
+        "",
+        "**File:** `login.ts` (accepted)",
+        "",
+        "```diff",
+        " one",
+        "-two",
+        "+three",
+        "```",
+        "",
+        "**Proposal:** Spec: Search (discarded)",
+        "",
+        "**Proposal:** Tickets for #12 Spec: Search (undecided)",
+        "",
+        "- Index",
+        "- Query",
+        "",
+        "**Agent:**",
+        "",
+        "Done.",
+        ""
+      ].join("\n")
+    )
+  })
+})
+
+describe("knowledge in chat sessions (#77)", () => {
+  const ALL = ["chat", "implementer", "reviewer", "fixer"] as const
+  const ADR = {
+    scope: "project",
+    kind: "adr",
+    path: "docs/adr/0014-use-sqlite.md",
+    where: "docs/adr/0014-use-sqlite.md",
+    title: "Use SQLite",
+    inclusion: { include: "mentioned", roles: ALL },
+    content: "# Use SQLite\n\nWe store sessions in SQLite."
+  } as const
+  const UI = {
+    scope: "project",
+    kind: "rule",
+    path: ".specwright/agent-rules/ui.md",
+    where: ".specwright/agent-rules/ui.md",
+    title: "How we build UI",
+    inclusion: { include: "always", roles: ["chat", "reviewer"] },
+    content: "Buttons say what they do."
+  } as const
+  const SOLID = {
+    scope: "global",
+    kind: "rule",
+    path: ".specwright/agent-rules/solid.md",
+    where: "~/.specwright/agent-rules/solid.md",
+    title: "SOLID",
+    inclusion: { include: "always", roles: ["implementer"] },
+    content: "Follow SOLID."
+  } as const
+  const BILLING = {
+    scope: "global",
+    kind: "doc",
+    path: "billing.md",
+    where: "~/.specwright/knowledge/billing.md",
+    title: "Billing domain",
+    inclusion: { include: "mentioned", roles: ["chat"] },
+    content: "Invoices are monthly."
+  } as const
+  const items = [ADR, UI, SOLID, BILLING]
+  const withKnowledge = (attached: readonly Attachment[] = []) => {
+    const agent = fakeChatAgent()
+    let ids = 0
+    const chat = createChat({
+      agent,
+      state,
+      scratch: join(dir, "scratch"),
+      now: () => at,
+      newId: () => `s-${++ids}`,
+      knowledge: async () => items,
+      attach: async () => [...attached]
+    })
+    return { agent, chat }
+  }
+
+  it("appends the chat role's Always items to a project session's system prompt, and not an implementer-only one", async () => {
+    const { agent, chat } = withKnowledge()
+    const session = chat.create({ project: "/repos/app" })
+
+    await chat.send(session.id, "Hello")
+
+    const prompt = agent.last().options.appendSystemPrompt ?? ""
+    expect(prompt).toContain("How we build UI")
+    expect(prompt).toContain(".specwright/agent-rules/ui.md")
+    expect(prompt).toContain("Buttons say what they do.")
+    expect(prompt).not.toContain("Follow SOLID.")
+    expect(agent.last().sent).toEqual(["Hello"])
+  })
+
+  it("gives a take-over session the implementer's Always items as well as chat's", async () => {
+    const { agent, chat } = withKnowledge()
+    chat.startTakeOver({ project: "/repos/app", ticket: 7, label: "Take-over of #7", context: "…", text: "Go on." })
+
+    await vi.waitFor(() => expect(agent.connections).toHaveLength(1))
+
+    const prompt = agent.last().options.appendSystemPrompt ?? ""
+    expect(prompt).toContain("Buttons say what they do.")
+    expect(prompt).toContain("Follow SOLID.")
+    expect(prompt).toContain("~/.specwright/agent-rules/solid.md")
+  })
+
+  it("attaches a mentioned item as an auto chip above the message that names it, also when a chip's content names it", async () => {
+    const terminal = {
+      chip: { kind: "terminal", label: "Output", text: "billing.md failed" },
+      label: "Output",
+      content: "billing.md failed"
+    } as const
+    const { agent, chat } = withKnowledge([terminal])
+    const session = chat.create({ project: "/repos/app" })
+
+    await chat.send(session.id, "Does ADR 0014 still hold?", [terminal.chip])
+
+    expect(state.sessionEvents(session.id).map((e) => e.block)).toEqual([
+      { kind: "attachment", ...terminal },
+      { kind: "attachment", chip: { kind: "adr", path: ADR.path }, label: "Use SQLite", content: ADR.content, auto: true },
+      {
+        kind: "attachment",
+        chip: { kind: "knowledge", scope: "global", path: "billing.md" },
+        label: "Billing domain",
+        content: BILLING.content,
+        auto: true
+      },
+      { kind: "user", text: "Does ADR 0014 still hold?" }
+    ])
+    expect(agent.last().sent[0]).toContain(`<attachment label="Use SQLite">\n${ADR.content}\n</attachment>`)
+  })
+
+  it("adds no auto chip for an item attached by hand", async () => {
+    const hand = { chip: { kind: "adr", path: ADR.path }, label: "0014-use-sqlite.md", content: ADR.content } as const
+    const { chat } = withKnowledge([hand])
+    const session = chat.create({ project: "/repos/app" })
+
+    await chat.send(session.id, "Does ADR 0014 still hold?", [hand.chip])
+
+    expect(state.sessionEvents(session.id).map((e) => e.block)).toEqual([
+      { kind: "attachment", ...hand },
+      { kind: "user", text: "Does ADR 0014 still hold?" }
+    ])
+  })
+})
+
+describe("skills in chat sessions (#78)", () => {
+  const withSkills = () => {
+    const agent = fakeChatAgent()
+    const asked: (readonly string[])[] = []
+    let ids = 0
+    const chat = createChat({
+      agent,
+      state,
+      scratch: join(dir, "scratch"),
+      now: () => at,
+      newId: () => `s-${++ids}`,
+      skills: async (_project, roles) => {
+        asked.push(roles)
+        return roles.includes("implementer") ? ["grill-with-docs", "tdd"] : ["grill-with-docs"]
+      }
+    })
+    return { agent, chat, asked }
+  }
+
+  it("passes the skills included for chat as a project session's allowlist", async () => {
+    const { agent, chat, asked } = withSkills()
+    const session = chat.create({ project: "/repos/app" })
+
+    await chat.send(session.id, "Hello")
+
+    expect(asked).toEqual([["chat"]])
+    expect(agent.last().options.skills).toEqual(["grill-with-docs"])
+    expect(agent.last().sent).toEqual(["Hello"])
+  })
+
+  it("gives a take-over session the skills included for the implementer as well", async () => {
+    const { agent, chat } = withSkills()
+    chat.startTakeOver({ project: "/repos/app", ticket: 7, label: "Take-over of #7", context: "…", text: "Go on." })
+
+    await vi.waitFor(() => expect(agent.connections).toHaveLength(1))
+
+    expect(agent.last().options.skills).toEqual(["grill-with-docs", "tdd"])
+  })
+})
+
+describe("the Library in sessions without a project (#80)", () => {
+  it("gives a session without a project the no-project Library's Always items and skill allowlist", async () => {
+    const agent = fakeChatAgent()
+    const asked: (string | null)[] = []
+    const scratchRule = {
+      scope: "global",
+      kind: "rule",
+      path: ".specwright/agent-rules/notes.md",
+      where: "~/.specwright/agent-rules/notes.md",
+      title: "Scratch notes",
+      inclusion: { include: "always", roles: ["chat"] },
+      content: "Keep it short."
+    } as const
+    const chat = createChat({
+      agent,
+      state,
+      scratch: join(dir, "scratch"),
+      now: () => at,
+      newId: () => "s-1",
+      knowledge: async (project) => {
+        asked.push(project)
+        return project === null ? [scratchRule] : []
+      },
+      skills: async (project) => (project === null ? ["tdd"] : ["grill-with-docs"])
+    })
+    const session = chat.create({ project: null })
+
+    await chat.send(session.id, "Hello")
+
+    expect(asked).toEqual([null])
+    expect(agent.last().options.appendSystemPrompt).toContain("Keep it short.")
+    expect(agent.last().options.skills).toEqual(["tdd"])
+    expect(agent.last().sent).toEqual(["Hello"])
   })
 })

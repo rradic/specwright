@@ -6,7 +6,9 @@ import { NewSessionShortcut } from "../chat/NewSessionShortcut"
 import { setupKey } from "../data/setup"
 import { RunToasts } from "../notifications/RunToasts"
 import { Onboarding } from "../onboarding/Onboarding"
+import { CommandPalette } from "../palette/CommandPalette"
 import type { ScreenDefinition } from "../screens/registry"
+import { OpenSessionRequests } from "../sessions/OpenSessionRequests"
 import { AgentPicker } from "../shell/AgentPicker"
 import { changeTabs } from "../shell/changeTabs"
 import { GitHubAvatar } from "../shell/GitHubAvatar"
@@ -68,7 +70,9 @@ export function ProjectWindow({ project, screens }: { project: string; screens: 
   const avatar = <GitHubAvatar />
   const tabs = <WindowTabs project={project} setUp={setUp} />
   const lane = <TabLane project={project} />
-  const slots = { projectPicker: <ProjectPicker project={project} />, tabs, agentPicker, avatar, statusStart: lane }
+  // The palette's commands need a set-up project's tracker and tabs (#84).
+  const commands = setUp ? <CommandPalette screens={screens} /> : undefined
+  const slots = { projectPicker: <ProjectPicker project={project} />, tabs, commands, agentPicker, avatar, statusStart: lane }
   let content: ReactNode
   if (!setUp) {
     content = <Onboarding project={project} onCreated={() => setSetUp(true)} />
@@ -114,6 +118,7 @@ export function ProjectWindow({ project, screens }: { project: string; screens: 
           {setUp && !finishing ? <SetupBanner project={project} onFinish={() => setFinishing(true)} /> : null}
           {setUp ? <ImageBanner project={project} /> : null}
           {setUp ? <RunToasts project={project} /> : null}
+          {setUp ? <OpenSessionRequests project={project} /> : null}
         </>
       }
       content={content}

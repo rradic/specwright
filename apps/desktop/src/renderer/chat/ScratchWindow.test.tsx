@@ -94,3 +94,49 @@ describe("sessions without a project (#63)", () => {
     expect(within(nav).queryByRole("button", { name: "An idea" })).toBeNull()
   })
 })
+
+describe("a session without a project opened from a project's Sessions screen (#81)", () => {
+  it("shows the session the window was opened for", async () => {
+    renderScratch({ takeSessionToOpen: async (window) => (window === null ? { session: "s-1" } : null) })
+    const pane = await screen.findByRole("region", { name: "Session" })
+    expect(await within(pane).findByText("What if…")).toBeTruthy()
+  })
+
+  it("shows a session another window sent while it is open", async () => {
+    const { bridge } = renderScratch()
+    expect(screen.getByText("Welcome")).toBeTruthy()
+    act(() => bridge.emit("openSession", { session: "s-1" }))
+    expect(await within(await screen.findByRole("region", { name: "Session" })).findByText("What if…")).toBeTruthy()
+  })
+})
+
+describe("the Library in the window without a project (#80)", () => {
+  it("opens the Library of global items from the nav, and goes back to Welcome from Projects", async () => {
+    const asked: unknown[] = []
+    renderScratch({
+      knowledge: async (project) => {
+        asked.push(project)
+        return {
+          items: [{ scope: "global", kind: "doc", path: "billing.md", title: "Billing domain" }],
+          looked: {
+            adr: { path: "docs/adr/", found: false },
+            glossary: { path: "GLOSSARY.md", found: false },
+            knowledge: { paths: ["docs/"], found: false },
+            global: "/home/u/.specwright/knowledge"
+          }
+        }
+      }
+    })
+    const nav = await screen.findByRole("navigation", { name: "Sessions without a project" })
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Library" }))
+
+    expect(await screen.findByRole("button", { name: /Billing domain/ })).toBeTruthy()
+    expect(screen.queryByRole("region", { name: "Project" })).toBeNull()
+    expect(screen.queryByText("Welcome")).toBeNull()
+    expect(asked).toEqual([null])
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Projects" }))
+    expect(await screen.findByText("Welcome")).toBeTruthy()
+  })
+})

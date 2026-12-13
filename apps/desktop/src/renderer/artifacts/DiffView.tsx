@@ -1,7 +1,7 @@
+import type { DiffLine } from "@specwright/core"
 import type { CSSProperties } from "react"
 import { t } from "../i18n/t"
 import { colors, fonts, radius } from "../theme/tokens"
-import type { DiffLine } from "./diff"
 
 const marks = { same: " ", added: "+", removed: "−" } as const
 // Neutral tints: status colours mean ticket states only (Screens 1); the + and − marks carry the meaning.

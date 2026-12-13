@@ -3,7 +3,7 @@
  * `serveEngine` carries its whole API over one message endpoint; `connectEngine` gives the other
  * side an `Engine` again. The adapter only translates messages: a call goes as its method name and
  * arguments, its result comes back as is, and an error crosses as its tag and message. Run events,
- * worker output and overview updates (#38) each go on their own channel (a message kind), every
+ * worker output, overview updates (#38) and Library changes (#73) each go on their own channel (a message kind), every
  * message in the order the engine produced it.
  *
  * Nothing here imports Electron: an `Endpoint` is any pair of "post" and "listen", so a test serves
@@ -40,7 +40,7 @@ export class EngineError extends Error {
   }
 }
 
-type Streams = "subscribe" | "subscribeOutput" | "subscribeOverview" | "buildImage"
+type Streams = "subscribe" | "subscribeOutput" | "subscribeOverview" | "subscribeLibrary" | "buildImage"
 
 type Request =
   | { readonly kind: "call"; readonly id: number; readonly method: string; readonly args: readonly unknown[] }
@@ -53,8 +53,15 @@ type Reply =
   | { readonly kind: "run.event"; readonly event: RunEvent }
   | { readonly kind: "worker.output"; readonly output: WorkerOutput }
   | { readonly kind: "overview.update"; readonly update: OverviewUpdate }
+  | { readonly kind: "library.change" }
 
-const STREAMS: ReadonlySet<string> = new Set<Streams>(["subscribe", "subscribeOutput", "subscribeOverview", "buildImage"])
+const STREAMS: ReadonlySet<string> = new Set<Streams>([
+  "subscribe",
+  "subscribeOutput",
+  "subscribeOverview",
+  "subscribeLibrary",
+  "buildImage"
+])
 
 /**
  * Serves `engine` on `endpoint`: answers every call and forwards every run event, worker output and
@@ -71,7 +78,8 @@ export function serveEngine(engine: Engine | Promise<Engine>, endpoint: Endpoint
     const offs = [
       e.subscribe((event) => post({ kind: "run.event", event })),
       e.subscribeOutput((output) => post({ kind: "worker.output", output })),
-      e.subscribeOverview((update) => post({ kind: "overview.update", update }))
+      e.subscribeOverview((update) => post({ kind: "overview.update", update })),
+      e.subscribeLibrary(() => post({ kind: "library.change" }))
     ]
     return () => {
       for (const off of offs) off()
@@ -122,6 +130,7 @@ export function connectEngine(endpoint: Endpoint): Engine & Closeable {
   const eventListeners = new Set<(event: RunEvent) => void>()
   const outputListeners = new Set<(output: WorkerOutput) => void>()
   const overviewListeners = new Set<(update: OverviewUpdate) => void>()
+  const libraryListeners = new Set<() => void>()
 
   const off = endpoint.listen((message) => {
     const reply = message as Reply
@@ -134,6 +143,9 @@ export function connectEngine(endpoint: Endpoint): Engine & Closeable {
         return
       case "overview.update":
         for (const l of overviewListeners) l(reply.update)
+        return
+      case "library.change":
+        for (const l of libraryListeners) l()
         return
       case "image.output":
         pending.get(reply.id)?.onOutput?.(reply.chunk)
@@ -169,6 +181,10 @@ export function connectEngine(endpoint: Endpoint): Engine & Closeable {
     subscribeOverview(onUpdate) {
       overviewListeners.add(onUpdate)
       return () => overviewListeners.delete(onUpdate)
+    },
+    subscribeLibrary(onChange) {
+      libraryListeners.add(onChange)
+      return () => libraryListeners.delete(onChange)
     },
     close() {
       off()

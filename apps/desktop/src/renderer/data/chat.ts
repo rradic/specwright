@@ -1,5 +1,5 @@
-import { type QueryClient, useQuery } from "@tanstack/react-query"
-import { type ChatUpdate, type SessionListItem, type SessionView, sessionOf } from "../../shared/bridge"
+import { keepPreviousData, type QueryClient, useQuery } from "@tanstack/react-query"
+import { type ChatUpdate, type SessionHistoryQuery, type SessionListItem, type SessionView, sessionOf } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 
 /** The sessions of a project, or (`null`) those without one. */
@@ -7,6 +7,9 @@ export const chatSessionsKey = (project: string | null) => ["chatSessions", proj
 export const chatModelKey = ["chatModel"] as const
 export const chipChoicesKey = (project: string) => ["chipChoices", project] as const
 export const chatSessionKey = (session: string) => ["chatSession", session] as const
+/** The Sessions screen's list and facets (#81), one entry per query. */
+export const sessionHistoryKey = (query?: SessionHistoryQuery) =>
+  query === undefined ? (["sessionHistory"] as const) : (["sessionHistory", query] as const)
 export const chatArtifactKey = (session: string, id?: string) =>
   id === undefined ? (["chatArtifact", session] as const) : (["chatArtifact", session, id] as const)
 
@@ -35,6 +38,19 @@ export function useChipChoices(project: string) {
 export function useChatSessions(project: string | null) {
   const bridge = useBridge()
   return useQuery({ queryKey: chatSessionsKey(project), queryFn: () => bridge.chatSessions(project) })
+}
+
+/** The Sessions screen's sessions and facet counts for a filter and facets (#81); read again when a session is created, renamed or moved. */
+export function useSessionHistory(query: SessionHistoryQuery) {
+  const bridge = useBridge()
+  // The list and facets stay while another filter's are read, so a facet clicked does not vanish.
+  return useQuery({
+    queryKey: sessionHistoryKey(query),
+    queryFn: () => bridge.sessionHistory(query),
+    placeholderData: keepPreviousData,
+    // Another project's updates go to its own window only, so a list across projects is read again now and then.
+    refetchInterval: query.scope === "project" ? false : 5000
+  })
 }
 
 /** A session's stored blocks and status; the chat's pushed updates are patched in by `applyChatUpdate`. */
@@ -74,6 +90,8 @@ export function applyChatUpdate(client: QueryClient, project: string | null, upd
       }
     })
   }
+  // A block adds refs and a new last line; a session or move changes the title or project.
+  if (update.kind !== "status") void client.invalidateQueries({ queryKey: sessionHistoryKey() })
   // A session without a project is told to every window; only this project's join its list.
   if (update.kind === "event" || (update.kind === "session" && update.session.project !== project)) return
   client.setQueryData<readonly SessionListItem[]>(chatSessionsKey(project), (list) => {

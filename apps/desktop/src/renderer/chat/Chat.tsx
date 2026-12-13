@@ -265,22 +265,44 @@ function Transcript({
         block.numbers === undefined ? { decision: block.decision } : { decision: block.decision, numbers: block.numbers }
       )
   }
+  const list = useRef<HTMLDivElement>(null)
+  const revealed = useUiStore((s) => s.revealedBlock)
+  const [marked, setMarked] = useState<number>()
+  // A search hit opened this session (#82): scroll to its block, or the first shown after it when it
+  // has no block of its own (a file edit's call gives way to its card), mark it, and take the ask.
+  useEffect(() => {
+    if (revealed === undefined || revealed.session !== session || events.length === 0) return
+    const blocks = [...(list.current?.querySelectorAll<HTMLElement>("[data-seq]") ?? [])]
+    const at = blocks.find((b) => Number(b.dataset.seq) >= revealed.seq) ?? blocks.at(-1)
+    at?.scrollIntoView({ block: "center" })
+    setMarked(at === undefined ? undefined : Number(at.dataset.seq))
+    useUiStore.getState().clearRevealedBlock()
+  }, [revealed, session, events])
+  const shown = (block: SessionBlock) => {
+    if (block.kind === "artifact")
+      return <ArtifactCard session={session} project={project} block={block} decision={decisions.get(block.id)} />
+    // Only a project session has tracker tools, so only it holds proposals.
+    if (block.kind === "proposal" && project !== null)
+      return <ProposalCard session={session} project={project} block={block} outcome={outcomes.get(block.id)} />
+    if (block.kind === "approval-request")
+      return <ApprovalCard session={session} project={project} block={block} answer={answers.get(block.id)} working={working} />
+    const result = block.kind === "tool-call" ? results.get(block.id) : undefined
+    // A file edit that made its card (the card's id is the call's id) gives way to it; any other call stays a pill.
+    if (block.kind === "tool-call" && carded.has(block.id)) return null
+    return <Block block={block} result={result} />
+  }
   return (
-    <div style={{ flex: 1, minHeight: 0, overflow: "auto", padding: "16px 20px", display: "flex", flexDirection: "column", gap: 10 }}>
+    <div
+      ref={list}
+      style={{ flex: 1, minHeight: 0, overflow: "auto", padding: "16px 20px", display: "flex", flexDirection: "column", gap: 10 }}
+    >
       {events.map(({ seq, block }) => {
-        if (block.kind === "artifact")
-          return <ArtifactCard key={seq} session={session} project={project} block={block} decision={decisions.get(block.id)} />
-        // Only a project session has tracker tools, so only it holds proposals.
-        if (block.kind === "proposal" && project !== null)
-          return <ProposalCard key={seq} session={session} project={project} block={block} outcome={outcomes.get(block.id)} />
-        if (block.kind === "approval-request")
-          return (
-            <ApprovalCard key={seq} session={session} project={project} block={block} answer={answers.get(block.id)} working={working} />
-          )
-        const result = block.kind === "tool-call" ? results.get(block.id) : undefined
-        // A file edit that made its card (the card's id is the call's id) gives way to it; any other call stays a pill.
-        if (block.kind === "tool-call" && carded.has(block.id)) return null
-        return <Block key={seq} block={block} result={result} />
+        const node = shown(block)
+        return node === null ? null : (
+          <div key={seq} data-seq={seq} aria-current={seq === marked ? "true" : undefined} style={blockAt(seq === marked)}>
+            {node}
+          </div>
+        )
       })}
       {queued.length > 0 ? (
         <ul
@@ -395,7 +417,7 @@ function ToolPill({ call, result }: { call: ToolCall; result: ToolResult | undef
   )
 }
 
-/** A chip's content as it was sent, above its message: collapsed to its label, opened on click. */
+/** A chip's content as it was sent, above its message: collapsed to its label (marked auto when inclusion attached it), opened on click. */
 function AttachmentChip({ block }: { block: SessionBlock & { kind: "attachment" } }) {
   const [open, setOpen] = useState(false)
   const detail = useId()
@@ -405,12 +427,17 @@ function AttachmentChip({ block }: { block: SessionBlock & { kind: "attachment" 
         type="button"
         aria-expanded={open}
         aria-controls={detail}
-        aria-label={t("chat.chip.attached", { label: block.label })}
+        aria-label={t(block.auto ? "chat.chip.attachedAuto" : "chat.chip.attached", { label: block.label })}
         onClick={() => setOpen((o) => !o)}
         style={chipStyle}
       >
         <span aria-hidden="true">{t("chat.chip.mark")}</span>
         {block.label}
+        {block.auto ? (
+          <span aria-hidden="true" style={autoMark}>
+            {t("chat.chip.auto")}
+          </span>
+        ) : null}
       </button>
       {open ? (
         <pre id={detail} style={{ ...code, alignSelf: "stretch" }}>
@@ -549,12 +576,18 @@ function Composer({ id, working, project, mode }: { id: string; working: boolean
   useEffect(() => {
     if (waiting === 0) return
     const arrived = useComposerInbox.getState().take(id)
-    setChips((all) => [
-      ...all,
-      ...arrived.filter((chip) => !all.some((a) => sameChip(a.chip, chip))).map((chip) => ({ chip, label: chip.label }))
-    ])
+    setChips((all) => [...all, ...arrived.filter((w) => !all.some((a) => sameChip(a.chip, w.chip)))])
     input.current?.focus()
   }, [waiting, id])
+  // A skill the command palette started this session with (#84): typed, not sent.
+  const draft = useComposerInbox((s) => s.drafts[id])
+  useEffect(() => {
+    if (draft === undefined) return
+    const typed = useComposerInbox.getState().takeDraft(id)
+    if (typed === undefined) return
+    setText(typed)
+    input.current?.focus()
+  }, [draft, id])
   const empty = text.trim() === ""
   const query = dismissed === text ? undefined : commandQuery(text)
   const commands = useCommands(id, query)
@@ -775,6 +808,13 @@ function WorkingDot() {
   )
 }
 
+/** A transcript block's frame; the one a search hit opened at is outlined (#82). */
+const blockAt = (marked: boolean): CSSProperties => ({
+  display: "flex",
+  flexDirection: "column",
+  ...(marked ? { outline: `1px solid ${colors.accent}`, outlineOffset: 4, borderRadius: radius.item } : {})
+})
+
 export function primaryButton(disabled: boolean): CSSProperties {
   return {
     minHeight: target,
@@ -787,6 +827,15 @@ export function primaryButton(disabled: boolean): CSSProperties {
     cursor: disabled ? "not-allowed" : "pointer",
     font: "inherit"
   }
+}
+
+/** The "auto" mark of a chip inclusion attached (#77). */
+const autoMark: CSSProperties = {
+  padding: "1px 6px",
+  borderRadius: 999,
+  border: `1px solid ${colors.border}`,
+  color: colors.textMuted,
+  fontSize: 11
 }
 
 const chipStyle: CSSProperties = {

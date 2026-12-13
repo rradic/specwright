@@ -2,6 +2,7 @@ import type { LiveRun, OutputBlock, RunEvent } from "@specwright/core"
 import { describe, expect, it } from "vitest"
 import type { OverviewUpdate, ProjectOverview } from "../shared/bridge"
 import { createProjectEngines, type EngineProcess } from "./engines"
+import type { ProjectEngine } from "./handlers"
 
 const overview = (base: string): ProjectOverview => ({ source: "local", base, specs: [] })
 
@@ -13,6 +14,7 @@ function fakeSpawn() {
   const exits = new Map<string, (code: number) => void>()
   const events = new Map<string, (e: RunEvent) => void>()
   const outputs = new Map<string, (b: OutputBlock) => void>()
+  const libraryChanges = new Map<string, () => void>()
   const stoppedRuns: string[] = []
   const spawn = (path: string, onExit: (code: number) => void): EngineProcess => {
     spawned.push(path)
@@ -32,6 +34,35 @@ function fakeSpawn() {
         item: async () => ({ number: 1, title: "", body: "", hash: "" }),
         problems: async () => [],
         projectFile: async (path) => ({ path, content: "" }),
+        knowledge: async () => ({
+          items: [],
+          looked: {
+            adr: { path: "docs/adr/", found: false },
+            glossary: { path: "GLOSSARY.md", found: false },
+            knowledge: { paths: ["docs/"], found: false },
+            global: "/home/u/.specwright/knowledge"
+          }
+        }),
+        knowledgeDocument: async () => ({ content: "", hash: "" }),
+        rules: async () => [],
+        ruleDocument: async () => ({ content: "", hash: "" }),
+        skills: async () => [],
+        skillDocument: async () => ({ content: "" }),
+        inclusion: async () => ({ items: [], estimate: {} as Awaited<ReturnType<ProjectEngine["inclusion"]>>["estimate"] }),
+        setInclusion: async () => {},
+        rolesMap: async () => ({ drifted: false, imported: false }),
+        regenerateRolesMap: async () => {},
+        addRolesImport: async () => {},
+        includedItems: async () => [],
+        skillInclusion: async () => [],
+        setSkillInclusion: async () => {},
+        skillAllowlist: async () => [],
+        saveDocument: async () => ({ ok: true, hash: "" }),
+        createDocument: async (scope) => ({ tab: "knowledge", scope, path: "docs/x.md" }),
+        deleteDocument: async () => {},
+        customizePrompt: async () => ({ tab: "rules", scope: "project", path: ".specwright/prompts/reviewer.md" }),
+        compareWithDefault: async () => ({ default: "", customized: "" }),
+        revertPrompt: async () => {},
         saveItem: async () => ({ ok: true, hash: "" }),
         trackerTool: async () => ({ text: "", isError: false }),
         publishProposal: async () => ({ ok: true, numbers: [] }),
@@ -47,6 +78,10 @@ function fakeSpawn() {
           outputs.set(path, l)
           return () => outputs.delete(path)
         },
+        subscribeLibrary: (l) => {
+          libraryChanges.set(path, l)
+          return () => libraryChanges.delete(path)
+        },
         plan: async () => ({ goes: [], waits: [], slots: { free: 0, empty: [] } }),
         history: async () => ({ events: [], blocks: [] }),
         runs: async () => [],
@@ -57,6 +92,7 @@ function fakeSpawn() {
         stopWorker: async () => {},
         instruct: async () => {},
         retry: async () => {},
+        markReady: async () => {},
         takeOver: async () => {
           throw new Error("no take-over in this test")
         },
@@ -68,7 +104,7 @@ function fakeSpawn() {
       }
     }
   }
-  return { spawn, spawned, stopped, listeners, exits, events, outputs, stoppedRuns }
+  return { spawn, spawned, stopped, listeners, exits, events, outputs, libraryChanges, stoppedRuns }
 }
 
 describe("project engines (#38)", () => {
@@ -84,6 +120,16 @@ describe("project engines (#38)", () => {
     fake.events.get("/a")?.({ kind: "run.start", run: "r", lane: "spec-1-x", at, spec: 1, seq: 1 })
     fake.outputs.get("/a")?.({ kind: "text", run: "r", at, seq: 2, ticket: 3, role: "implementer", step: "implement", text: "hi" })
     expect(got).toEqual(["/a run.start", "/a text 2"])
+  })
+
+  it("forwards a Library change outside the app with its project (#73)", () => {
+    const fake = fakeSpawn()
+    const got: string[] = []
+    const engines = createProjectEngines(fake.spawn, { onLibraryChange: (project) => got.push(project) })
+    engines.start("/a", () => {})
+    engines.start("/b", () => {})
+    fake.libraryChanges.get("/b")?.()
+    expect(got).toEqual(["/b"])
   })
 
   it("forwards each run event with its run as it was live before it, so a run's end still knows its Notify choice (#56)", () => {

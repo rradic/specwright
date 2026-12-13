@@ -116,7 +116,10 @@ async function readAttachment(chip: Chip, { tracker, root }: ChipSource): Promis
         "",
         body
       ]
-      return { chip, label: `#${ticket.number} ${ticket.title}`, content: lines.join("\n") }
+      const label = `#${ticket.number} ${ticket.title}`
+      return ticket.spec === undefined
+        ? { chip, label, content: lines.join("\n") }
+        : { chip, spec: ticket.spec, label, content: lines.join("\n") }
     }
     case "spec": {
       const [{ ticket, body }, tickets, done] = await Promise.all([
@@ -145,6 +148,9 @@ async function readAttachment(chip: Chip, { tracker, root }: ChipSource): Promis
       if (path === undefined) throw new Invalid("The project has no glossary.")
       return fileAttachment(chip, root, path)
     }
+    case "knowledge":
+      // Inclusion attaches a Library item itself (#77); the composer offers no such chip.
+      throw new Invalid("A Library document is attached by its inclusion, not as a chip.")
     case "terminal": {
       const status = chip.exitCode === undefined ? "" : ` (exit status ${chip.exitCode})`
       const heading = chip.command === undefined ? "Terminal output:" : `Terminal output of \`${chip.command}\`${status}:`

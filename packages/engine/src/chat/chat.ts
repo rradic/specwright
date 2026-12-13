@@ -8,12 +8,24 @@ import { mkdirSync } from "node:fs"
 import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
-import type { AppState, SessionRecord } from "../app-state/app-state.js"
+import type { InclusionRole } from "@specwright/core"
+import type { AppState, SessionHistory, SessionHistoryQuery, SessionRecord } from "../app-state/app-state.js"
 import { takeOverTree } from "../build/takeover.js"
+import type { IncludedItem } from "../library/inclusion.js"
 import { MODELS } from "../setup/plan.js"
 import type { AgentConnection, AgentEvent, AgentTool, ChatAgent, ToolUse } from "./agent.js"
-import type { ApprovalAnswer, ArtifactDecision, Chip, PermissionMode, SessionBlock, SessionEvent } from "./blocks.js"
+import {
+  type ApprovalAnswer,
+  type ArtifactDecision,
+  type Chip,
+  type PermissionMode,
+  refsOf,
+  type SessionBlock,
+  type SessionEvent
+} from "./blocks.js"
 import { type Attachment, type SlashCommand, slashCommands } from "./context.js"
+import { sessionMarkdown } from "./export.js"
+import { autoAttachments, knowledgePrompt, sessionRoles } from "./knowledge.js"
 import { type Proposal, type PublishResult, type ToolAnswer, TRACKER_TOOL_NAMES, TRACKER_TOOLS } from "./tracker-tools.js"
 
 /** Where sessions without a project run, one folder each. */
@@ -78,6 +90,8 @@ export type ChatUpdate =
 export interface TakeOverRequest {
   readonly project: string
   readonly ticket: number
+  /** The ticket's spec, recorded as what the session touched (#81). */
+  readonly spec?: number
   readonly label: string
   readonly context: string
   readonly text: string
@@ -86,6 +100,17 @@ export interface TakeOverRequest {
 /** What a take-over session asks its agent on "Hand back". */
 export const COMMIT_REQUEST =
   "Propose a commit message for the changes in this worktree: a subject line and, if needed, a body. Reply with the message only; don't commit."
+
+/** Why a session was not deleted (#83): it is in a turn, or its take-over worktree for `ticket` exists. */
+export type DeleteRefusal =
+  | { readonly session: string; readonly reason: "turn" }
+  | { readonly session: string; readonly reason: "takeover"; readonly ticket: number }
+
+/** The sessions deleted and those refused, each in the order asked. */
+export interface DeleteResult {
+  readonly deleted: readonly string[]
+  readonly refused: readonly DeleteRefusal[]
+}
 
 export interface NewSessionRequest {
   readonly project: string | null
@@ -114,6 +139,8 @@ export interface Chat {
   /** A project's sessions (`null`: those without one), most recently updated first. */
   sessions(project: string | null): readonly SessionRecord[]
   events(session: string): readonly SessionEvent[]
+  /** The Sessions screen (#81): every session a filter and facets leave, newest first, and the facets' counts. */
+  history(query: SessionHistoryQuery): SessionHistory
   status(session: string): SessionStatus
   /**
    * Sends `text`, or queues it while a turn is on; it is sent when the turn ends. Each chip's
@@ -123,6 +150,8 @@ export interface Chat {
   send(session: string, text: string, chips?: readonly Chip[]): Promise<void>
   /** The skills and commands the session's agent loads, for the "/" menu (#60). */
   commands(session: string): Promise<SlashCommand[]>
+  /** The skills and commands a new session in `project` (`null`: none) would load, for the command palette (#84). */
+  projectCommands(project: string | null): Promise<SlashCommand[]>
   /** Stops the session's turn, if one is on. */
   interrupt(session: string): Promise<void>
   rename(session: string, title: string): SessionRecord
@@ -173,6 +202,14 @@ export interface Chat {
    * project. Fails for a session that has a project or is in a turn, before anything is copied.
    */
   move(session: string, folder: string, replace: readonly string[]): Promise<SessionRecord>
+  /**
+   * Deletes sessions (#83): their rows, the agent's transcript and, for a session without a project,
+   * its scratch folder; files a session wrote into a project stay. A session in a turn, or whose
+   * take-over worktree exists, is refused and kept; the others are deleted.
+   */
+  remove(sessions: readonly string[]): Promise<DeleteResult>
+  /** Writes the session as one Markdown file at `path` (#83). */
+  exportSession(session: string, path: string): Promise<void>
   subscribe(listener: (update: ChatUpdate) => void): () => void
   /** Closes every connection. */
   close(): void
@@ -188,7 +225,17 @@ export interface ChatOptions {
   readonly agent: ChatAgent
   readonly state: Pick<
     AppState,
-    "createSession" | "session" | "sessions" | "updateSession" | "appendSessionEvent" | "sessionEvents" | "setting" | "saveSetting"
+    | "createSession"
+    | "session"
+    | "sessions"
+    | "updateSession"
+    | "appendSessionEvent"
+    | "sessionEvents"
+    | "addSessionRefs"
+    | "sessionHistory"
+    | "deleteSession"
+    | "setting"
+    | "saveSetting"
   >
   /** Where sessions without a project get their folder; `~/.specwright/scratch` by default. */
   readonly scratch?: string
@@ -198,6 +245,18 @@ export interface ChatOptions {
   readonly attach?: (project: string, chips: readonly Chip[]) => Promise<Attachment[]>
   /** The project's tracker tools (the project engine's); without it, sessions get no tracker tools. */
   readonly tracker?: (project: string) => ChatTracker
+  /**
+   * The project's documents and agent rules with their inclusion and content, read now (the project
+   * engine's `includedItems`, #77); for `null`, the global ones with their inclusion for sessions
+   * without a project (`noProjectLibrary`, #80). Without it, sessions get no knowledge.
+   */
+  readonly knowledge?: (project: string | null) => Promise<readonly IncludedItem[]>
+  /**
+   * The names of the project's skills included for any of `roles` (the project engine's
+   * `skillAllowlist`, #78): a session's allowlist; for `null`, those included for sessions without a
+   * project (#80). Without it, sessions get every skill.
+   */
+  readonly skills?: (project: string | null, roles: readonly InclusionRole[]) => Promise<readonly string[]>
   readonly now?: () => Date
   readonly newId?: () => string
 }
@@ -206,6 +265,10 @@ export interface ChatOptions {
 interface Message {
   readonly text: string
   readonly attachments: readonly Attachment[]
+  /** The Library's Always items for the session (#77), appended to the system prompt if this message opens the agent. */
+  readonly system?: string
+  /** The session's skill allowlist (#78), given to the agent if this message opens it. */
+  readonly skills?: readonly string[]
 }
 
 interface Live {
@@ -280,10 +343,14 @@ export function createChat({
     throw new Error("Chips can't be read here.")
   },
   tracker,
+  knowledge,
+  skills,
   now = () => new Date(),
   newId = () => crypto.randomUUID()
 }: ChatOptions): Chat {
   const live = new Map<string, Live>()
+  /** Whether a session's messages wait for the Library to be read: its knowledge or its skills. */
+  const libraryRead = knowledge !== undefined || skills !== undefined
   const listeners = new Set<(update: ChatUpdate) => void>()
   const publish = (update: ChatUpdate) => {
     for (const l of listeners) l(update)
@@ -308,8 +375,12 @@ export function createChat({
     if (session === undefined) throw new Error(`No session ${id}`)
     return session
   }
-  const append = (id: string, block: SessionBlock) => {
-    publish({ kind: "event", event: state.appendSessionEvent(id, block, stamp()) })
+  /** Stores `block` and what it tells the session touched (#81); `proposal` is the one a decision decides. */
+  const append = (id: string, block: SessionBlock, proposal?: Proposal) => {
+    const event = state.appendSessionEvent(id, block, stamp())
+    const refs = refsOf(block, proposal)
+    if (refs.length > 0) state.addSessionRefs(id, refs, event.at)
+    publish({ kind: "event", event })
   }
   const update = (id: string, change: Omit<Parameters<typeof state.updateSession>[1], "updated">) => {
     const session = state.updateSession(id, { ...change, updated: stamp() })
@@ -374,7 +445,8 @@ export function createChat({
   }
 
   const scratchOf = (id: string) => join(scratch, id)
-  const connect = (session: SessionRecord, l: Live): AgentConnection => {
+  const connect = (session: SessionRecord, l: Live, message: Pick<Message, "system" | "skills">): AgentConnection => {
+    const { system, skills: allowed } = message
     if (l.connection) return l.connection
     let cwd = session.project
     if (cwd !== null && session.takeoverTicket !== undefined) cwd = takeOverTree(cwd, session.takeoverTicket)
@@ -388,6 +460,8 @@ export function createChat({
         cwd,
         permissionMode: session.permissionMode,
         settingSources: session.project === null ? ["user"] : ["project", "user"],
+        ...(system === undefined ? {} : { appendSystemPrompt: system }),
+        ...(allowed === undefined ? {} : { skills: allowed }),
         ...(session.model === undefined ? {} : { model: session.model }),
         ...(session.sdkSessionId === undefined ? {} : { resume: session.sdkSessionId }),
         approve: (call, signal) => ask(session.id, l, call, signal),
@@ -428,7 +502,7 @@ export function createChat({
     l.working = true
     publishStatus(id)
     try {
-      connect(session, l).send(forAgent(message))
+      connect(session, l, message).send(forAgent(message))
     } catch (e) {
       onAgent(id, { kind: "turn-end", reason: "error", message: e instanceof Error ? e.message : String(e) })
     }
@@ -538,6 +612,30 @@ export function createChat({
     publish({ kind: "session", session })
     return session
   }
+  /**
+   * A session's message with the Library's knowledge (#77): the auto attachments it and its chips
+   * mention after the hand-attached ones, and the Always items for the system prompt. A session
+   * without a project reads the Welcome window's Library (#80).
+   */
+  const withKnowledge = async (session: SessionRecord, message: Message): Promise<Message> => {
+    const { project } = session
+    if (!libraryRead) return message
+    const roles = sessionRoles(session.takeoverTicket !== undefined)
+    // A Library that can't be read (Problems says why) doesn't hold the message back.
+    const [items, allowed] = await Promise.all([
+      knowledge === undefined ? [] : knowledge(project).catch(() => []),
+      skills === undefined ? undefined : skills(project, roles).catch(() => undefined)
+    ])
+    const auto = autoAttachments(items, roles, message.text, message.attachments)
+    const system = knowledgePrompt(items, roles)
+    return {
+      ...message,
+      attachments: [...message.attachments, ...auto],
+      ...(system === undefined ? {} : { system }),
+      ...(allowed === undefined ? {} : { skills: allowed })
+    }
+  }
+
   /** A take-over session, its agent not in a turn: what "Hand back" and "Discard" act on. */
   const idleTakeOver = (id: string) => {
     const session = record(id)
@@ -549,10 +647,21 @@ export function createChat({
 
   return {
     create,
-    startTakeOver: ({ project, ticket, label, context, text }) => {
+    startTakeOver: ({ project, ticket, spec, label, context, text }) => {
       const { id } = create({ project })
       update(id, { takeoverTicket: ticket })
-      startTurn(id, { text, attachments: [{ chip: { kind: "ticket", number: ticket }, label, content: context }] })
+      const chip = { chip: { kind: "ticket", number: ticket }, label, content: context } as const
+      const message = { text, attachments: [spec === undefined ? chip : { ...chip, spec }] }
+      if (!libraryRead) startTurn(id, message)
+      else {
+        // The Library is read before the turn starts.
+        const run = withKnowledge(record(id), message)
+          .then((m) => startTurn(id, m))
+          .finally(() => {
+            if (sends.get(id) === run) sends.delete(id)
+          })
+        sends.set(id, run)
+      }
       return record(id)
     },
     proposeCommitMessage: (id) => {
@@ -579,29 +688,30 @@ export function createChat({
     session: (id) => state.session(id),
     sessions: (project) => state.sessions(project),
     events: (id) => state.sessionEvents(id),
+    history: (query) => state.sessionHistory(query),
     status: statusOf,
     send: (id, text, chips = []) => {
       // Sends of a session go one after the other, so a message with chips keeps its place while they are read.
-      const place = (attachments: readonly Attachment[]) => {
+      const place = (message: Message) => {
         const l = liveOf(id)
         if (l.working) {
-          l.queued.push({ text, attachments })
+          l.queued.push(message)
           publishStatus(id)
-        } else startTurn(id, { text, attachments })
+        } else startTurn(id, message)
       }
       const pending = sends.get(id)
-      if (chips.length === 0 && pending === undefined) {
-        place([])
+      const { project } = record(id)
+      if (chips.length === 0 && pending === undefined && !libraryRead) {
+        place({ text, attachments: [] })
         return Promise.resolve()
       }
       const run = async () => {
         let attachments: readonly Attachment[] = []
         if (chips.length > 0) {
-          const { project } = record(id)
           if (project === null) throw new Error("A session without a project takes no chips.")
           attachments = await attach(project, chips)
         }
-        place(attachments)
+        place(await withKnowledge(record(id), { text, attachments }))
       }
       const result = (pending ?? Promise.resolve()).then(run)
       const tail = result
@@ -613,6 +723,7 @@ export function createChat({
       return result
     },
     commands: async (id) => slashCommands({ project: record(id).project, home }),
+    projectCommands: (project) => slashCommands({ project, home }),
     interrupt: async (id) => {
       const l = live.get(id)
       if (l?.working && l.connection) await l.connection.interrupt()
@@ -670,7 +781,7 @@ export function createChat({
       publishing.add(key)
       try {
         const result = await tracker(project).publishProposal(held, hash)
-        if (result.ok) append(id, { kind: "proposal-decision", id: proposal, decision: "accepted", numbers: result.numbers })
+        if (result.ok) append(id, { kind: "proposal-decision", id: proposal, decision: "accepted", numbers: result.numbers }, held)
         return result
       } finally {
         publishing.delete(key)
@@ -710,6 +821,41 @@ export function createChat({
       const moved = update(id, { project: folder })
       publish({ kind: "moved", session: moved })
       return moved
+    },
+    remove: async (ids) => {
+      const deleted: string[] = []
+      const refused: DeleteRefusal[] = []
+      for (const id of ids) {
+        const session = state.session(id)
+        if (session === undefined) {
+          deleted.push(id) // Already gone, e.g. deleted from another window.
+          continue
+        }
+        const l = live.get(id)
+        if (l?.working || (l?.queued.length ?? 0) > 0 || sends.has(id)) {
+          refused.push({ session: id, reason: "turn" })
+          continue
+        }
+        if (session.takeoverTicket !== undefined) {
+          refused.push({ session: id, reason: "takeover", ticket: session.takeoverTicket })
+          continue
+        }
+        l?.connection?.close()
+        live.delete(id)
+        // The transcript and folder first: a failure there leaves the session listed, to delete again.
+        if (session.sdkSessionId !== undefined) await agent.deleteTranscript(session.sdkSessionId)
+        if (session.project === null) await rm(scratchOf(id), { recursive: true, force: true })
+        state.deleteSession(id)
+        deleted.push(id)
+      }
+      return { deleted, refused }
+    },
+    exportSession: async (id, path) => {
+      const session = record(id)
+      const events = state.sessionEvents(id)
+      const files = new Map<string, string | null>()
+      for (const { block } of events) if (block.kind === "artifact") files.set(block.path, await readOrNull(block.path))
+      await writeFile(path, sessionMarkdown(session, events, files))
     },
     subscribe: (listener) => {
       listeners.add(listener)

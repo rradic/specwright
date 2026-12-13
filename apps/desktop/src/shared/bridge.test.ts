@@ -5,6 +5,7 @@ import {
   type ChatUpdate,
   createBridge,
   eventChannel,
+  type KnowledgeList,
   type OverviewUpdate,
   type ProjectOverview,
   type ProjectTabs,
@@ -61,6 +62,13 @@ const OVERVIEW: ProjectOverview = {
 }
 
 /** A project engine as main holds it, recording the poll controls it is asked for. */
+const ESTIMATE = {
+  chat: { tokens: 0, over: false },
+  implementer: { tokens: 0, over: false },
+  reviewer: { tokens: 0, over: false },
+  fixer: { tokens: 0, over: false }
+}
+
 function fakeEngine(calls: string[] = []) {
   return {
     overview: async () => OVERVIEW,
@@ -84,6 +92,7 @@ function fakeEngine(calls: string[] = []) {
     stopWorker: async () => {},
     instruct: async () => {},
     retry: async () => {},
+    markReady: async () => {},
     takeOver: async (_spec: number, _run: string, ticket: number) => ({
       ticket,
       branch: `issue-${ticket}`,
@@ -97,7 +106,36 @@ function fakeEngine(calls: string[] = []) {
     trackerTool: async () => ({ text: "", isError: false }),
     publishProposal: async (): Promise<PublishResult> => ({ ok: true, numbers: [] }),
     problems: async () => [],
-    projectFile: async (path: string) => ({ path, content: "" })
+    projectFile: async (path: string) => ({ path, content: "" }),
+    knowledge: async (): Promise<KnowledgeList> => ({
+      items: [],
+      looked: {
+        adr: { path: "docs/adr/", found: false },
+        glossary: { path: "GLOSSARY.md", found: false },
+        knowledge: { paths: ["docs/"], found: false },
+        global: "/home/u/.specwright/knowledge"
+      }
+    }),
+    knowledgeDocument: async () => ({ content: "", hash: "" }),
+    rules: async () => [],
+    ruleDocument: async () => ({ content: "", hash: "" }),
+    skills: async () => [],
+    skillDocument: async () => ({ content: "" }),
+    inclusion: async () => ({ items: [], estimate: ESTIMATE }),
+    setInclusion: async () => {},
+    rolesMap: async () => ({ drifted: false, imported: false }),
+    regenerateRolesMap: async () => {},
+    addRolesImport: async () => {},
+    includedItems: async () => [],
+    skillInclusion: async () => [],
+    setSkillInclusion: async () => {},
+    skillAllowlist: async () => [],
+    saveDocument: async () => ({ ok: true as const, hash: "" }),
+    createDocument: async () => ({ tab: "knowledge" as const, scope: "project" as const, path: "docs/x.md" }),
+    deleteDocument: async () => {},
+    customizePrompt: async () => ({ tab: "rules" as const, scope: "project" as const, path: ".specwright/prompts/reviewer.md" }),
+    compareWithDefault: async () => ({ default: "", customized: "" }),
+    revertPrompt: async () => {}
   }
 }
 
@@ -120,6 +158,7 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
   },
   git: { initialize: async () => {}, setIdentity: async () => {}, missing: async () => [], initialCommit: async () => {} },
   engines: { get: () => fakeEngine(), reload: () => {} },
+  noProjectLibrary: fakeEngine(),
   credentials: {
     list: () => [],
     saveClaude: async () => ({ ok: true, summary: { kind: "claude", label: "oauthToken", lastFour: "0000" } }),
@@ -157,6 +196,7 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
   browser: { open: async () => {} },
   notifications: { takeBuildToOpen: () => null },
   chat: stubChat(),
+  sessions: { open: async () => {}, take: () => null },
   ...overrides
 })
 
@@ -189,6 +229,14 @@ function stubChat(): ChatSessions & { sent: string[] } {
     session: (id) => sessions.get(id),
     sessions: (project) => [...sessions.values()].filter((s) => s.project === project),
     events: (id) => events.filter((e) => e.session === id),
+    history: () => ({ sessions: [], facets: { projects: [], specs: [], agents: [], skills: [] } }),
+    remove: async (ids) => {
+      sent.push(`remove ${ids.join(" ")}`)
+      return { deleted: ids.filter((id) => sessions.delete(id)), refused: [] }
+    },
+    exportSession: async (id, path) => {
+      sent.push(`export ${id} ${path}`)
+    },
     status: () => ({ working: false, queued: [] }),
     send: async (session, text, chips = []) => {
       sent.push(chips.length === 0 ? text : `${JSON.stringify(chips)} ${text}`)
@@ -198,6 +246,9 @@ function stubChat(): ChatSessions & { sent: string[] } {
     },
     interrupt: async () => {},
     commands: async () => [{ name: "to-spec", description: "Write a spec", source: "user" }],
+    projectCommands: async (project: string | null) => [
+      { name: project === null ? "scratch" : "to-spec", description: "Write a spec", source: "user" as const }
+    ],
     rename: (id, title) => {
       const session = { ...(sessions.get(id) as SessionRecord), title }
       sessions.set(id, session)
@@ -328,6 +379,11 @@ describe("the typed bridge", () => {
       "specwright:agents",
       "specwright:start",
       "specwright:chatSessions",
+      "specwright:sessionHistory",
+      "specwright:deleteSessions",
+      "specwright:exportSession",
+      "specwright:openSession",
+      "specwright:takeSessionToOpen",
       "specwright:chatSession",
       "specwright:chatCreate",
       "specwright:chooseFolder",
@@ -340,6 +396,7 @@ describe("the typed bridge", () => {
       "specwright:chatEndTakeOver",
       "specwright:chatSend",
       "specwright:chatCommands",
+      "specwright:projectCommands",
       "specwright:chipChoices",
       "specwright:chatInterrupt",
       "specwright:chatRename",
@@ -356,8 +413,28 @@ describe("the typed bridge", () => {
       "specwright:chatDiscardProposal",
       "specwright:problems",
       "specwright:projectFile",
+      "specwright:knowledge",
+      "specwright:knowledgeDocument",
+      "specwright:rules",
+      "specwright:ruleDocument",
+      "specwright:skills",
+      "specwright:skillDocument",
+      "specwright:inclusion",
+      "specwright:setInclusion",
+      "specwright:rolesMap",
+      "specwright:regenerateRolesMap",
+      "specwright:addRolesImport",
+      "specwright:skillInclusion",
+      "specwright:setSkillInclusion",
+      "specwright:saveDocument",
+      "specwright:createDocument",
+      "specwright:deleteDocument",
+      "specwright:customizePrompt",
+      "specwright:compareWithDefault",
+      "specwright:revertPrompt",
       "specwright:item",
       "specwright:saveItem",
+      "specwright:markReady",
       "specwright:buildPlan",
       "specwright:runs",
       "specwright:runHistory",
@@ -625,6 +702,41 @@ describe("the typed bridge", () => {
     expect(await bridge.chipChoices("/repos/app")).toEqual({ specs: [], adrs: ["docs/adr/0001.md"] })
   })
 
+  it("lists a project's commands without a session and marks a ticket ready-for-agent through that project's engine (#84)", async () => {
+    const asked: unknown[] = []
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          chat: stubChat(),
+          engines: {
+            reload: () => {},
+            get: (project) => ({
+              ...fakeEngine(),
+              markReady: async (ticket) => {
+                asked.push([project, ticket])
+              }
+            })
+          }
+        })
+      )
+    )
+    expect((await bridge.projectCommands("/repos/app")).map((c) => c.name)).toEqual(["to-spec"])
+    expect((await bridge.projectCommands(null)).map((c) => c.name)).toEqual(["scratch"])
+    await bridge.markReady({ project: "/repos/app", ticket: 8 })
+    expect(asked).toEqual([["/repos/app", 8]])
+  })
+
+  it("deletes sessions and exports one through the chat (#83)", async () => {
+    const chat = stubChat()
+    const { bridge } = wire(createHandlers(deps({ chat })))
+    const session = await bridge.chatCreate({ project: "/repos/app" })
+
+    await bridge.exportSession({ session: session.id, path: "/tmp/s.md" })
+    expect(await bridge.deleteSessions([session.id])).toEqual({ deleted: [session.id], refused: [] })
+
+    expect(chat.sent).toEqual([`export ${session.id} /tmp/s.md`, `remove ${session.id}`])
+  })
+
   it("asks the project's engine for its problems and for a problem's file (#67)", async () => {
     const asked: string[] = []
     const { bridge } = wire(
@@ -653,6 +765,38 @@ describe("the typed bridge", () => {
       path: ".specwright/rules.md",
       content: "/repos/app:.specwright/rules.md"
     })
+  })
+
+  it("reads and sets the Welcome window's Library for no project, never a project's engine (#80)", async () => {
+    const set: string[] = []
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          engines: {
+            reload: () => {},
+            get: () => {
+              throw new Error("no project engine for the Welcome window")
+            }
+          },
+          noProjectLibrary: {
+            ...fakeEngine(),
+            skills: async () => [{ scope: "global", kind: "skill", name: "tdd", path: ".claude/skills/tdd/SKILL.md", readOnly: false }],
+            setSkillInclusion: async (_scope, path) => {
+              set.push(path)
+            }
+          }
+        })
+      )
+    )
+
+    expect((await bridge.skills(null)).map((s) => s.name)).toEqual(["tdd"])
+    await bridge.setSkillInclusion({
+      project: null,
+      scope: "global",
+      path: ".claude/skills/tdd/SKILL.md",
+      inclusion: { include: "never", roles: [] }
+    })
+    expect(set).toEqual([".claude/skills/tdd/SKILL.md"])
   })
 
   it("answers a session's approval card and changes its permission mode through the chat (#58)", async () => {

@@ -1,5 +1,19 @@
 import { hasLiveRun, type LiveRun, nextLiveRuns, type OutputBlock, type RunEvent, type RunsInput } from "@specwright/core"
-import { type Chip, ENGINE_EXITED, type OverviewUpdate, type Proposal } from "../shared/bridge"
+import {
+  type BuildPrompt,
+  type Chip,
+  type EditableTab,
+  ENGINE_EXITED,
+  type Inclusion,
+  type InclusionRole,
+  type InclusionTab,
+  type LibraryScope,
+  type NewKind,
+  type OverviewUpdate,
+  type Proposal,
+  type RuleScope,
+  type SkillScope
+} from "../shared/bridge"
 import type { ProjectEngine } from "./handlers"
 import type { ProjectEngineHost } from "./windows"
 
@@ -9,6 +23,7 @@ export interface EngineProcess {
     subscribeOverview(onUpdate: (update: OverviewUpdate) => void): () => void
     subscribe(onEvent: (event: RunEvent) => void): () => void
     subscribeOutput(onOutput: (block: OutputBlock) => void): () => void
+    subscribeLibrary(onChange: () => void): () => void
   }
   /** Closes the connection and ends the process. */
   stop(): void
@@ -39,6 +54,8 @@ export interface ProjectEnginesOptions {
   readonly onRunEvent?: (project: string, event: RunEvent, run: LiveRun | undefined) => void
   /** A project's engine emitted a worker output block: main sends it to the project's window (#52). */
   readonly onOutput?: (project: string, block: OutputBlock) => void
+  /** A file under a project's Library folders changed outside the app: main tells its window (#73). */
+  readonly onLibraryChange?: (project: string) => void
 }
 
 /** The tag the engine's GitHub client fails a 401 with. */
@@ -108,7 +125,33 @@ export function createProjectEngines(
       item: watch((number: number) => engine.item(number)),
       problems: watch(() => engine.problems()),
       projectFile: watch((path: string) => engine.projectFile(path)),
+      knowledge: watch(() => engine.knowledge()),
+      knowledgeDocument: watch((scope: LibraryScope, path: string) => engine.knowledgeDocument(scope, path)),
+      rules: watch(() => engine.rules()),
+      ruleDocument: watch((scope: RuleScope, path: string) => engine.ruleDocument(scope, path)),
+      skills: watch(() => engine.skills()),
+      skillDocument: watch((scope: SkillScope, path: string) => engine.skillDocument(scope, path)),
+      inclusion: watch(() => engine.inclusion()),
+      setInclusion: watch((tab: InclusionTab, scope: LibraryScope, path: string, inclusion: Inclusion) =>
+        engine.setInclusion(tab, scope, path, inclusion)
+      ),
+      rolesMap: watch(() => engine.rolesMap()),
+      regenerateRolesMap: watch(() => engine.regenerateRolesMap()),
+      addRolesImport: watch(() => engine.addRolesImport()),
+      includedItems: watch(() => engine.includedItems()),
+      skillInclusion: watch(() => engine.skillInclusion()),
+      setSkillInclusion: watch((scope: SkillScope, path: string, inclusion: Inclusion) => engine.setSkillInclusion(scope, path, inclusion)),
+      skillAllowlist: watch((roles: readonly InclusionRole[]) => engine.skillAllowlist(roles)),
+      saveDocument: watch((tab: EditableTab, scope: RuleScope, path: string, content: string, hash: string) =>
+        engine.saveDocument(tab, scope, path, content, hash)
+      ),
+      createDocument: watch((scope: LibraryScope, kind: NewKind, name: string) => engine.createDocument(scope, kind, name)),
+      deleteDocument: watch((tab: EditableTab, scope: RuleScope, path: string) => engine.deleteDocument(tab, scope, path)),
+      customizePrompt: watch((prompt: BuildPrompt) => engine.customizePrompt(prompt)),
+      compareWithDefault: watch((prompt: BuildPrompt) => engine.compareWithDefault(prompt)),
+      revertPrompt: watch((prompt: BuildPrompt) => engine.revertPrompt(prompt)),
       saveItem: watch((number: number, body: string, hash: string) => engine.saveItem(number, body, hash)),
+      markReady: watch((ticket: number) => engine.markReady(ticket)),
       trackerTool: watch((name: string, input: unknown) => engine.trackerTool(name, input)),
       publishProposal: watch((proposal: Proposal, hash?: string) => engine.publishProposal(proposal, hash))
     }
@@ -140,6 +183,9 @@ export function createProjectEngines(
       })
       started.engine.subscribeOutput((block) => {
         if (running.get(path) === started) options.onOutput?.(path, block)
+      })
+      started.engine.subscribeLibrary(() => {
+        if (running.get(path) === started) options.onLibraryChange?.(path)
       })
       running.set(path, started)
     },
@@ -199,7 +245,29 @@ function exitedEngine(code: number): EngineProcess["engine"] {
     item: fail,
     problems: fail,
     projectFile: fail,
+    knowledge: fail,
+    knowledgeDocument: fail,
+    rules: fail,
+    ruleDocument: fail,
+    skills: fail,
+    skillDocument: fail,
+    inclusion: fail,
+    setInclusion: fail,
+    rolesMap: fail,
+    regenerateRolesMap: fail,
+    addRolesImport: fail,
+    includedItems: fail,
+    skillInclusion: fail,
+    setSkillInclusion: fail,
+    skillAllowlist: fail,
+    saveDocument: fail,
+    createDocument: fail,
+    deleteDocument: fail,
+    customizePrompt: fail,
+    compareWithDefault: fail,
+    revertPrompt: fail,
     saveItem: fail,
+    markReady: fail,
     trackerTool: fail,
     publishProposal: fail,
     stopRun: fail,
@@ -211,6 +279,7 @@ function exitedEngine(code: number): EngineProcess["engine"] {
     discardTakeOver: fail,
     subscribeOverview: () => () => {},
     subscribe: () => () => {},
-    subscribeOutput: () => () => {}
+    subscribeOutput: () => () => {},
+    subscribeLibrary: () => () => {}
   }
 }

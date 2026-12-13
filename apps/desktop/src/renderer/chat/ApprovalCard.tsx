@@ -1,7 +1,7 @@
+import { lineDiff } from "@specwright/core"
 import { type CSSProperties, useState } from "react"
 import type { ApprovalAnswer, SessionBlock } from "../../shared/bridge"
 import { DiffView } from "../artifacts/DiffView"
-import { lineDiff } from "../artifacts/diff"
 import { shownPath } from "../artifacts/paths"
 import { useBridge } from "../bridge/BridgeProvider"
 import { t } from "../i18n/t"

@@ -28,6 +28,13 @@ export interface AgentOptions {
   /** The agent's own session id to go on from. */
   readonly resume?: string
   readonly settingSources: readonly SettingSource[]
+  /** Added after the agent's own system prompt (#77): the Library's Always items for the session's roles. */
+  readonly appendSystemPrompt?: string
+  /**
+   * The skills the agent may call (#78), the SDK's `skills` allowlist: the Library's skills included
+   * for the session's roles. Absent: the agent's own default, every skill it finds.
+   */
+  readonly skills?: readonly string[]
   /** Called around each tool the agent runs (#61): the chat snapshots a file before its first edit in a turn. */
   readonly tools?: ToolHooks
   /**
@@ -95,4 +102,6 @@ export interface ChatAgent {
    * Fails when there is no such transcript.
    */
   moveTranscript(session: string, from: string, to: string): Promise<void>
+  /** Deletes every transcript the agent keeps of its session `session`, whichever folder it ran in (#83); none is no error. */
+  deleteTranscript(session: string): Promise<void>
 }

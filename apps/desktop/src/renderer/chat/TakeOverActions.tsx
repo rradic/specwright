@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query"
-import { type CSSProperties, type ReactNode, useId, useState } from "react"
+import { type CSSProperties, useState } from "react"
 import type { SessionRecord, SessionView } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 import { primary } from "../build/buttons"
@@ -8,6 +8,7 @@ import { t } from "../i18n/t"
 import { reasonOf } from "../reasonOf"
 import { secondaryButton } from "../settings/buttons"
 import { colors, radius } from "../theme/tokens"
+import { Buttons, Dialog } from "../ui/Dialog"
 
 /**
  * A take-over session's header actions (#64): "Hand back" commits the worktree's changes with a
@@ -162,51 +163,6 @@ export function TakeOverActions({
     </>
   )
 }
-
-function Dialog({ title, onCancel, children }: { title: string; onCancel: () => void; children: ReactNode }) {
-  const titleId = useId()
-  return (
-    <div
-      role="alertdialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") onCancel()
-      }}
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 20,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        background: "rgba(0, 0, 0, 0.5)"
-      }}
-    >
-      <div
-        style={{
-          width: 420,
-          padding: 16,
-          borderRadius: radius.item,
-          border: `1px solid ${colors.border}`,
-          background: colors.surface,
-          display: "flex",
-          flexDirection: "column",
-          gap: 12
-        }}
-      >
-        <h2 id={titleId} style={{ margin: 0, fontSize: 15 }}>
-          {title}
-        </h2>
-        {children}
-      </div>
-    </div>
-  )
-}
-
-const Buttons = ({ children }: { children: ReactNode }) => (
-  <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>{children}</div>
-)
 
 const note: CSSProperties = { margin: 0, fontSize: 12.5, color: colors.textMuted }
 const area: CSSProperties = {

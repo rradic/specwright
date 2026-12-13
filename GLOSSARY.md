@@ -119,7 +119,7 @@ An assumption about an outside fact an agent could not check against a source, r
 _Avoid_: TODO, warning
 
 **Session**:
-A chat with an agent, belonging to a project (or to no project). A worker is not a session.
+A chat with an agent, belonging to a project (or to no project). A worker is not a session: its output is on the Build screen, never in the Sessions history. A session's spec is worked out from what it touched (the specs, tickets, ADRs and skills it attached, proposed, took over or called), never tagged by hand.
 _Avoid_: conversation, thread, chat (as a noun for the record)
 
 **Tab**:
@@ -131,7 +131,7 @@ A file, spec or ticket an agent wrote or proposed in a session, shown as a card 
 _Avoid_: attachment, output, document
 
 **Chip**:
-A spec, ticket, ADR or the glossary attached to a chat message from the composer. Its content is read when the message is sent, not when the chip is added, and goes above the message; the transcript shows it as a chip. Terminal output ⌘I attaches (the selection, else the last command's output, else a shell's last 200 lines) is a chip too, but carries the text it took.
+A spec, ticket, ADR or the glossary attached to a chat message from the composer. Its content is read when the message is sent, not when the chip is added, and goes above the message; the transcript shows it as a chip. Terminal output ⌘I attaches (the selection, else the last command's output, else a shell's last 200 lines) is a chip too, but carries the text it took. A When mentioned knowledge document or rule that a message or its chips name is attached by inclusion as an auto chip, marked "auto", unless it is already attached by hand or given Always.
 _Avoid_: context file, mention
 
 **Command block**:
@@ -148,6 +148,14 @@ _Avoid_: docs, memory, context file
 A markdown document telling agents how to work (how the UI is built, which principles to follow). Belongs to the project or is global; one Specwright keeps can be aimed at chosen roles, while `CLAUDE.md` and `.claude/rules/` reach every Claude agent.
 _Avoid_: guideline, convention, instruction
 
+**Layout**:
+Where one agent keeps the rules it always loads and its skills (for Claude Code: `CLAUDE.md`, `.claude/rules/`, `.claude/skills/`, `.claude/commands/`, the same under `~/.claude/`, and plugin skills), written as data so the Library scans another agent by adding its layout.
+_Avoid_: agent config, folder map
+
 **Inclusion**:
-How a knowledge document, rule or skill reaches a project's agents: a mode (always, when mentioned, never) and the roles it goes to (`chat` and the build roles). A project's own items are set for the whole team; global items are set per person.
+How a knowledge document, rule or skill reaches a project's agents: a mode (always, when mentioned, never) and the roles it goes to (`chat` and the build roles). A project's own items are set for the whole team; global items are set per person. A skill has no mode: it is included or not, for its roles, set per person (the project's on for every role by default, global ones for `chat` only). Sessions without a project have their own inclusion of global items, set in the Welcome window's Library and kept in the app's state, not in any project.
 _Avoid_: context setting, attach (that is a chip)
+
+**Roles map**:
+`.specwright/roles.md`, generated from the project's own inclusion settings (never global items): for each build role, the project documents it always reads and those it reads when mentioned, with what mentions them. The Library rewrites it after each change it makes; a map that differs from the settings is a Problem with Regenerate. `CLAUDE.md` imports it with one line, `@.specwright/roles.md`, only when the user clicks "Add to CLAUDE.md" (ADR 0008).
+_Avoid_: editing it by hand

@@ -57,10 +57,10 @@ export interface ProjectWindows {
   any(): boolean
   /** Closes every window, Welcome included: "Keep in background" leaves only the tray (ticket #48). */
   closeAll(): void
-  /** The project's window: focused, open but not focused, or closed (#56). */
-  state(path: string): "focused" | "blurred" | "closed"
-  /** Sends a bridge event to the project's window, if it has one open. */
-  send(path: string, ipcName: string, payload: unknown): void
+  /** The project's window (`null`: Welcome, the window without a project, #81): focused, open but not focused, or closed (#56). */
+  state(path: string | null): "focused" | "blurred" | "closed"
+  /** Sends a bridge event to the project's window (`null`: Welcome), if it is open. */
+  send(path: string | null, ipcName: string, payload: unknown): void
   /** Sends a bridge event to every window, Welcome included (accounts are global to the user). */
   broadcast(ipcName: string, payload: unknown): void
 }
@@ -119,10 +119,10 @@ export function createProjectWindows({ appState, describeProject, factory, engin
       for (const handle of [...open.values(), ...(welcomeWindow ? [welcomeWindow] : [])]) handle.close()
     },
     state(path) {
-      const handle = open.get(path)
+      const handle = path === null ? welcomeWindow : open.get(path)
       return handle === undefined ? "closed" : handle.focused() ? "focused" : "blurred"
     },
-    send: (path, ipcName, payload) => open.get(path)?.send(ipcName, payload),
+    send: (path, ipcName, payload) => (path === null ? welcomeWindow : open.get(path))?.send(ipcName, payload),
     broadcast(ipcName, payload) {
       for (const handle of [...open.values(), ...(welcomeWindow ? [welcomeWindow] : [])]) handle.send(ipcName, payload)
     }

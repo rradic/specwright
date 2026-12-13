@@ -16,7 +16,30 @@ export {
 } from "./events.js"
 export { type Frontier, type FrontierInput, frontier, ownedByOther, READY_FOR_AGENT, type Waiting, type WaitReason } from "./frontier.js"
 export { idleFinish } from "./idle-finish.js"
+export {
+  DEFAULT_INCLUSION,
+  defaultSkillInclusion,
+  estimateTokens,
+  INCLUSION_MODES,
+  INCLUSION_ROLES,
+  type Included,
+  type Inclusion,
+  type InclusionItem,
+  type InclusionMode,
+  type InclusionRole,
+  mentions,
+  ROLES_MAP_HEADER,
+  type RoleEstimate,
+  renderRolesMap,
+  resolveInclusion,
+  rolesMapDrifted,
+  type SkillScope,
+  skillIncluded,
+  TOKEN_WARNING
+} from "./inclusion.js"
 export { type LaneDoneInput, laneDone } from "./lane-done.js"
+export { adrStatus, type Citation, type CitingItem, citedBy, glossaryTerms, termsUsed } from "./library.js"
+export { type DiffLine, lineDiff } from "./line-diff.js"
 export { hasLiveRun, hasLiveRunOn, type LiveRun, laneRunToShow, liveRunOf, liveRuns, nextLiveRuns, type RunsInput } from "./live-runs.js"
 export {
   blockBody,
@@ -79,6 +102,15 @@ export {
   type StepState,
   type WorkerState
 } from "./run-view.js"
-export { TICKET_STATES, type TicketState, type TicketStateInput, ticketState } from "./state.js"
+export {
+  type MarkReadyPlan,
+  markReadyRefusal,
+  planMarkReady,
+  stateMarkedReady,
+  TICKET_STATES,
+  type TicketState,
+  type TicketStateInput,
+  ticketState
+} from "./state.js"
 export { parseTouches, runsAlone, SHARED, type Ticket, type Touches } from "./ticket.js"
 export { checkTouches, type TouchesProject, type TouchesWarning, type TouchesWarningKind } from "./touches-check.js"

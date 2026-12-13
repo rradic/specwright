@@ -4,6 +4,7 @@ import {
   type ApprovalAnswer,
   type ArtifactView,
   type BridgeHandlers,
+  type BuildPrompt,
   type ChatUpdate,
   type Chip,
   type ChipChoices,
@@ -11,10 +12,21 @@ import {
   type CredentialKind,
   type CredentialSummary,
   type DeviceCodeResult,
+  type DocumentRef,
+  type EditableTab,
   type GitHubClientId,
   type ImageBuilt,
+  type IncludedItem,
+  type Inclusion,
+  type InclusionRole,
+  type InclusionTab,
+  type InclusionView,
   type ItemView,
+  type KnowledgeDocument,
+  type KnowledgeList,
+  type LibraryScope,
   type LiveRun,
+  type NewKind,
   type OnboardingAnswers,
   type OnboardingView,
   type PermissionMode,
@@ -24,10 +36,14 @@ import {
   type ProjectOverview,
   type ProjectSummary,
   type ProjectTabs,
+  type PromptComparison,
   type Proposal,
   type PublishResult,
   type RecentProject,
+  type RolesMapStatus,
   type RoundPlan,
+  type RuleItem,
+  type RuleScope,
   type RunHistory,
   type RunSummary,
   type SandboxRuntime,
@@ -35,12 +51,19 @@ import {
   type SaveCredentialResult,
   type SaveItemResult,
   type SessionBlock,
+  type SessionDeleteResult,
   type SessionEvent,
+  type SessionHistory,
+  type SessionHistoryQuery,
   type SessionRecord,
   type SessionStatus,
+  type SessionToOpen,
   type SettingsResult,
   type ShellOutput,
   type ShellView,
+  type SkillInclusionEntry,
+  type SkillItem,
+  type SkillScope,
   type SlashCommand,
   type Started,
   sessionOf,
@@ -77,8 +100,32 @@ export interface ProjectEngine {
   attachments(chips: readonly Chip[]): Promise<readonly SessionBlockOf<"attachment">[]>
   item(number: number): Promise<ItemView>
   problems(): Promise<readonly Problem[]>
+  knowledge(): Promise<KnowledgeList>
+  knowledgeDocument(scope: LibraryScope, path: string): Promise<KnowledgeDocument>
+  rules(): Promise<readonly RuleItem[]>
+  ruleDocument(scope: RuleScope, path: string): Promise<{ readonly content: string; readonly hash: string }>
+  skills(): Promise<readonly SkillItem[]>
+  skillDocument(scope: SkillScope, path: string): Promise<{ readonly content: string }>
+  inclusion(): Promise<InclusionView>
+  setInclusion(tab: InclusionTab, scope: LibraryScope, path: string, inclusion: Inclusion): Promise<void>
+  rolesMap(): Promise<RolesMapStatus>
+  regenerateRolesMap(): Promise<void>
+  addRolesImport(): Promise<void>
+  /** Every document and agent rule with its inclusion and content (the engine's `includedItems`), for chat sessions (#77). */
+  includedItems(): Promise<readonly IncludedItem[]>
+  skillInclusion(): Promise<readonly SkillInclusionEntry[]>
+  setSkillInclusion(scope: SkillScope, path: string, inclusion: Inclusion): Promise<void>
+  /** The names of the skills included for any of `roles` (the engine's `skillAllowlist`), a chat session's allowlist (#78). */
+  skillAllowlist(roles: readonly InclusionRole[]): Promise<readonly string[]>
+  saveDocument(tab: EditableTab, scope: RuleScope, path: string, content: string, hash: string): Promise<SaveItemResult>
+  createDocument(scope: LibraryScope, kind: NewKind, name: string): Promise<DocumentRef>
+  deleteDocument(tab: EditableTab, scope: RuleScope, path: string): Promise<void>
+  customizePrompt(prompt: BuildPrompt): Promise<DocumentRef>
+  compareWithDefault(prompt: BuildPrompt): Promise<PromptComparison>
+  revertPrompt(prompt: BuildPrompt): Promise<void>
   projectFile(path: string): Promise<ProjectFile>
   saveItem(number: number, body: string, hash: string): Promise<SaveItemResult>
+  markReady(ticket: number): Promise<void>
   /** One of the chat agent's tracker tools, run over the tracker (#62). */
   trackerTool(name: string, input: unknown): Promise<{ readonly text: string; readonly isError: boolean; readonly proposal?: Proposal }>
   publishProposal(proposal: Proposal, hash?: string): Promise<PublishResult>
@@ -92,9 +139,13 @@ export interface ChatSessions {
   session(id: string): SessionRecord | undefined
   sessions(project: string | null): readonly SessionRecord[]
   events(session: string): readonly SessionEvent[]
+  history(query: SessionHistoryQuery): SessionHistory
+  remove(sessions: readonly string[]): Promise<SessionDeleteResult>
+  exportSession(session: string, path: string): Promise<void>
   status(session: string): SessionStatus
   send(session: string, text: string, chips?: readonly Chip[]): Promise<void>
   commands(session: string): Promise<readonly SlashCommand[]>
+  projectCommands(project: string | null): Promise<readonly SlashCommand[]>
   interrupt(session: string): Promise<void>
   rename(session: string, title: string): SessionRecord
   approve(session: string, id: string, answer: ApprovalAnswer): Promise<void>
@@ -114,6 +165,7 @@ export interface ChatSessions {
   startTakeOver(request: {
     readonly project: string
     readonly ticket: number
+    readonly spec?: number
     readonly label: string
     readonly context: string
     readonly text: string
@@ -231,12 +283,37 @@ export interface HandlerDeps {
     /** Restarts the project's engine so it reads its config again. */
     reload(path: string): void
   }
+  /**
+   * The Welcome window's Library (the engine's `noProjectLibrary`, #80): the user's global items and
+   * their inclusion for sessions without a project, kept in `app.db`. The Library channels reach it for `null`.
+   */
+  readonly noProjectLibrary: Pick<ProjectEngine, NoProjectLibraryCall>
   /** The chat sessions of every window (the engine's `createChat` over `sdkChatAgent`). */
   readonly chat: ChatSessions
+  /** Opens a session in its own window (`createSessionOpener`, #81). */
+  readonly sessions: { open(session: SessionToOpen): Promise<void>; take(window: string | null): SessionToOpen | null }
 }
+
+/** The Library calls a window without a project makes (#80). */
+export type NoProjectLibraryCall =
+  | "knowledge"
+  | "knowledgeDocument"
+  | "rules"
+  | "ruleDocument"
+  | "skills"
+  | "skillDocument"
+  | "inclusion"
+  | "setInclusion"
+  | "skillInclusion"
+  | "setSkillInclusion"
+  | "saveDocument"
+  | "deleteDocument"
 
 /** One handler per bridge channel; a channel without a handler fails typecheck. */
 export function createHandlers(deps: HandlerDeps): BridgeHandlers {
+  /** The project's Library, in its engine, or the Welcome window's for `null` (#80). */
+  const library = (project: string | null): Pick<ProjectEngine, NoProjectLibraryCall> =>
+    project === null ? deps.noProjectLibrary : deps.engines.get(project)
   /** A connected account reaches every engine and window before the result goes back. */
   const connected = async (attempt: Promise<ConnectGitHubResult>): Promise<ConnectGitHubResult> => {
     const result = await attempt
@@ -402,6 +479,17 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       await deps.browser.open(url)
       return undefined
     },
+    sessionHistory: (query) => deps.chat.history(query),
+    deleteSessions: (sessions) => deps.chat.remove(sessions),
+    exportSession: async ({ session, path }) => {
+      await deps.chat.exportSession(session, path)
+      return undefined
+    },
+    openSession: async (session) => {
+      await deps.sessions.open(session)
+      return undefined
+    },
+    takeSessionToOpen: (window) => deps.sessions.take(window),
     chatSessions: (project) => deps.chat.sessions(project).map((session) => ({ session, status: deps.chat.status(session.id) })),
     chatSession: (id) => {
       const session = deps.chat.session(id)
@@ -431,6 +519,7 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       return undefined
     },
     chatCommands: (session) => deps.chat.commands(session),
+    projectCommands: (project) => deps.chat.projectCommands(project),
     chipChoices: (project) => deps.engines.get(project).chipChoices(),
     chatRename: ({ session, title }) => deps.chat.rename(session, title),
     chatApprove: async ({ session, id, answer }) => {
@@ -461,7 +550,48 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     },
     problems: (project) => deps.engines.get(project).problems(),
     projectFile: ({ project, path }) => deps.engines.get(project).projectFile(path),
+    knowledge: (project) => library(project).knowledge(),
+    knowledgeDocument: ({ project, scope, path }) => library(project).knowledgeDocument(scope, path),
+    rules: (project) => library(project).rules(),
+    ruleDocument: ({ project, scope, path }) => library(project).ruleDocument(scope, path),
+    skills: (project) => library(project).skills(),
+    skillDocument: ({ project, scope, path }) => library(project).skillDocument(scope, path),
+    inclusion: (project) => library(project).inclusion(),
+    async setInclusion({ project, tab, scope, path, inclusion }) {
+      await library(project).setInclusion(tab, scope, path, inclusion)
+      return undefined
+    },
+    rolesMap: (project) => deps.engines.get(project).rolesMap(),
+    async regenerateRolesMap(project) {
+      await deps.engines.get(project).regenerateRolesMap()
+      return undefined
+    },
+    async addRolesImport(project) {
+      await deps.engines.get(project).addRolesImport()
+      return undefined
+    },
+    skillInclusion: (project) => library(project).skillInclusion(),
+    async setSkillInclusion({ project, scope, path, inclusion }) {
+      await library(project).setSkillInclusion(scope, path, inclusion)
+      return undefined
+    },
+    saveDocument: ({ project, tab, scope, path, content, hash }) => library(project).saveDocument(tab, scope, path, content, hash),
+    createDocument: ({ project, scope, kind, name }) => deps.engines.get(project).createDocument(scope, kind, name),
+    async deleteDocument({ project, tab, scope, path }) {
+      await library(project).deleteDocument(tab, scope, path)
+      return undefined
+    },
+    customizePrompt: ({ project, prompt }) => deps.engines.get(project).customizePrompt(prompt),
+    compareWithDefault: ({ project, prompt }) => deps.engines.get(project).compareWithDefault(prompt),
+    async revertPrompt({ project, prompt }) {
+      await deps.engines.get(project).revertPrompt(prompt)
+      return undefined
+    },
     item: ({ project, number }) => deps.engines.get(project).item(number),
-    saveItem: ({ project, number, body, hash }) => deps.engines.get(project).saveItem(number, body, hash)
+    saveItem: ({ project, number, body, hash }) => deps.engines.get(project).saveItem(number, body, hash),
+    markReady: async ({ project, ticket }) => {
+      await deps.engines.get(project).markReady(ticket)
+      return undefined
+    }
   }
 }

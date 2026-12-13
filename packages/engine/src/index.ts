@@ -5,6 +5,7 @@ export {
   APP_DB,
   type AppState,
   type Bounds,
+  CLAUDE_CODE,
   type CredentialKind,
   type CredentialSummary,
   describeProject,
@@ -14,9 +15,18 @@ export {
   type ProjectSummary,
   type ProjectTabs,
   type RecentProject,
+  type SearchHit,
   type SessionChange,
+  type SessionFacetChoice,
+  type SessionFacets,
+  type SessionHistory,
+  type SessionHistoryQuery,
   type SessionRecord,
+  type SessionScope,
+  type SessionSummary,
+  type SnippetPart,
   type StoredCredential,
+  type StoredSessionRef,
   type Tab,
   type WindowRecord
 } from "./app-state/app-state.js"
@@ -50,9 +60,17 @@ export {
 } from "./build/engine.js"
 export { containerImages, DEFAULT_DOCKERFILE, effectiveImage, type Image, type Images } from "./build/image.js"
 export type { AgentOutput, AgentRequest, AgentResult, ExecResult, OpenSandbox, Sandbox, SandboxSession } from "./build/sandbox.js"
-export { type SandcastleRun, type SandcastleSandboxOptions, sandcastleSandbox } from "./build/sandcastle.js"
+export { type ProviderOptions, type SandcastleRun, type SandcastleSandboxOptions, sandcastleSandbox } from "./build/sandcastle.js"
 export type { AgentConnection, AgentEvent, AgentOptions, AgentTool, ChatAgent, SettingSource } from "./chat/agent.js"
-export type { ArtifactDecision, Chip, PermissionMode, SessionBlock, SessionEvent, TurnEnd } from "./chat/blocks.js"
+export type {
+  ArtifactDecision,
+  Chip,
+  PermissionMode,
+  SessionBlock,
+  SessionEvent,
+  SessionRef,
+  TurnEnd
+} from "./chat/blocks.js"
 export {
   type ArtifactView,
   type Chat,
@@ -99,9 +117,14 @@ export {
   CONFIG_FILE,
   ConfigError,
   type GateCommands,
+  type InclusionSettings,
+  invalidSettingsFiles,
+  LOCAL_FILE,
   loadProjectConfig,
   NO_GATES,
-  type ProjectConfig
+  type ProjectConfig,
+  readInclusionSettings,
+  writeInclusionSetting
 } from "./config.js"
 export { type GitHubTracker, type GitHubTrackerOptions, githubTracker } from "./github/tracker.js"
 export {
@@ -128,6 +151,60 @@ export {
 } from "./host/ipc.js"
 export { openProjectEngine, type ProjectHostOptions, serveProject } from "./host/project.js"
 export { loginShellPath } from "./host/shell-path.js"
+export { compareWithDefault, customizePrompt, type PromptComparison, revertPrompt } from "./library/customize.js"
+export {
+  createDocument,
+  type DocumentRef,
+  deleteDocument,
+  type EditableTab,
+  type NewKind,
+  type SaveDocumentResult,
+  saveDocument,
+  watchLibrary
+} from "./library/edit.js"
+export {
+  type IncludedItem,
+  type InclusionEntry,
+  type InclusionTab,
+  type InclusionView,
+  includedItems,
+  listInclusion,
+  missingGlobals,
+  setInclusion
+} from "./library/inclusion.js"
+export { type AgentLayout, CLAUDE_CODE_LAYOUT } from "./library/layout.js"
+export {
+  GLOBAL_KNOWLEDGE,
+  type KnowledgeDocument,
+  type KnowledgeItem,
+  type KnowledgeKind,
+  type KnowledgeList,
+  type LibraryScope,
+  listKnowledge,
+  readKnowledge
+} from "./library/library.js"
+export { NO_PROJECT_INCLUSION, type NoProjectLibrary, type NoProjectSource, noProjectLibrary } from "./library/no-project.js"
+export { addRolesImport, ROLES_IMPORT, ROLES_MAP_FILE, type RolesMapStatus, regenerateRolesMap, rolesMap } from "./library/roles-map.js"
+export {
+  AGENT_RULES,
+  type BuildPrompt,
+  listRules,
+  listSkills,
+  type RuleItem,
+  type RuleScope,
+  readRule,
+  readSkill,
+  type SkillItem,
+  type SkillScope
+} from "./library/rules.js"
+export {
+  listSkillInclusion,
+  type SkillInclusionEntry,
+  type SkillMount,
+  setSkillInclusion,
+  skillAllowlist,
+  skillsForRole
+} from "./library/skill-inclusion.js"
 export { type LocalTrackerOptions, localTracker } from "./local/tracker.js"
 export {
   collectProblems,
@@ -141,6 +218,7 @@ export {
 export { type Prompt, type PromptRun, renderPrompt, type UnknownPlaceholder } from "./prompts/render.js"
 export {
   applyOnboarding,
+  LOCAL_IGNORE,
   LOGS_IGNORE,
   type OnboardingView,
   onboardingView,
