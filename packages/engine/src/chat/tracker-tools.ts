@@ -6,7 +6,7 @@
  * is the tool's error result, and Touches warnings are in its text, so the agent can fix them in
  * the same turn.
  */
-import { blockerCycles, checkTouches, parseTouches, type Ticket } from "@specwright/core"
+import { blockersFirst, checkTouches, parseTouches, proposalProblems, type Ticket } from "@specwright/core"
 import { z } from "zod"
 import { NotFound, type Tracker } from "../tracker.js"
 import { type SaveItemResult, saveItem } from "./items.js"
@@ -52,7 +52,19 @@ export interface ToolAnswer {
 export type PublishResult =
   | { readonly ok: true; readonly numbers: readonly number[] }
   | { readonly ok: false; readonly conflict: { readonly theirs: string; readonly hash: string } }
-  | { readonly ok: false; readonly reason: string }
+  | { readonly ok: false; readonly failure: PublishFailure }
+
+/** Why tickets weren't published, as facts for the screen to word: the step that failed and what was taken back. */
+export type PublishFailure =
+  | { readonly kind: "cycle" }
+  | {
+      readonly kind: "create"
+      readonly title: string
+      readonly error: string
+      readonly takenBack: readonly number[]
+      /** Created but not taken back; closed by hand. */
+      readonly left: readonly number[]
+    }
 
 /** The labels a published spec and ticket get; `ready-for-agent` is a human's to give (brief §2). */
 const SPEC_LABELS = ["spec"]
@@ -194,7 +206,6 @@ async function run<K extends TrackerToolName>(tracker: ToolsTracker, tool: K, in
 
 async function proposeTickets(tracker: ToolsTracker, input: Inputs["propose_tickets"]): Promise<ToolAnswer> {
   const { value: spec } = await tracker.spec(input.spec)
-  const errors: string[] = []
   const existing = [...new Set(input.tickets.flatMap((t) => t.blocked_by ?? []))].sort((a, b) => a - b)
   const missing = new Set<number>()
   for (const n of existing) {
@@ -206,24 +217,10 @@ async function proposeTickets(tracker: ToolsTracker, input: Inputs["propose_tick
     }
   }
   const count = input.tickets.length
-  input.tickets.forEach((t, i) => {
-    const place = i + 1
-    for (const n of t.blocked_by ?? []) {
-      if (missing.has(n)) errors.push(`Ticket ${place} ("${t.title}") is blocked by #${n}, which doesn't exist.`)
-    }
-    for (const p of t.blocked_by_proposed ?? []) {
-      if (p === place) errors.push(`Ticket ${place} ("${t.title}") is blocked by itself.`)
-      else if (p > count) errors.push(`Ticket ${place} ("${t.title}") is blocked by ticket ${p}, but the proposal has ${count}.`)
-    }
-  })
-  const cycles = blockerCycles(input.tickets.map((t, i) => ({ number: i + 1, blockedBy: t.blocked_by_proposed ?? [] })))
-  const seen = new Set<string>()
-  for (const cycle of cycles.values()) {
-    const key = [...new Set(cycle)].sort((a, b) => a - b).join(",")
-    if (seen.has(key) || cycle.length <= 2) continue
-    seen.add(key)
-    errors.push(`Tickets ${cycle.join(" → ")} are in a blocker cycle; none of them could ever start.`)
-  }
+  const errors = proposalProblems(
+    input.tickets.map((t) => ({ title: t.title, blockedBy: t.blocked_by ?? [], blockedByProposed: t.blocked_by_proposed ?? [] })),
+    missing
+  )
   if (errors.length > 0) return failed(`Nothing was proposed:\n${errors.map((e) => `- ${e}`).join("\n")}`)
 
   const known = await projectTickets(tracker)
@@ -263,7 +260,7 @@ export async function publishProposal(tracker: ToolsTracker, proposal: Proposal,
 
 async function publishTickets(tracker: ToolsTracker, proposal: Proposal & { kind: "tickets" }): Promise<PublishResult> {
   const order = blockersFirst(proposal.tickets)
-  if (order === undefined) return { ok: false, reason: "The tickets' blockers form a cycle." }
+  if (order === undefined) return { ok: false, failure: { kind: "cycle" } }
   const numbers = new Map<number, number>()
   for (const place of order) {
     const t = proposal.tickets[place - 1] as ProposedTicket
@@ -278,25 +275,11 @@ async function publishTickets(tracker: ToolsTracker, proposal: Proposal & { kind
       numbers.set(place, created)
     } catch (e) {
       const made = [...numbers.values()]
-      const kept: number[] = []
-      for (const n of [...made].reverse()) await tracker.withdraw(n).catch(() => kept.push(n))
-      const back = made.length === 0 ? "Nothing was created." : `Took back ${refs(made.filter((n) => !kept.includes(n)))}.`
-      const left = kept.length === 0 ? "" : ` Couldn't take back ${refs(kept.reverse())}; close them by hand.`
-      return { ok: false, reason: `Creating "${t.title}" failed: ${why(e)} ${back}${left}` }
+      const left: number[] = []
+      for (const n of [...made].reverse()) await tracker.withdraw(n).catch(() => left.push(n))
+      const takenBack = made.filter((n) => !left.includes(n))
+      return { ok: false, failure: { kind: "create", title: t.title, error: why(e), takenBack, left: left.reverse() } }
     }
   }
   return { ok: true, numbers: proposal.tickets.map((_, i) => numbers.get(i + 1) as number) }
-}
-
-/** The tickets' places in an order where each comes after its blockers; `undefined` on a cycle. */
-function blockersFirst(tickets: readonly ProposedTicket[]): number[] | undefined {
-  const order: number[] = []
-  const placed = new Set<number>()
-  while (order.length < tickets.length) {
-    const next = tickets.findIndex((t, i) => !placed.has(i + 1) && t.blockedByProposed.every((p) => placed.has(p)))
-    if (next === -1) return undefined
-    order.push(next + 1)
-    placed.add(next + 1)
-  }
-  return order
 }

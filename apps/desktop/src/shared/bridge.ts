@@ -408,7 +408,18 @@ export type Proposal =
 export type PublishResult =
   | { readonly ok: true; readonly numbers: readonly number[] }
   | { readonly ok: false; readonly conflict: { readonly theirs: string; readonly hash: string } }
-  | { readonly ok: false; readonly reason: string }
+  | { readonly ok: false; readonly failure: PublishFailure }
+
+/** Why tickets weren't published, as facts (the engine's `PublishFailure`). */
+export type PublishFailure =
+  | { readonly kind: "cycle" }
+  | {
+      readonly kind: "create"
+      readonly title: string
+      readonly error: string
+      readonly takenBack: readonly number[]
+      readonly left: readonly number[]
+    }
 
 /** What the human made of an artifact card (the engine's `ArtifactDecision`). */
 export type ArtifactDecision = "accepted" | "discarded"

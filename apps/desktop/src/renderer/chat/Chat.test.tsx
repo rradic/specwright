@@ -547,7 +547,10 @@ describe("proposal cards (#62)", () => {
   it("a publish that failed says why, and the card stays to publish again", async () => {
     renderChat(view(ticketsProposal), {
       overview: overview("github"),
-      chatAcceptProposal: async () => ({ ok: false, reason: 'Creating "Search box" failed: GitHub is down. Took back #7.' })
+      chatAcceptProposal: async () => ({
+        ok: false,
+        failure: { kind: "create", title: "Search box", error: "GitHub is down.", takenBack: [7], left: [] }
+      })
     })
 
     const card = await screen.findByRole("article", { name: /^Proposed tickets/ })

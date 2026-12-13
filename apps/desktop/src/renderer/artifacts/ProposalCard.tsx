@@ -1,5 +1,5 @@
 import { type CSSProperties, useState } from "react"
-import type { ArtifactDecision, Proposal, ProposedTicket, SessionBlock } from "../../shared/bridge"
+import type { ArtifactDecision, Proposal, ProposedTicket, PublishFailure, SessionBlock } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 import { useOverview } from "../data/overview"
 import { t } from "../i18n/t"
@@ -17,6 +17,20 @@ export interface ProposalOutcome {
 }
 
 const refs = (numbers: readonly number[]) => numbers.map((n) => `#${n}`).join(", ")
+
+/** The sentence for a publish that failed and was rolled back; only the underlying error is the service's own text. */
+function failureText(f: PublishFailure): string {
+  if (f.kind === "cycle") return t("proposal.failure.cycle")
+  return [
+    t("proposal.failure.create", { title: f.title, error: f.error }),
+    f.takenBack.length === 0 && f.left.length === 0 ? t("proposal.failure.nothingCreated") : "",
+    f.takenBack.length > 0 ? t("proposal.failure.takenBack", { numbers: refs(f.takenBack) }) : "",
+    f.left.length > 0 ? t("proposal.failure.left", { numbers: refs(f.left) }) : ""
+  ]
+    .filter((x) => x !== "")
+    .join(" ")
+}
+
 const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 function titleOf(proposal: Proposal): string {
@@ -76,7 +90,7 @@ export function ProposalCard({
         setConflict(undefined)
         setChosen({ decision: "accepted", numbers: result.numbers })
       } else if ("conflict" in result) setConflict(result.conflict)
-      else setNotice(t(tickets ? "proposal.notPublished" : "proposal.notSaved", { reason: result.reason }))
+      else setNotice(t("proposal.notPublished", { reason: failureText(result.failure) }))
     } catch (e) {
       setNotice(t(tickets ? "proposal.notPublished" : "proposal.notSaved", { reason: reasonOf(e) }))
     } finally {

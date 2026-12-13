@@ -131,7 +131,8 @@ export function trackerToolsContract(source: string, seed: SeedTracker): void {
       })
       const result = await publishProposal(failing, proposal as Proposal)
       expect(result).toMatchObject({ ok: false })
-      expect("reason" in result && result.reason).toMatch(/^Creating "Zoom" failed: GitHub is down\. Took back #\d+\.$/)
+      expect(result).toMatchObject({ failure: { kind: "create", title: "Zoom", error: "GitHub is down.", left: [] } })
+      expect("failure" in result && result.failure.kind === "create" && result.failure.takenBack).toHaveLength(1)
       expect((await tracker.tickets(1)).value.filter((t) => t.open).map((t) => t.number)).toEqual([2, 3])
     })
 

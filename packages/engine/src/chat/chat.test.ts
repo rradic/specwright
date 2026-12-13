@@ -559,11 +559,14 @@ describe("tracker tools and proposals (ADR 0007, #62)", () => {
   })
 
   it("a publish that failed and was rolled back leaves the card undecided, with why", async () => {
-    const { agent, chat } = withTracker({ ok: false, reason: 'Creating "Zoom" failed: down. Took back #7.' })
+    const { agent, chat } = withTracker({ ok: false, failure: { kind: "create", title: "Zoom", error: "down.", takenBack: [7], left: [] } })
     const session = chat.create({ project: "/repos/app" })
     chat.send(session.id, "Cut tickets")
     await tool(agent.last(), "propose_spec").run({})
-    expect(await chat.acceptProposal(session.id, "s-2")).toEqual({ ok: false, reason: 'Creating "Zoom" failed: down. Took back #7.' })
+    expect(await chat.acceptProposal(session.id, "s-2")).toEqual({
+      ok: false,
+      failure: { kind: "create", title: "Zoom", error: "down.", takenBack: [7], left: [] }
+    })
     expect(state.sessionEvents(session.id).at(-1)?.block.kind).toBe("proposal")
   })
 })
