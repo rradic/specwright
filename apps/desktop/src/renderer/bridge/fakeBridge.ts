@@ -24,6 +24,8 @@ const defaults: FakeBridgeImpl = {
   // A project window with no saved tabs, whose changes save.
   tabs: async () => ({ tabs: [] }),
   saveTabs: async () => undefined,
+  // No recent projects, for the picker every project window carries.
+  recentProjects: async () => [],
   // A project with no chat sessions yet.
   chatSessions: async () => [],
   // A project with no specs, ADRs or glossary to show or attach.
