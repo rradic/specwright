@@ -31,6 +31,8 @@ function fakeSpawn() {
         attachments: async () => [],
         item: async () => ({ number: 1, title: "", body: "", hash: "" }),
         saveItem: async () => ({ ok: true, hash: "" }),
+        trackerTool: async () => ({ text: "", isError: false }),
+        publishProposal: async () => ({ ok: true, numbers: [] }),
         subscribeOverview: (l) => {
           listeners.set(path, l)
           return () => listeners.delete(path)

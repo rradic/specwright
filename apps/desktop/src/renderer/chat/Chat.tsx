@@ -12,6 +12,7 @@ import type {
 } from "../../shared/bridge"
 import { ArtifactCard } from "../artifacts/ArtifactCard"
 import { ArtifactPanel } from "../artifacts/ArtifactPanel"
+import { ProposalCard, type ProposalOutcome } from "../artifacts/ProposalCard"
 import { useArtifactPanel } from "../artifacts/store"
 import { useBridge } from "../bridge/BridgeProvider"
 import { chatSessionKey, useChatSession, useChipChoices } from "../data/chat"
@@ -218,6 +219,7 @@ function Transcript({
 }) {
   const results = new Map<string, ToolResult>()
   const decisions = new Map<string, ArtifactDecision>()
+  const outcomes = new Map<string, ProposalOutcome>()
   const carded = new Set<string>()
   const answers = new Map<string, (SessionBlock & { kind: "approval" })["answer"]>()
   for (const { block } of events) {
@@ -225,12 +227,20 @@ function Transcript({
     if (block.kind === "artifact") carded.add(block.id)
     if (block.kind === "tool-result") results.set(block.id, block)
     else if (block.kind === "artifact-decision") decisions.set(block.id, block.decision)
+    else if (block.kind === "proposal-decision")
+      outcomes.set(
+        block.id,
+        block.numbers === undefined ? { decision: block.decision } : { decision: block.decision, numbers: block.numbers }
+      )
   }
   return (
     <div style={{ flex: 1, minHeight: 0, overflow: "auto", padding: "16px 20px", display: "flex", flexDirection: "column", gap: 10 }}>
       {events.map(({ seq, block }) => {
         if (block.kind === "artifact")
           return <ArtifactCard key={seq} session={session} project={project} block={block} decision={decisions.get(block.id)} />
+        // Only a project session has tracker tools, so only it holds proposals.
+        if (block.kind === "proposal" && project !== null)
+          return <ProposalCard key={seq} session={session} project={project} block={block} outcome={outcomes.get(block.id)} />
         if (block.kind === "approval-request")
           return (
             <ApprovalCard key={seq} session={session} project={project} block={block} answer={answers.get(block.id)} working={working} />
@@ -275,6 +285,8 @@ function Block({ block, result }: { block: SessionBlock; result: ToolResult | un
     case "tool-result":
     case "artifact":
     case "artifact-decision":
+    case "proposal":
+    case "proposal-decision":
     case "approval-request":
     case "approval":
       return null

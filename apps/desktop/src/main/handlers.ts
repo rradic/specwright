@@ -22,6 +22,8 @@ import {
   type ProjectOverview,
   type ProjectSummary,
   type ProjectTabs,
+  type Proposal,
+  type PublishResult,
   type RecentProject,
   type RoundPlan,
   type RunHistory,
@@ -68,6 +70,9 @@ export interface ProjectEngine {
   attachments(chips: readonly Chip[]): Promise<readonly SessionBlockOf<"attachment">[]>
   item(number: number): Promise<ItemView>
   saveItem(number: number, body: string, hash: string): Promise<SaveItemResult>
+  /** One of the chat agent's tracker tools, run over the tracker (#62). */
+  trackerTool(name: string, input: unknown): Promise<{ readonly text: string; readonly isError: boolean; readonly proposal?: Proposal }>
+  publishProposal(proposal: Proposal, hash?: string): Promise<PublishResult>
 }
 
 type SessionBlockOf<K extends SessionBlock["kind"]> = Omit<SessionBlock & { kind: K }, "kind">
@@ -92,6 +97,8 @@ export interface ChatSessions {
   accept(session: string, id: string): Promise<void>
   discard(session: string, id: string): Promise<void>
   saveFile(session: string, id: string, content: string): Promise<void>
+  acceptProposal(session: string, id: string, hash?: string): Promise<PublishResult>
+  discardProposal(session: string, id: string): Promise<void>
   subscribe(listener: (update: ChatUpdate) => void): () => void
 }
 
@@ -389,6 +396,11 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     },
     chatDiscard: async ({ session, id }) => {
       await deps.chat.discard(session, id)
+      return undefined
+    },
+    chatAcceptProposal: ({ session, id, hash }) => deps.chat.acceptProposal(session, id, hash),
+    chatDiscardProposal: async ({ session, id }) => {
+      await deps.chat.discardProposal(session, id)
       return undefined
     },
     chatSaveFile: async ({ session, id, content }) => {

@@ -1,5 +1,5 @@
 import { hasLiveRun, type LiveRun, nextLiveRuns, type OutputBlock, type RunEvent, type RunsInput } from "@specwright/core"
-import { type Chip, ENGINE_EXITED, type OverviewUpdate } from "../shared/bridge"
+import { type Chip, ENGINE_EXITED, type OverviewUpdate, type Proposal } from "../shared/bridge"
 import type { ProjectEngine } from "./handlers"
 import type { ProjectEngineHost } from "./windows"
 
@@ -102,7 +102,9 @@ export function createProjectEngines(
       chipChoices: watch(() => engine.chipChoices()),
       attachments: watch((chips: readonly Chip[]) => engine.attachments(chips)),
       item: watch((number: number) => engine.item(number)),
-      saveItem: watch((number: number, body: string, hash: string) => engine.saveItem(number, body, hash))
+      saveItem: watch((number: number, body: string, hash: string) => engine.saveItem(number, body, hash)),
+      trackerTool: watch((name: string, input: unknown) => engine.trackerTool(name, input)),
+      publishProposal: watch((proposal: Proposal, hash?: string) => engine.publishProposal(proposal, hash))
     }
   }
   const engines: ProjectEngines = {
@@ -190,6 +192,8 @@ function exitedEngine(code: number): EngineProcess["engine"] {
     attachments: fail,
     item: fail,
     saveItem: fail,
+    trackerTool: fail,
+    publishProposal: fail,
     stopRun: fail,
     stopWorker: fail,
     instruct: fail,

@@ -371,9 +371,44 @@ export type SessionBlock =
   | { readonly kind: "tool-result"; readonly id: string; readonly output: string; readonly isError: boolean }
   | { readonly kind: "artifact"; readonly id: string; readonly path: string; readonly before: string | null }
   | { readonly kind: "artifact-decision"; readonly id: string; readonly decision: ArtifactDecision }
+  | { readonly kind: "proposal"; readonly id: string; readonly proposal: Proposal }
+  | {
+      readonly kind: "proposal-decision"
+      readonly id: string
+      readonly decision: ArtifactDecision
+      readonly numbers?: readonly number[]
+    }
   | { readonly kind: "approval-request"; readonly id: string; readonly name: string; readonly input: string }
   | { readonly kind: "approval"; readonly id: string; readonly answer: ApprovalAnswer | "cancelled" }
   | { readonly kind: "turn-end"; readonly reason: "done" | "interrupted" | "error"; readonly message?: string }
+
+/** A ticket of a `propose_tickets` call (the engine's `ProposedTicket`): blockers that exist, and others of the proposal by place, from 1. */
+export interface ProposedTicket {
+  readonly title: string
+  readonly body: string
+  readonly blockedBy: readonly number[]
+  readonly blockedByProposed: readonly number[]
+  readonly warnings: readonly string[]
+}
+
+/** A spec, tickets or an edit the agent proposed through a tracker tool (the engine's `Proposal`). */
+export type Proposal =
+  | { readonly kind: "spec"; readonly title: string; readonly body: string }
+  | {
+      readonly kind: "edit"
+      readonly number: number
+      readonly title: string
+      readonly before: string
+      readonly body: string
+      readonly hash: string
+    }
+  | { readonly kind: "tickets"; readonly spec: number; readonly specTitle: string; readonly tickets: readonly ProposedTicket[] }
+
+/** A proposal published, refused as changed meanwhile, or failed and rolled back (the engine's `PublishResult`). */
+export type PublishResult =
+  | { readonly ok: true; readonly numbers: readonly number[] }
+  | { readonly ok: false; readonly conflict: { readonly theirs: string; readonly hash: string } }
+  | { readonly ok: false; readonly reason: string }
 
 /** What the human made of an artifact card (the engine's `ArtifactDecision`). */
 export type ArtifactDecision = "accepted" | "discarded"
@@ -616,6 +651,10 @@ export const channels = {
   chatDiscard: channel<ArtifactRequest, undefined>(),
   /** Writes an artifact card's file with the artifact panel's text. */
   chatSaveFile: channel<ArtifactRequest & { readonly content: string }, undefined>(),
+  /** Publishes a proposal card through the project's tracker; an edit against `hash` to overwrite after a conflict (#62). */
+  chatAcceptProposal: channel<ArtifactRequest & { readonly hash?: string }, PublishResult>(),
+  /** Drops a proposal card, writing nothing (#62). */
+  chatDiscardProposal: channel<ArtifactRequest, undefined>(),
   /** A spec or ticket for the artifact panel. */
   item: channel<{ readonly project: string; readonly number: number }, ItemView>(),
   /** Saves the artifact panel's edit of a spec or ticket, refused with theirs when it changed since `hash`. */

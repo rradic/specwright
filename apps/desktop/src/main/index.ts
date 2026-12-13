@@ -342,7 +342,12 @@ void app.whenReady().then(async () => {
   const chat = createChat({
     agent: sdkChatAgent(),
     state: appState,
-    attach: async (project, chips) => [...(await engines.get(project).attachments(chips))]
+    attach: async (project, chips) => [...(await engines.get(project).attachments(chips))],
+    // The tracker tools run in the project's engine too, where its tracker is (ADR 0007, #62).
+    tracker: (project) => ({
+      trackerTool: (name, input) => engines.get(project).trackerTool(name, input),
+      publishProposal: (proposal, hash) => engines.get(project).publishProposal(proposal, hash)
+    })
   })
   forwardChatUpdates(chat, (project, update) =>
     project === null ? windows.broadcast(eventChannel("chatUpdated"), update) : windows.send(project, eventChannel("chatUpdated"), update)
