@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { RunOptions, RunResult } from "@ai-hero/sandcastle"
 import { describe, expect, test } from "vitest"
+import type { AgentOutput } from "./build/sandbox.js"
 import { type SandcastleRun, sandcastleSandbox } from "./index.js"
 
 const IDENTITY = {
@@ -82,6 +83,17 @@ describe("the sandcastle sandbox", () => {
       o.logging.onAgentStreamEvent?.({ type: "text", message: "thinking\n", iteration: 1, timestamp: new Date() })
       o.logging.onAgentStreamEvent?.({ type: "toolCall", name: "Bash", formattedArgs: "pnpm test", iteration: 1, timestamp: new Date() })
       o.logging.onAgentStreamEvent?.({ type: "raw", line: '{"type":"assistant"}', iteration: 1, timestamp: new Date() })
+      // Claude Code's stream-json gives a tool's result back as a user message's tool_result block.
+      const toolResult = (content: unknown) =>
+        JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content }] } })
+      o.logging.onAgentStreamEvent?.({ type: "raw", line: toolResult("12 passed\n"), iteration: 1, timestamp: new Date() })
+      o.logging.onAgentStreamEvent?.({
+        type: "raw",
+        line: toolResult([{ type: "text", text: "a" }, { type: "image" }, { type: "text", text: "b" }]),
+        iteration: 1,
+        timestamp: new Date()
+      })
+      o.logging.onAgentStreamEvent?.({ type: "raw", line: "not json", iteration: 1, timestamp: new Date() })
       return result("Done. <promise>COMPLETE</promise>", "<promise>COMPLETE</promise>")
     })
     const session = await sandcastleSandbox({ runtime: "docker", run }).open({
@@ -90,7 +102,7 @@ describe("the sandcastle sandbox", () => {
       env: IDENTITY,
       claude: "sk-ant-oat01-token"
     })
-    const chunks: string[] = []
+    const chunks: AgentOutput[] = []
     const answer = await session.agent({
       role: "implementer",
       agent: IMPLEMENTER,
@@ -101,7 +113,12 @@ describe("the sandcastle sandbox", () => {
     await session.close()
 
     expect(answer).toEqual({ output: "Done. <promise>COMPLETE</promise>", signal: "<promise>COMPLETE</promise>" })
-    expect(chunks).toEqual(["thinking\n", "→ Bash pnpm test\n"])
+    expect(chunks).toEqual([
+      { kind: "text", text: "thinking\n" },
+      { kind: "tool-call", name: "Bash", input: "pnpm test" },
+      { kind: "tool-result", output: "12 passed\n" },
+      { kind: "tool-result", output: "ab" }
+    ])
     const [o] = calls
     expect(o).toMatchObject({
       cwd: "/repo/.specwright/worktrees/issue-2",

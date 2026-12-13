@@ -4,23 +4,28 @@
  */
 import { Result, Schema } from "effect"
 
-const PositiveInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
+export const PositiveInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
 const TicketNumber = PositiveInt
 const RoundNumber = PositiveInt
 const SpecNumber = PositiveInt
 
 /** An ISO 8601 UTC instant, as `Date.prototype.toISOString` writes it. */
-const Timestamp = Schema.String.check(
+export const Timestamp = Schema.String.check(
   Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/, {
     expected: "an ISO 8601 UTC timestamp"
   })
 )
 
-/** Every event names its run, its lane (`spec-<n>-<slug>`) and when it happened. */
+/**
+ * Every event names its run, its lane (`spec-<n>-<slug>`) and when it happened. `seq` numbers the
+ * run's events and worker output blocks together, from 1, so a screen merging `history(run)` with
+ * the live streams skips what it already has (#51). Optional: `events.jsonl` written before #51 has none.
+ */
 const common = {
   run: Schema.NonEmptyString,
   lane: Schema.NonEmptyString,
-  at: Timestamp
+  at: Timestamp,
+  seq: Schema.optionalKey(PositiveInt)
 }
 
 /** Worker events also name the ticket the worker builds. */
@@ -65,6 +70,8 @@ export const RoundFinish = event("round.finish", { ...common, round: RoundNumber
 export const LockTakeover = event("lock.takeover", { ...common, previous: Schema.NonEmptyString, pid: PositiveInt })
 /** An instruction sent to a worker that finished before its next step boundary; it never reached an agent (#29). */
 export const InstructionDropped = event("instruction.dropped", { ...worker, text: Schema.NonEmptyString })
+/** A queued instruction reached the worker's agent at a step boundary, during `step` (#51). */
+export const InstructionDelivered = event("instruction.delivered", { ...worker, text: Schema.NonEmptyString, step: Step })
 
 export const RunEvent = Schema.Union([
   RunStart,
@@ -80,7 +87,8 @@ export const RunEvent = Schema.Union([
   DecisionRaised,
   RoundFinish,
   LockTakeover,
-  InstructionDropped
+  InstructionDropped,
+  InstructionDelivered
 ])
 export type RunEvent = typeof RunEvent.Type
 export type RunEventKind = RunEvent["kind"]

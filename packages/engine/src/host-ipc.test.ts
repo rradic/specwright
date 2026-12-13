@@ -11,6 +11,8 @@ import {
   type Overview,
   type OverviewUpdate,
   portEndpoint,
+  type RunHistory,
+  type RunSummary,
   serveEngine,
   type WorkerOutput
 } from "./index.js"
@@ -25,6 +27,41 @@ const PLAN: RoundPlan = {
   waits: [],
   slots: { free: 4, empty: [{ kind: "exhausted", sentence: "frontier exhausted" }] }
 }
+
+const AT = "2026-12-12T10:30:00.000Z"
+const HISTORY: RunHistory = {
+  events: [
+    { kind: "run.start", run: "2026-12-12T10-30-00Z", lane: "spec-7-ipc", at: AT, spec: 7, seq: 1 },
+    {
+      kind: "instruction.delivered",
+      run: "2026-12-12T10-30-00Z",
+      lane: "spec-7-ipc",
+      at: AT,
+      ticket: 3,
+      text: "Use ISO dates",
+      step: "implement",
+      seq: 4
+    }
+  ],
+  blocks: [
+    { kind: "gate-output", run: "2026-12-12T10-30-00Z", at: AT, seq: 2, role: "gate", chunk: "$ pnpm check\n" },
+    {
+      kind: "tool-call",
+      run: "2026-12-12T10-30-00Z",
+      at: AT,
+      seq: 3,
+      ticket: 3,
+      role: "implementer",
+      step: "implement",
+      name: "Bash",
+      input: "ls"
+    }
+  ]
+}
+const RUNS: readonly RunSummary[] = [
+  { run: "2026-12-12T10-30-00Z", start: AT, merged: [], failed: [] },
+  { run: "2026-12-11T10-30-00Z", start: AT, end: AT, reason: "error", message: "process died", merged: [2], failed: [3] }
+]
 
 /** A scripted engine: records each call and answers with the worked values below. */
 function scriptedEngine() {
@@ -70,6 +107,17 @@ function scriptedEngine() {
     async closeDecision(spec, id, answer) {
       calls.push(["closeDecision", spec, id, answer])
       throw new NotFound(`Spec #${spec}'s lane has no decision ${id}.`)
+    },
+    async history(spec, run) {
+      calls.push(["history", spec, run])
+      return HISTORY
+    },
+    async runs(spec) {
+      calls.push(["runs", spec])
+      return RUNS
+    },
+    async exportRun(spec, run, path) {
+      calls.push(["exportRun", spec, run, path])
     },
     subscribe(onEvent) {
       events.add(onEvent)
@@ -137,6 +185,9 @@ describe("the IPC adapter", () => {
     expect(await client.stopRun(RUN)).toBeUndefined()
     expect(await client.stopWorker(RUN, 3)).toBeUndefined()
     expect(await client.instruct(RUN, 3, "use the fake clock")).toBeUndefined()
+    expect(await client.history(7, RUN)).toEqual(HISTORY)
+    expect(await client.runs(7)).toEqual(RUNS)
+    expect(await client.exportRun(7, RUN, "/tmp/run.log")).toBeUndefined()
 
     expect(calls).toEqual([
       ["plan", 7],
@@ -145,7 +196,10 @@ describe("the IPC adapter", () => {
       ["retry", 3],
       ["stopRun", RUN],
       ["stopWorker", RUN, 3],
-      ["instruct", RUN, 3, "use the fake clock"]
+      ["instruct", RUN, 3, "use the fake clock"],
+      ["history", 7, RUN],
+      ["runs", 7],
+      ["exportRun", 7, RUN, "/tmp/run.log"]
     ])
   })
 
@@ -178,18 +232,26 @@ describe("the IPC adapter", () => {
     const gate: RunEvent = { kind: "gate.result", run: RUN, lane: LANE, at, gate: "preflight", passed: true }
     const finished: RunEvent = { kind: "run.finish", run: RUN, lane: LANE, at, reason: "nothing-ready" }
     emit(started)
-    write({ run: RUN, role: "gate", chunk: "pnpm check\n" })
+    const gateOut: WorkerOutput = { kind: "gate-output", run: RUN, at, seq: 2, role: "gate", chunk: "pnpm check\n" }
+    const said: WorkerOutput = {
+      kind: "text",
+      run: RUN,
+      at,
+      seq: 4,
+      ticket: 3,
+      role: "implementer",
+      step: "implement",
+      text: "writing a.ts\n"
+    }
+    write(gateOut)
     emit(gate)
-    write({ run: RUN, ticket: 3, role: "implementer", chunk: "writing a.ts\n" })
+    write(said)
     emit(finished)
 
     await expect.poll(() => events.length).toBe(3)
     await expect.poll(() => outputs.length).toBe(2)
     expect(events).toEqual([started, gate, finished])
-    expect(outputs).toEqual([
-      { run: RUN, role: "gate", chunk: "pnpm check\n" },
-      { run: RUN, ticket: 3, role: "implementer", chunk: "writing a.ts\n" }
-    ])
+    expect(outputs).toEqual([gateOut, said])
   })
 
   test("the overview and the poll controls round-trip; overview updates arrive on their own channel (#38)", async () => {
