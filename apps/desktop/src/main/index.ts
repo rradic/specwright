@@ -3,6 +3,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import {
   applyOnboarding,
+  buildProjectImage,
   type Cipher,
   type CommandRunner,
   connectEngine,
@@ -12,13 +13,17 @@ import {
   KeychainUnavailableError,
   loginShellPath,
   machineAccounts,
+  type OnboardingAnswers,
   onboardingView,
   onPath,
   openAppState,
+  projectSandboxStatus,
   projectSettingsView,
   readCredential,
   readCredentials,
+  SANDBOX_DOWNLOAD,
   saveProjectSettings,
+  startSandbox,
   storeClaudeCredential
 } from "@specwright/engine"
 import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell, utilityProcess } from "electron"
@@ -180,6 +185,11 @@ void app.whenReady().then(async () => {
   /** The verification page of the code last requested; only that page is opened. */
   let verification: { uri: string; code: string } | undefined
   const tellWindows = () => windows.broadcast(eventChannel("credentialsChanged"), null)
+  /** What this machine has for onboarding: the accounts, and the sandbox the answers would configure. */
+  const machine = async (project: string, answers: OnboardingAnswers) => ({
+    ...machineAccounts(appState),
+    sandbox: await projectSandboxStatus(project, answers, runCommand)
+  })
   const engines = createProjectEngines((root, onExit) => spawnEngine(root, () => readCredential(appState, keychain, "github"), onExit), {
     // A 401 on any GitHub call marks the account once; every window then shows "Reconnect needed".
     onUnauthorized: () => {
@@ -208,8 +218,8 @@ void app.whenReady().then(async () => {
       appState,
       describeProject,
       setup: {
-        view: (project, answers) => onboardingView(project, answers, machineAccounts(appState)),
-        apply: (project, answers) => applyOnboarding(project, answers, machineAccounts(appState)),
+        view: async (project, answers) => onboardingView(project, answers, await machine(project, answers)),
+        apply: async (project, answers) => applyOnboarding(project, answers, await machine(project, answers)),
         settings: (project) => projectSettingsView(project),
         saveSettings: (project, change) => saveProjectSettings(project, change)
       },
@@ -243,6 +253,13 @@ void app.whenReady().then(async () => {
       },
       engines,
       terminals,
+      sandbox: {
+        status: (project, answers) => projectSandboxStatus(project, answers, runCommand),
+        start: (runtime) => startSandbox(runtime, runCommand),
+        download: (runtime) => shell.openExternal(SANDBOX_DOWNLOAD[runtime]),
+        build: (project, answers) =>
+          buildProjectImage(project, answers, (chunk) => windows.send(project, eventChannel("imageOutput"), chunk))
+      },
       agents: async () => ({ claude: await onPath("claude") }),
       windows: {
         open: (path) => windows.open(path),

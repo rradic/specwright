@@ -86,6 +86,7 @@ export {
   onboardingView,
   onboardingYaml,
   type ProjectSettingsView,
+  projectSandbox,
   projectSettingsView,
   type SettingsRefusal,
   type SettingsResult,
@@ -105,6 +106,17 @@ export {
   type Reason,
   type SettledAnswers
 } from "./setup/plan.js"
+export {
+  buildProjectImage,
+  type ImageState,
+  projectSandboxStatus,
+  SANDBOX_DOWNLOAD,
+  type SandboxConfig,
+  type SandboxRuntime,
+  type SandboxStatus,
+  sandboxStatus,
+  startSandbox
+} from "./setup/sandbox.js"
 export { onPath, type Remote, type RepoScan, type ScanOptions, scanRepo } from "./setup/scan.js"
 export {
   type Change,

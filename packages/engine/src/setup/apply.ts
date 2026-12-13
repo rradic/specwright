@@ -18,6 +18,7 @@ import {
   READY_BY,
   type ReadyBy
 } from "./plan.js"
+import type { SandboxConfig } from "./sandbox.js"
 import { type RepoScan, type ScanOptions, scanRepo } from "./scan.js"
 
 /** The line `.gitignore` gains, so run logs never land in a commit. */
@@ -232,6 +233,22 @@ async function writeProject(scan: RepoScan, existing: string | undefined, answer
   await mkdir(dirname(file), { recursive: true })
   await writeFile(file, String(projectDocument(existing, scan, answers)))
   return glossaryFile
+}
+
+/**
+ * The sandbox the project's `project.yaml` names, or the one onboarding's `answers` would write
+ * over it: the runtime (Docker when unset) and `github.repo`, which names the image. Read from the
+ * file as written, so a config the loader still refuses (onboarding's half-answered one) has one too.
+ */
+export async function projectSandbox(root: string, answers: OnboardingAnswers, options: ScanOptions = {}): Promise<SandboxConfig> {
+  const scan = await scanRepo(root, options)
+  const doc = projectDocument(await readConfig(scan.root), scan, answers)
+  const runtime: unknown = doc.getIn(["sandbox"])
+  const repo: unknown = doc.getIn(["github", "repo"])
+  return {
+    sandbox: runtime === "podman" ? "podman" : "docker",
+    ...(typeof repo === "string" && repo !== "" ? { github: { repo } } : {})
+  }
 }
 
 async function readConfig(root: string): Promise<string | undefined> {

@@ -7,9 +7,10 @@ import { ClaudeQuestion } from "./ClaudeQuestion"
 import { FoundInRepo } from "./FoundInRepo"
 import { GitHubQuestion } from "./GitHubQuestion"
 import { QuestionCard } from "./QuestionCard"
+import { SandboxQuestion } from "./SandboxQuestion"
 
-/** The questions an account answers, not `project.yaml`. */
-const isAccount = (q: Question) => q.id === "claude" || q.id === "github"
+/** The questions this machine answers (an account, the sandbox), not `project.yaml`. */
+const isAccount = (q: Question) => q.id === "claude" || q.id === "github" || q.id === "sandbox"
 
 /** Every open question of `project.yaml` answered with its recommendation, as "Skip, use defaults" does; an account has no default. */
 function withDefaults(questions: readonly Question[], answers: OnboardingAnswers): OnboardingAnswers {
@@ -29,11 +30,11 @@ export function Onboarding({ project, onCreated }: { project: string; onCreated:
   const [view, setView] = useState<OnboardingView>()
   const [error, setError] = useState<string>()
   const [creating, setCreating] = useState(false)
-  // Bumped when a credential is saved, so the plan is read again with it.
+  // Bumped when a credential is saved or the sandbox may have changed, so the plan is read again with it.
   const [accounts, setAccounts] = useState(0)
-  const credentialSaved = useCallback(() => setAccounts((n) => n + 1), [])
+  const machineChanged = useCallback(() => setAccounts((n) => n + 1), [])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `accounts` only triggers a fresh read once a credential is saved.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `accounts` only triggers a fresh read once a credential is saved or the sandbox changed.
   useEffect(() => {
     let live = true
     bridge.onboarding({ project, answers }).then(
@@ -86,9 +87,11 @@ export function Onboarding({ project, onCreated }: { project: string; onCreated:
         </header>
         {view.questions.map((q) =>
           q.id === "claude" ? (
-            <ClaudeQuestion key={q.id} project={project} question={q} onSaved={credentialSaved} />
+            <ClaudeQuestion key={q.id} project={project} question={q} onSaved={machineChanged} />
+          ) : q.id === "sandbox" ? (
+            <SandboxQuestion key={q.id} project={project} answers={answers} question={q} onChanged={machineChanged} />
           ) : q.id === "github" ? (
-            <GitHubQuestion key={q.id} question={q} onConnected={credentialSaved} />
+            <GitHubQuestion key={q.id} question={q} onConnected={machineChanged} />
           ) : (
             <QuestionCard key={q.id} question={q} onAnswer={(value) => setAnswers((a) => ({ ...a, [q.id]: value }))} />
           )

@@ -6,11 +6,14 @@ import type {
   CredentialSummary,
   DeviceCodeResult,
   GitHubClientId,
+  ImageBuilt,
   OnboardingAnswers,
   OnboardingView,
   ProjectOverview,
   ProjectSummary,
   RecentProject,
+  SandboxRuntime,
+  SandboxStatus,
   SaveCredentialResult,
   SettingsResult,
   Started,
@@ -74,6 +77,15 @@ export interface HandlerDeps {
   readonly terminals: {
     start(project: string, size: TerminalSize): void
     input(project: string, data: string): void
+  }
+  /** The project's sandbox (the engine's `projectSandboxStatus`, `startSandbox`, `SANDBOX_DOWNLOAD` and `buildProjectImage`). */
+  readonly sandbox: {
+    status(project: string, answers: OnboardingAnswers): Promise<SandboxStatus>
+    start(runtime: SandboxRuntime): Promise<void>
+    /** Opens the runtime's download page in the browser. */
+    download(runtime: SandboxRuntime): Promise<void>
+    /** Builds the image, sending its output to the project's window. */
+    build(project: string, answers: OnboardingAnswers): Promise<ImageBuilt>
   }
   /** Whether `claude` is on the PATH (the engine's `onPath`). */
   readonly agents: () => Promise<AgentAvailability>
@@ -162,6 +174,16 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       deps.terminals.input(project, data)
       return undefined
     },
+    sandboxStatus: ({ project, answers }) => deps.sandbox.status(project, answers),
+    startSandbox: async (runtime) => {
+      await deps.sandbox.start(runtime)
+      return undefined
+    },
+    openSandboxDownload: async (runtime) => {
+      await deps.sandbox.download(runtime)
+      return undefined
+    },
+    buildImage: ({ project, answers }) => deps.sandbox.build(project, answers),
     agents: () => deps.agents(),
     // Decrypted at this moment and only for the engine; the renderer gets back the run or the refusal.
     start: async ({ project, spec }) => {

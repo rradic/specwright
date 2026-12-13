@@ -26,5 +26,7 @@ export function reasonText(reason: Reason): string {
       return t("onboarding.reason.deviceFlow")
     case "ghInstalled":
       return t("onboarding.reason.ghInstalled")
+    case "sandbox":
+      return t("onboarding.reason.sandbox")
   }
 }

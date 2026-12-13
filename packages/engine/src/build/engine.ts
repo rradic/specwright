@@ -57,7 +57,7 @@ import { renderPrompt } from "../prompts/render.js"
 import { Invalid, NotFound, type SpecSummary, type Tracker } from "../tracker.js"
 import { readDecisions, updateDecisions } from "./decisions.js"
 import { addWorktree, commitWip, conflictBranch, Git, gitIdentity, isAncestor, laneName, removeWorktree, unmergedFiles } from "./git.js"
-import { effectiveImage, type Images } from "./image.js"
+import { buildEffectiveImage, effectiveImage, type ImageBuilt, type Images } from "./image.js"
 import { implementPrompt, instructionPrompt, instructionsFinding } from "./prompts.js"
 import { fetchBranch, githubRemote, push, pushWithLease, type Remote, remoteHead } from "./remote.js"
 import {
@@ -90,7 +90,7 @@ export interface WorkerOutput {
   readonly chunk: string
 }
 
-export type ImageBuilt = { readonly ok: true; readonly image: string } | { readonly ok: false; readonly reason: string }
+export type { ImageBuilt }
 
 export type Started = { readonly ok: true; readonly run: string } | { readonly ok: false; readonly reason: string }
 
@@ -1103,15 +1103,7 @@ export function createEngine(options: EngineOptions): Engine {
       if (w && !w.signal.aborted) w.instructions.push(text)
       else r.emit({ kind: "instruction.dropped", run, lane: r.lane, at: clock().toISOString(), ticket, text })
     },
-    async buildImage(onOutput) {
-      try {
-        const image = await effectiveImage(root, config)
-        await images.build(image, onOutput)
-        return { ok: true, image: image.tag }
-      } catch (e) {
-        return { ok: false, reason: why(e) }
-      }
-    },
+    buildImage: (onOutput) => buildEffectiveImage(root, config, images, onOutput),
     decisions: (spec) => readDecisions(root, spec),
     async closeDecision(spec, id, answer) {
       const { name } = await gitIdentity(root)

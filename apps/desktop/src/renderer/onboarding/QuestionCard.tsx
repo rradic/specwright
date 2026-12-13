@@ -21,6 +21,7 @@ const titles: Record<QuestionId, MessageKey> = {
   base: "onboarding.question.base",
   github: "onboarding.question.github",
   claude: "onboarding.question.claude",
+  sandbox: "onboarding.question.sandbox",
   adr: "onboarding.question.adr",
   glossary: "onboarding.question.glossary"
 }
