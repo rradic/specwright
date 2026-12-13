@@ -49,12 +49,15 @@ export function RuleGroups({
   rules,
   query,
   selected,
-  onSelect
+  onSelect,
+  summaryOf = () => undefined
 }: {
   rules: readonly RuleItem[]
   query: string
   selected: RuleItem | undefined
   onSelect: (rule: RuleItem) => void
+  /** An agent rule's inclusion in short (#75); none for the rest. */
+  summaryOf?: (rule: RuleItem) => string | undefined
 }) {
   const filtering = query.trim() !== ""
   const shown = rules.filter((r) => ruleMatches(r, query))
@@ -77,7 +80,12 @@ export function RuleGroups({
             title={ruleTitle(rule)}
             {...(rule.group === "build"
               ? { tags: [buildState(rule)], ...(rule.state === "customized" ? { detail: rule.path } : {}) }
-              : { tags: rule.scope === "global" ? [t("library.scope.global")] : [], detail: shownPath(rule.scope, rule.path) })}
+              : {
+                  tags: [rule.scope === "global" ? t("library.scope.global") : undefined, summaryOf(rule)].filter(
+                    (tag): tag is string => tag !== undefined
+                  ),
+                  detail: shownPath(rule.scope, rule.path)
+                })}
           />
         ))}
       </ItemGroup>

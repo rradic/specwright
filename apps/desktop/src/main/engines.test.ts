@@ -2,6 +2,7 @@ import type { LiveRun, OutputBlock, RunEvent } from "@specwright/core"
 import { describe, expect, it } from "vitest"
 import type { OverviewUpdate, ProjectOverview } from "../shared/bridge"
 import { createProjectEngines, type EngineProcess } from "./engines"
+import type { ProjectEngine } from "./handlers"
 
 const overview = (base: string): ProjectOverview => ({ source: "local", base, specs: [] })
 
@@ -46,6 +47,8 @@ function fakeSpawn() {
         ruleDocument: async () => ({ content: "" }),
         skills: async () => [],
         skillDocument: async () => ({ content: "" }),
+        inclusion: async () => ({ items: [], estimate: {} as Awaited<ReturnType<ProjectEngine["inclusion"]>>["estimate"] }),
+        setInclusion: async () => {},
         saveItem: async () => ({ ok: true, hash: "" }),
         trackerTool: async () => ({ text: "", isError: false }),
         publishProposal: async () => ({ ok: true, numbers: [] }),

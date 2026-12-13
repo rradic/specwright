@@ -2,6 +2,7 @@ import type { CSSProperties } from "react"
 import type { Problem } from "../../shared/bridge"
 import { useArtifactPanel } from "../artifacts/store"
 import { type MessageKey, t } from "../i18n/t"
+import { overMessage } from "../library/inclusion"
 import { colors, fonts, radius, target } from "../theme/tokens"
 import { useUiStore } from "../ui/store"
 
@@ -12,7 +13,8 @@ const GROUPS: ReadonlyArray<{ readonly source: Source; readonly heading: Message
   { source: "tracker", heading: "terminal.problems.group.tracker" },
   { source: "touches", heading: "terminal.problems.group.touches" },
   { source: "placeholder", heading: "terminal.problems.group.placeholder" },
-  { source: "gate", heading: "terminal.problems.group.gate" }
+  { source: "gate", heading: "terminal.problems.group.gate" },
+  { source: "inclusion", heading: "terminal.problems.group.inclusion" }
 ]
 
 const gateName: Record<Extract<Problem, { source: "gate" }>["gate"], MessageKey> = {
@@ -49,6 +51,10 @@ function message(problem: Problem): string {
         ? t("terminal.problems.gate", { lane: problem.lane, gate })
         : t("terminal.problems.gate.ticket", { lane: problem.lane, gate, ticket: problem.ticket })
     }
+    case "inclusion":
+      return problem.kind === "missing-global"
+        ? t("terminal.problems.inclusion.missingGlobal", { name: `~/.specwright/${problem.name}` })
+        : overMessage(problem.role, problem.tokens)
   }
 }
 
@@ -62,6 +68,8 @@ function targetLabel(problem: Problem): string {
       return t("terminal.problems.item", { number: target.number })
     case "gate":
       return t("terminal.problems.gateOutput")
+    case "library":
+      return t("terminal.problems.library")
   }
 }
 
@@ -73,6 +81,7 @@ function targetLabel(problem: Problem): string {
 export function Problems({ problems }: { problems: readonly Problem[] }) {
   const openPanel = useArtifactPanel((s) => s.open)
   const openGateOutput = useUiStore((s) => s.openGateOutput)
+  const setActiveScreen = useUiStore((s) => s.setActiveScreen)
   if (problems.length === 0) return <p style={note}>{t("terminal.problems.empty")}</p>
   const open = ({ target }: Problem) => {
     switch (target.kind) {
@@ -86,6 +95,8 @@ export function Problems({ problems }: { problems: readonly Problem[] }) {
           run: target.run,
           ...(target.ticket === undefined ? {} : { ticket: target.ticket })
         })
+      case "library":
+        return setActiveScreen("library")
     }
   }
   return (

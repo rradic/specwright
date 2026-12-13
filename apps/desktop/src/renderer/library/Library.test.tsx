@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query"
-import { fireEvent, render, screen, within } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
-import type { KnowledgeDocument, KnowledgeList, RuleItem, SkillItem } from "../../shared/bridge"
+import type { InclusionView, KnowledgeDocument, KnowledgeList, RuleItem, SkillItem } from "../../shared/bridge"
 import { BridgeProvider } from "../bridge/BridgeProvider"
 import { createFakeBridge, type FakeBridgeImpl } from "../bridge/fakeBridge"
 import { ProjectData } from "../data/ProjectData"
@@ -358,5 +358,167 @@ describe("Library: Skills", () => {
     fireEvent.change(screen.getByRole("searchbox", { name: "Filter" }), { target: { value: "red, green" } })
     expect(rows(screen.getByRole("region", { name: "Global" }))).toEqual(["/tddRed, green, refactor"])
     expect(screen.queryByRole("region", { name: "Project" })).toBeNull()
+  })
+})
+
+const ALL_ROLES = ["chat", "implementer", "reviewer", "fixer"] as const
+const MENTIONED = { include: "mentioned", roles: ALL_ROLES } as const
+
+const INCLUSION: InclusionView = {
+  items: [
+    { tab: "knowledge", scope: "project", path: "docs/adr/0002-one-spec-per-lane.md", inclusion: MENTIONED },
+    {
+      tab: "knowledge",
+      scope: "project",
+      path: "docs/adr/0008-knowledge-by-injection.md",
+      inclusion: { include: "always", roles: ["implementer", "reviewer"] }
+    },
+    { tab: "knowledge", scope: "project", path: "GLOSSARY.md", inclusion: { include: "always", roles: ALL_ROLES } },
+    { tab: "knowledge", scope: "project", path: "docs/brief.md", inclusion: { include: "never", roles: ALL_ROLES } },
+    { tab: "knowledge", scope: "global", path: "billing.md", inclusion: { include: "mentioned", roles: ["chat"] } },
+    { tab: "rules", scope: "project", path: ".specwright/agent-rules/ui.md", inclusion: { include: "always", roles: ["implementer"] } },
+    { tab: "rules", scope: "global", path: ".specwright/agent-rules/solid.md", inclusion: MENTIONED }
+  ],
+  estimate: {
+    chat: { tokens: 1200, over: false },
+    implementer: { tokens: 23_456, over: true },
+    reviewer: { tokens: 3400, over: false },
+    fixer: { tokens: 1200, over: false }
+  }
+}
+
+describe("Library: Inclusion (#75)", () => {
+  const tags = (group: HTMLElement) =>
+    within(group)
+      .getAllByRole("button")
+      .map((b) => b.children[1]?.textContent ?? "")
+
+  it("shows each document's and agent rule's inclusion in short; Claude Code's rules keep their label instead", async () => {
+    renderLibrary({ inclusion: async () => INCLUSION })
+
+    const project = await screen.findByRole("region", { name: "Project" })
+    await waitFor(() =>
+      expect(tags(project)).toEqual(["When mentioned · all roles", "Always · Implementer, Reviewer", "Always · all roles", "Never"])
+    )
+    expect(tags(screen.getByRole("region", { name: "Global" }))).toEqual(["When mentioned · Chat"])
+
+    fireEvent.click(screen.getByRole("tab", { name: "Rules 9" }))
+    expect(rows(await screen.findByRole("region", { name: "Agent rules" }))).toEqual([
+      "How we build UIAlways · Implementer.specwright/agent-rules/ui.md",
+      "SOLIDGlobalWhen mentioned · all roles~/.specwright/agent-rules/solid.md"
+    ])
+    expect(rows(screen.getByRole("region", { name: "Claude Code always loads this" }))).toEqual([
+      "SpecwrightCLAUDE.md",
+      "Corepackages/core/CLAUDE.md",
+      "MineGlobal~/.claude/CLAUDE.md"
+    ])
+  })
+
+  it("shows the Inclusion control for a selected document, and saves a change at once", async () => {
+    const saved: unknown[] = []
+    let view = INCLUSION
+    renderLibrary({
+      inclusion: async () => view,
+      setInclusion: async (change) => {
+        saved.push(change)
+        view = {
+          ...view,
+          items: view.items.map((i) => (i.tab === change.tab && i.path === change.path ? { ...i, inclusion: change.inclusion } : i))
+        }
+        return undefined
+      }
+    })
+    fireEvent.click(await screen.findByRole("button", { name: /Knowledge by injection/ }))
+
+    const control = await screen.findByRole("group", { name: "Inclusion" })
+    const mode = within(control).getByRole("radiogroup", { name: "Mode" })
+    expect(within(mode).getByRole("radio", { name: "Always" })).toHaveProperty("checked", true)
+    const roles = within(control).getByRole("group", { name: "Roles" })
+    expect(
+      within(roles)
+        .getAllByRole("checkbox")
+        .map((c) => [c.parentElement?.textContent, (c as HTMLInputElement).checked])
+    ).toEqual([
+      ["Chat", false],
+      ["Implementer", true],
+      ["Reviewer", true],
+      ["Fixer", false]
+    ])
+
+    fireEvent.click(within(mode).getByRole("radio", { name: "When mentioned" }))
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Knowledge by injection/ }).textContent).toContain("When mentioned · Implementer, Reviewer")
+    )
+    fireEvent.click(within(roles).getByRole("checkbox", { name: "Chat" }))
+
+    await waitFor(() =>
+      expect(saved).toEqual([
+        {
+          project: PROJECT,
+          tab: "knowledge",
+          scope: "project",
+          path: "docs/adr/0008-knowledge-by-injection.md",
+          inclusion: { include: "mentioned", roles: ["implementer", "reviewer"] }
+        },
+        {
+          project: PROJECT,
+          tab: "knowledge",
+          scope: "project",
+          path: "docs/adr/0008-knowledge-by-injection.md",
+          inclusion: { include: "mentioned", roles: ["chat", "implementer", "reviewer"] }
+        }
+      ])
+    )
+  })
+
+  it("puts an inclusion back, saying why, when it can't be saved", async () => {
+    renderLibrary({
+      inclusion: async () => INCLUSION,
+      setInclusion: async () => {
+        throw new Error("project.yaml is not valid YAML")
+      }
+    })
+    fireEvent.click(await screen.findByRole("button", { name: /The brief/ }))
+    const control = await screen.findByRole("group", { name: "Inclusion" })
+
+    fireEvent.click(within(control).getByRole("radio", { name: "Always" }))
+
+    expect((await within(control).findByRole("alert")).textContent).toBe("Inclusion not saved, put back: project.yaml is not valid YAML")
+    expect(within(control).getByRole("radio", { name: "Never" })).toHaveProperty("checked", true)
+  })
+
+  it("shows the control for an agent rule but not for a rule Claude Code always loads", async () => {
+    renderLibrary({ inclusion: async () => INCLUSION })
+    fireEvent.click(await screen.findByRole("tab", { name: "Rules 9" }))
+
+    fireEvent.click(await screen.findByRole("button", { name: /SOLID/ }))
+    expect(await screen.findByRole("group", { name: "Inclusion" })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole("button", { name: /Core/ }))
+    const preview = await screen.findByRole("region", { name: "Preview" })
+    expect(within(preview).getByText("Claude Code always loads this")).toBeTruthy()
+    expect(screen.queryByRole("group", { name: "Inclusion" })).toBeNull()
+  })
+
+  it("shows the counts and each role's estimated Always tokens in the footer, warning about a role over 20k", async () => {
+    renderLibrary({ inclusion: async () => INCLUSION })
+
+    const footer = await screen.findByRole("region", { name: "Inclusion estimate" })
+    expect(footer.textContent).toContain("3 always · 3 when mentioned · 1 never")
+    expect(footer.textContent).toContain("Always tokens (estimated): Chat ~1,200 · Implementer ~23,456 · Reviewer ~3,400 · Fixer ~1,200")
+    expect(
+      within(footer)
+        .getAllByRole("status")
+        .map((s) => s.textContent)
+    ).toEqual(["⚠ Implementer gets about 23,456 tokens from Always items, over 20,000."])
+  })
+
+  it("shows no warning when every role is under 20k", async () => {
+    renderLibrary({
+      inclusion: async () => ({ ...INCLUSION, estimate: { ...INCLUSION.estimate, implementer: { tokens: 20_000, over: false } } })
+    })
+
+    const footer = await screen.findByRole("region", { name: "Inclusion estimate" })
+    expect(within(footer).queryByRole("status")).toBeNull()
   })
 })
