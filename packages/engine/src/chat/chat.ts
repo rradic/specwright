@@ -9,6 +9,7 @@ import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import type { AppState, SessionRecord } from "../app-state/app-state.js"
+import { takeOverTree } from "../build/takeover.js"
 import { MODELS } from "../setup/plan.js"
 import type { AgentConnection, AgentEvent, AgentTool, ChatAgent, ToolUse } from "./agent.js"
 import type { ApprovalAnswer, ArtifactDecision, Chip, PermissionMode, SessionBlock, SessionEvent } from "./blocks.js"
@@ -73,6 +74,19 @@ export type ChatUpdate =
   /** The agent wrote an artifact's file (#61), its first edit in the turn or a later one. */
   | { readonly kind: "artifact"; readonly session: string; readonly id: string; readonly path: string }
 
+/** A take-over's session (#64): its ticket, and its first message, the engine's context attached under `label`. */
+export interface TakeOverRequest {
+  readonly project: string
+  readonly ticket: number
+  readonly label: string
+  readonly context: string
+  readonly text: string
+}
+
+/** What a take-over session asks its agent on "Hand back". */
+export const COMMIT_REQUEST =
+  "Propose a commit message for the changes in this worktree: a subject line and, if needed, a body. Reply with the message only; don't commit."
+
 export interface NewSessionRequest {
   readonly project: string | null
   readonly model?: string
@@ -81,6 +95,21 @@ export interface NewSessionRequest {
 
 export interface Chat {
   create(request: NewSessionRequest): SessionRecord
+  /**
+   * Opens a take-over session (#64): recorded on the ticket, run in the project's take-over
+   * worktree, its first message sent with the take-over's context attached.
+   */
+  startTakeOver(request: TakeOverRequest): SessionRecord
+  /**
+   * "Hand back" (#64): asks the take-over session's agent for a commit message in a turn of its
+   * own, and resolves with its answer (empty when the turn ends without one). Fails while a turn is on.
+   */
+  proposeCommitMessage(session: string): Promise<string>
+  /**
+   * Ends a take-over once its worktree is handed back or discarded: the session leaves its ticket
+   * and goes on at the project root, its transcript copied there. Fails while a turn is on.
+   */
+  endTakeOver(session: string): Promise<SessionRecord>
   session(id: string): SessionRecord | undefined
   /** A project's sessions (`null`: those without one), most recently updated first. */
   sessions(project: string | null): readonly SessionRecord[]
@@ -191,6 +220,8 @@ interface Live {
   pending: Map<string, { reply: (answer: "allow" | "deny") => void; rule: string }>
   /** The rules allowed for this session, read from its stored blocks on first use. */
   rules?: Set<string>
+  /** The commit message asked for on "Hand back": the turn's texts, answered when it ends. */
+  proposing?: { texts: string[]; resolve: (message: string) => void }
 }
 
 const readOrNull = async (path: string): Promise<string | null> => {
@@ -346,6 +377,7 @@ export function createChat({
   const connect = (session: SessionRecord, l: Live): AgentConnection => {
     if (l.connection) return l.connection
     let cwd = session.project
+    if (cwd !== null && session.takeoverTicket !== undefined) cwd = takeOverTree(cwd, session.takeoverTicket)
     if (cwd === null) {
       cwd = scratchOf(session.id)
       mkdirSync(cwd, { recursive: true })
@@ -410,6 +442,7 @@ export function createChat({
         return
       case "block":
         append(id, event.block)
+        if (event.block.kind === "text") l.proposing?.texts.push(event.block.text)
         return
       case "turn-end": {
         if (event.reason !== "done") {
@@ -426,6 +459,16 @@ export function createChat({
           delete l.connection
         }
         for (const call of [...l.pending.keys()]) answer(id, l, call, "cancelled")
+        if (l.proposing) {
+          const said = event.reason === "done" ? (l.proposing.texts.at(-1) ?? "") : ""
+          l.proposing.resolve(
+            said
+              .trim()
+              .replace(/^```\w*\n?|\n?```$/g, "")
+              .trim()
+          )
+          delete l.proposing
+        }
         l.working = false
         l.cards.clear()
         l.snapshots.clear()
@@ -489,12 +532,49 @@ export function createChat({
     return found
   }
 
+  const create = ({ project, model = defaultModel(), permissionMode = "default" }: NewSessionRequest) => {
+    knownModel(model)
+    const session = state.createSession({ id: newId(), project, title: "", permissionMode, created: stamp(), model })
+    publish({ kind: "session", session })
+    return session
+  }
+  /** A take-over session, its agent not in a turn: what "Hand back" and "Discard" act on. */
+  const idleTakeOver = (id: string) => {
+    const session = record(id)
+    if (session.project === null || session.takeoverTicket === undefined) throw new Error("The session is not a take-over.")
+    const l = live.get(id)
+    if (l?.working || (l?.queued.length ?? 0) > 0 || sends.has(id)) throw new Error("The session is in a turn; wait for it to end.")
+    return { session, project: session.project, ticket: session.takeoverTicket }
+  }
+
   return {
-    create: ({ project, model = defaultModel(), permissionMode = "default" }) => {
-      knownModel(model)
-      const session = state.createSession({ id: newId(), project, title: "", permissionMode, created: stamp(), model })
-      publish({ kind: "session", session })
-      return session
+    create,
+    startTakeOver: ({ project, ticket, label, context, text }) => {
+      const { id } = create({ project })
+      update(id, { takeoverTicket: ticket })
+      startTurn(id, { text, attachments: [{ chip: { kind: "ticket", number: ticket }, label, content: context }] })
+      return record(id)
+    },
+    proposeCommitMessage: (id) => {
+      try {
+        idleTakeOver(id)
+      } catch (e) {
+        return Promise.reject(e)
+      }
+      return new Promise((resolve) => {
+        liveOf(id).proposing = { texts: [], resolve }
+        startTurn(id, { text: COMMIT_REQUEST, attachments: [] })
+      })
+    },
+    endTakeOver: async (id) => {
+      const { session, project, ticket } = idleTakeOver(id)
+      // Without the transcript, the next message starts the agent afresh at the project root; the take-over still ends.
+      if (session.sdkSessionId !== undefined) {
+        await agent.moveTranscript(session.sdkSessionId, takeOverTree(project, ticket), project).catch(() => undefined)
+      }
+      live.get(id)?.connection?.close()
+      live.delete(id)
+      return update(id, { takeoverTicket: null })
     },
     session: (id) => state.session(id),
     sessions: (project) => state.sessions(project),

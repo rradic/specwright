@@ -103,6 +103,8 @@ function frontierText(reason: NonNullable<RoundPlan["waiting"]>[number]["reasons
       return t("build.plan.waiting.owned", { owner: reason.owner })
     case "blocked":
       return t("build.plan.waiting.blocked", { blockers: reason.blockers.map((n) => `#${n}`).join(", ") })
+    case "taken-over":
+      return t("build.plan.waiting.takenOver")
   }
 }
 

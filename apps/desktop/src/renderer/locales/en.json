@@ -451,6 +451,7 @@
   "build.plan.waiting.notReady": "Not ready for an agent",
   "build.plan.waiting.owned": "Owned by {owner}",
   "build.plan.waiting.blocked": "Blocked by {blockers}",
+  "build.plan.waiting.takenOver": "Taken over in a session",
   "build.plan.wait.limit": "Parallel limit reached",
   "build.plan.wait.runsAlone": "Runs alone",
   "build.plan.wait.afterAlone": "#{ticket} runs alone",
