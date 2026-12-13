@@ -15,9 +15,32 @@ export interface Channel<Payload, Result> {
 
 const channel = <Payload = undefined, Result = undefined>(): Channel<Payload, Result> => ({})
 
+/** A project's source as the picker shows it; `unset` until it has a `.specwright/project.yaml`. */
+export type ProjectSource = "local" | "github" | "unset"
+
+export interface ProjectSummary {
+  /** The project's folder, absolute. */
+  readonly path: string
+  readonly name: string
+  readonly source: ProjectSource
+}
+
+export interface RecentProject extends ProjectSummary {
+  /** When it was last opened, ISO 8601. */
+  readonly lastOpened: string
+}
+
 export const channels = {
   /** The running app's version, as packaged. */
-  appVersion: channel<undefined, string>()
+  appVersion: channel<undefined, string>(),
+  /** Recent projects, most recently opened first. */
+  recentProjects: channel<undefined, readonly RecentProject[]>(),
+  /** Opens the project at a folder in its own window, or focuses its window if it is already open. */
+  openProject: channel<string, undefined>(),
+  /** Asks for a folder and opens it as `openProject` does; does nothing when the dialog is cancelled. */
+  openFolder: channel<undefined, undefined>(),
+  /** The name, path and source of the project at a folder. */
+  projectInfo: channel<string, ProjectSummary>()
 }
 
 export type Channels = typeof channels

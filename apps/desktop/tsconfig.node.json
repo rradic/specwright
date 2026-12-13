@@ -4,7 +4,8 @@
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "types": ["node"],
-    "noEmit": true
+    "noEmit": true,
+    "customConditions": ["@specwright/source"]
   },
   "include": ["electron.vite.config.ts", "src/main", "src/preload", "src/shared", "src/*.test.ts"]
 }

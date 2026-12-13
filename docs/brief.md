@@ -193,7 +193,7 @@ Touches are checked when tickets are written or edited, as warnings, never block
 | Git        | `simple-git` + worktrees                                                                                                                                               |
 | GitHub     | REST, called directly, ETag caching                                                                                                                                    |
 | Secrets    | OS keychain via Electron `safeStorage`                                                                                                                                 |
-| App state  | SQLite in `~/.specwright/` (sessions, cache, run index)                                                                                                                |
+| App state  | SQLite through `node:sqlite` in `~/.specwright/app.db`, forward-only migrations (recent projects, windows; later sessions, cache, run index)                         | |
 | i18n       | per-locale JSON, typed keys                                                                                                                                            |
 
 ## 10. Delivery

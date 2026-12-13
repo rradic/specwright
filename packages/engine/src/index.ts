@@ -2,6 +2,17 @@
 export const PACKAGE = "@specwright/engine"
 
 export {
+  APP_DB,
+  type AppState,
+  type Bounds,
+  describeProject,
+  openAppState,
+  type ProjectSource,
+  type ProjectSummary,
+  type RecentProject,
+  type WindowRecord
+} from "./app-state/app-state.js"
+export {
   type Credentials,
   createEngine,
   type Engine,
