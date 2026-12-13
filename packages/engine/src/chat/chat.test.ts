@@ -1092,3 +1092,53 @@ describe("knowledge in chat sessions (#77)", () => {
     ])
   })
 })
+
+describe("skills in chat sessions (#78)", () => {
+  const withSkills = () => {
+    const agent = fakeChatAgent()
+    const asked: (readonly string[])[] = []
+    let ids = 0
+    const chat = createChat({
+      agent,
+      state,
+      scratch: join(dir, "scratch"),
+      now: () => at,
+      newId: () => `s-${++ids}`,
+      skills: async (_project, roles) => {
+        asked.push(roles)
+        return roles.includes("implementer") ? ["grill-with-docs", "tdd"] : ["grill-with-docs"]
+      }
+    })
+    return { agent, chat, asked }
+  }
+
+  it("passes the skills included for chat as a project session's allowlist", async () => {
+    const { agent, chat, asked } = withSkills()
+    const session = chat.create({ project: "/repos/app" })
+
+    await chat.send(session.id, "Hello")
+
+    expect(asked).toEqual([["chat"]])
+    expect(agent.last().options.skills).toEqual(["grill-with-docs"])
+    expect(agent.last().sent).toEqual(["Hello"])
+  })
+
+  it("gives a take-over session the skills included for the implementer as well", async () => {
+    const { agent, chat } = withSkills()
+    chat.startTakeOver({ project: "/repos/app", ticket: 7, label: "Take-over of #7", context: "…", text: "Go on." })
+
+    await vi.waitFor(() => expect(agent.connections).toHaveLength(1))
+
+    expect(agent.last().options.skills).toEqual(["grill-with-docs", "tdd"])
+  })
+
+  it("leaves a session without a project the agent's own skills", async () => {
+    const { agent, chat, asked } = withSkills()
+    const session = chat.create({ project: null })
+
+    await chat.send(session.id, "Hello")
+
+    expect(asked).toEqual([])
+    expect(agent.last().options.skills).toBeUndefined()
+  })
+})

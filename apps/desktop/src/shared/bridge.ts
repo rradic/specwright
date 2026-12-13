@@ -601,6 +601,13 @@ export interface IncludedItem extends InclusionItem {
   readonly content: string
 }
 
+/** A skill's inclusion as the Skills tab lists it (the engine's `SkillInclusionEntry`, #78): a switch (`never` is off) and roles. */
+export interface SkillInclusionEntry {
+  readonly scope: SkillScope
+  readonly path: string
+  readonly inclusion: Inclusion
+}
+
 /** Every document's and agent rule's inclusion and each role's Always tokens (the engine's `InclusionView`, #75). */
 export interface InclusionView {
   readonly items: readonly InclusionEntry[]
@@ -1031,6 +1038,13 @@ export const channels = {
       readonly path: string
       readonly inclusion: Inclusion
     },
+    undefined
+  >(),
+  /** Every skill's inclusion, the default where none is set (#78). */
+  skillInclusion: channel<string, readonly SkillInclusionEntry[]>(),
+  /** Includes a skill or not, and for which roles, in `local.yaml` (#78); the skill is never changed. */
+  setSkillInclusion: channel<
+    { readonly project: string; readonly scope: SkillScope; readonly path: string; readonly inclusion: Inclusion },
     undefined
   >(),
   /** Saves an edited doc or rule to the working tree, refused with theirs when it changed since `hash` (#73). */

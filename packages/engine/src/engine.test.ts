@@ -1948,3 +1948,32 @@ describe("knowledge in build prompts (#76, ADR 0008)", () => {
     expect(promptOf(h, "implementer").split("We store runs in SQLite.")).toHaveLength(2)
   })
 })
+
+describe("skills in build sandboxes (#78)", () => {
+  test("a global skill included for the implementer is made available to the implementer's sandbox and not to the reviewer's", async () => {
+    const root = await project({}, GATES)
+    const home = await mkdtemp(join(tmpdir(), "specwright-home-"))
+    await mkdir(join(home, ".claude/skills/tdd"), { recursive: true })
+    await writeFile(join(home, ".claude/skills/tdd/SKILL.md"), "---\nname: tdd\n---\nTest first.\n")
+    await writeFile(join(root, ".specwright/local.yaml"), "skills:\n  global:\n    tdd: { include: always, roles: [chat, implementer] }\n")
+    const h = await host(root, {}, { home })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    await h.finished
+
+    const skillsOf = (role: string) => h.sandbox.calls.filter((c) => c.role === role).map((c) => c.skills)
+    expect(skillsOf("implementer")).toEqual([[{ host: join(home, ".claude/skills/tdd"), path: ".claude/skills/tdd" }]])
+    expect(skillsOf("reviewer")).toEqual([[]])
+  })
+
+  test("a global skill left at its default reaches no build role", async () => {
+    const root = await project({}, GATES)
+    const home = await mkdtemp(join(tmpdir(), "specwright-home-"))
+    await mkdir(join(home, ".claude/skills/tdd"), { recursive: true })
+    await writeFile(join(home, ".claude/skills/tdd/SKILL.md"), "---\nname: tdd\n---\nTest first.\n")
+    const h = await host(root, {}, { home })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    await h.finished
+
+    expect(h.sandbox.calls.map((c) => c.skills)).toEqual(h.sandbox.calls.map(() => []))
+  })
+})

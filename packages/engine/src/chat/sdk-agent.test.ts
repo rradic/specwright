@@ -100,6 +100,20 @@ describe("sdkChatAgent (#57)", () => {
     })
   })
 
+  it("gives the SDK the session's skill allowlist as its skills option, and none when the session has none (#78)", async () => {
+    const { run, calls } = fakeQuery(() => [sdk({ type: "result", subtype: "success", is_error: false, result: "ok" })])
+    const agent = sdkChatAgent(run)
+    const listed = agent.open({ cwd: "/r", permissionMode: "default", settingSources: ["project"], skills: ["grill-with-docs"] }, () => {})
+    const unlisted = agent.open({ cwd: "/r", permissionMode: "default", settingSources: ["project"] }, () => {})
+
+    listed.send("Hi")
+    unlisted.send("Hi")
+    await settle()
+
+    expect(calls[0]?.options).toMatchObject({ skills: ["grill-with-docs"] })
+    expect(calls[1]?.options).not.toHaveProperty("skills")
+  })
+
   it("ends an interrupted turn as interrupted, and a failed one as an error with the SDK's reasons", async () => {
     const { run } = fakeQuery((text) =>
       text === "fail" ? [sdk({ type: "result", subtype: "error_max_turns", is_error: true, errors: ["Reached the turn limit"] })] : []

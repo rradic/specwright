@@ -11,10 +11,20 @@
 import { access, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { type AgentProvider, type AgentStreamEvent, claudeCode, type RunOptions, type RunResult, run } from "@ai-hero/sandcastle"
+import {
+  type AgentProvider,
+  type AgentStreamEvent,
+  claudeCode,
+  type MountConfig,
+  type RunOptions,
+  type RunResult,
+  run,
+  type SandboxProvider
+} from "@ai-hero/sandcastle"
 import { docker } from "@ai-hero/sandcastle/sandboxes/docker"
 import { podman } from "@ai-hero/sandcastle/sandboxes/podman"
 import { claudeCredentialLabel } from "../app-state/credential-label.js"
+import type { SkillMount } from "../library/skill-inclusion.js"
 import type { AgentOutput, Sandbox } from "./sandbox.js"
 
 /** Sandcastle's `run`, a port so tests can check the options the engine hands it. */
@@ -29,7 +39,19 @@ export interface SandcastleSandboxOptions {
    * inside one can be quiet for minutes; sandcastle's default is 10 minutes.
    */
   readonly idleTimeoutSeconds?: number
+  /** Makes the container provider: sandcastle's `docker` or `podman` by default; a port so tests can check its mounts. */
+  readonly provider?: (runtime: "docker" | "podman", options: ProviderOptions) => SandboxProvider
 }
+
+/** What the engine gives a container provider: its image, its environment, and the skills mounted read-only (#78). */
+export interface ProviderOptions {
+  readonly imageName: string
+  readonly env: Record<string, string>
+  readonly mounts: readonly MountConfig[]
+}
+
+const defaultProvider = (runtime: "docker" | "podman", options: ProviderOptions): SandboxProvider =>
+  (runtime === "podman" ? podman : docker)(options)
 
 const claudeEnv = (credential: string): Record<string, string> =>
   claudeCredentialLabel(credential) === "apiKey" ? { ANTHROPIC_API_KEY: credential } : { CLAUDE_CODE_OAUTH_TOKEN: credential }
@@ -98,7 +120,21 @@ export function sandcastleSandbox(options: SandcastleSandboxOptions): Sandbox {
   const idleTimeoutSeconds = options.idleTimeoutSeconds ?? 30 * 60
   return {
     async open({ worktree, image, env, claude }) {
-      const provider = (options.runtime === "podman" ? podman : docker)({ imageName: image, env: { ...env, ...claudeEnv(claude) } })
+      const makeProvider = options.provider ?? defaultProvider
+      const providerEnv = { ...env, ...claudeEnv(claude) }
+      const provider = makeProvider(options.runtime, { imageName: image, env: providerEnv, mounts: [] })
+      /**
+       * An agent's container with the user's skills it is given (#78) bind-mounted read-only under
+       * its home (`~` is the container's): each turn is its own container, so a role gets only its own.
+       */
+      const providerFor = (skills: readonly SkillMount[]) =>
+        skills.length === 0
+          ? provider
+          : makeProvider(options.runtime, {
+              imageName: image,
+              env: providerEnv,
+              mounts: skills.map((s) => ({ hostPath: s.host, sandboxPath: `~/${s.path}`, readonly: true }))
+            })
       // Sandcastle insists on a log file; the engine keeps its own logs, so these are scratch.
       const logs = await mkdtemp(join(tmpdir(), "specwright-sandcastle-"))
       let turn = 0
@@ -113,7 +149,7 @@ export function sandcastleSandbox(options: SandcastleSandboxOptions): Sandbox {
           logging: { type: "file", path: join(logs, `${++turn}-${name}.log`), onAgentStreamEvent: onEvent }
         }) as const
       return {
-        async agent({ role, agent, prompt, signals, onOutput, resume, signal }) {
+        async agent({ role, agent, prompt, signals, onOutput, resume, signal, skills = [] }) {
           if (agent.agent !== "claude-code")
             throw new Error(`The sandbox runs claude-code agents only, not ${agent.agent} (agents.${role}).`)
           await refuseSandcastleEnv(worktree)
@@ -125,6 +161,7 @@ export function sandcastleSandbox(options: SandcastleSandboxOptions): Sandbox {
               },
               signal
             ),
+            sandbox: providerFor(skills),
             agent: claudeCode(agent.model),
             prompt,
             completionSignal: [...signals],

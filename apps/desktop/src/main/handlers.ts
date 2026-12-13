@@ -17,6 +17,7 @@ import {
   type ImageBuilt,
   type IncludedItem,
   type Inclusion,
+  type InclusionRole,
   type InclusionTab,
   type InclusionView,
   type ItemView,
@@ -57,6 +58,7 @@ import {
   type SettingsResult,
   type ShellOutput,
   type ShellView,
+  type SkillInclusionEntry,
   type SkillItem,
   type SkillScope,
   type SlashCommand,
@@ -105,6 +107,10 @@ export interface ProjectEngine {
   setInclusion(tab: InclusionTab, scope: LibraryScope, path: string, inclusion: Inclusion): Promise<void>
   /** Every document and agent rule with its inclusion and content (the engine's `includedItems`), for chat sessions (#77). */
   includedItems(): Promise<readonly IncludedItem[]>
+  skillInclusion(): Promise<readonly SkillInclusionEntry[]>
+  setSkillInclusion(scope: SkillScope, path: string, inclusion: Inclusion): Promise<void>
+  /** The names of the skills included for any of `roles` (the engine's `skillAllowlist`), a chat session's allowlist (#78). */
+  skillAllowlist(roles: readonly InclusionRole[]): Promise<readonly string[]>
   saveDocument(tab: EditableTab, scope: RuleScope, path: string, content: string, hash: string): Promise<SaveItemResult>
   createDocument(scope: LibraryScope, kind: NewKind, name: string): Promise<DocumentRef>
   deleteDocument(tab: EditableTab, scope: RuleScope, path: string): Promise<void>
@@ -521,6 +527,11 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     inclusion: (project) => deps.engines.get(project).inclusion(),
     async setInclusion({ project, tab, scope, path, inclusion }) {
       await deps.engines.get(project).setInclusion(tab, scope, path, inclusion)
+      return undefined
+    },
+    skillInclusion: (project) => deps.engines.get(project).skillInclusion(),
+    async setSkillInclusion({ project, scope, path, inclusion }) {
+      await deps.engines.get(project).setSkillInclusion(scope, path, inclusion)
       return undefined
     },
     saveDocument: ({ project, tab, scope, path, content, hash }) => deps.engines.get(project).saveDocument(tab, scope, path, content, hash),

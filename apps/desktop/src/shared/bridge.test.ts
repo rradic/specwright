@@ -124,6 +124,9 @@ function fakeEngine(calls: string[] = []) {
     inclusion: async () => ({ items: [], estimate: ESTIMATE }),
     setInclusion: async () => {},
     includedItems: async () => [],
+    skillInclusion: async () => [],
+    setSkillInclusion: async () => {},
+    skillAllowlist: async () => [],
     saveDocument: async () => ({ ok: true as const, hash: "" }),
     createDocument: async () => ({ tab: "knowledge" as const, scope: "project" as const, path: "docs/x.md" }),
     deleteDocument: async () => {}
@@ -411,6 +414,8 @@ describe("the typed bridge", () => {
       "specwright:skillDocument",
       "specwright:inclusion",
       "specwright:setInclusion",
+      "specwright:skillInclusion",
+      "specwright:setSkillInclusion",
       "specwright:saveDocument",
       "specwright:createDocument",
       "specwright:deleteDocument",

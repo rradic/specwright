@@ -4,6 +4,7 @@ import {
   type EditableTab,
   ENGINE_EXITED,
   type Inclusion,
+  type InclusionRole,
   type InclusionTab,
   type LibraryScope,
   type NewKind,
@@ -134,6 +135,9 @@ export function createProjectEngines(
         engine.setInclusion(tab, scope, path, inclusion)
       ),
       includedItems: watch(() => engine.includedItems()),
+      skillInclusion: watch(() => engine.skillInclusion()),
+      setSkillInclusion: watch((scope: SkillScope, path: string, inclusion: Inclusion) => engine.setSkillInclusion(scope, path, inclusion)),
+      skillAllowlist: watch((roles: readonly InclusionRole[]) => engine.skillAllowlist(roles)),
       saveDocument: watch((tab: EditableTab, scope: RuleScope, path: string, content: string, hash: string) =>
         engine.saveDocument(tab, scope, path, content, hash)
       ),
@@ -243,6 +247,9 @@ function exitedEngine(code: number): EngineProcess["engine"] {
     inclusion: fail,
     setInclusion: fail,
     includedItems: fail,
+    skillInclusion: fail,
+    setSkillInclusion: fail,
+    skillAllowlist: fail,
     saveDocument: fail,
     createDocument: fail,
     deleteDocument: fail,

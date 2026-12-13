@@ -25,19 +25,90 @@ export const tokenCount = (tokens: number) => tokens.toLocaleString("en")
 export const overMessage = (role: InclusionRole, tokens: number) =>
   t("library.inclusion.over", { role: t(roleLabel[role]), tokens: tokenCount(tokens), limit: tokenCount(TOKEN_WARNING) })
 
+/** Roles in short: "all roles" when every one, else each in order. */
+const rolesSummary = (roles: readonly InclusionRole[]) =>
+  roles.length === INCLUSION_ROLES.length
+    ? t("library.inclusion.allRoles")
+    : roles.length === 0
+      ? t("library.inclusion.noRole")
+      : INCLUSION_ROLES.filter((r) => roles.includes(r))
+          .map((r) => t(roleLabel[r]))
+          .join(", ")
+
 /** An item's inclusion in short, for its list row: the mode and its roles ("all roles" when it goes to every one). */
 export function inclusionSummary({ include, roles }: Inclusion): string {
   const mode = t(modeLabel[include])
   if (include === "never") return mode
-  const who =
-    roles.length === INCLUSION_ROLES.length
-      ? t("library.inclusion.allRoles")
-      : roles.length === 0
-        ? t("library.inclusion.noRole")
-        : INCLUSION_ROLES.filter((r) => roles.includes(r))
-            .map((r) => t(roleLabel[r]))
-            .join(", ")
-  return t("library.inclusion.summary", { mode, roles: who })
+  return t("library.inclusion.summary", { mode, roles: rolesSummary(roles) })
+}
+
+/** A skill's inclusion in short (#78): a skill is a switch, so "Included" with its roles, or "Not included". */
+export const skillSummary = ({ include, roles }: Inclusion): string =>
+  include === "never" ? t("library.skills.excluded") : t("library.skills.included", { roles: rolesSummary(roles) })
+
+/** Role checkboxes, each change sent at once with the roles in their usual order. */
+function RoleChoices({
+  inclusion,
+  onChange,
+  disabled = false
+}: {
+  inclusion: Inclusion
+  onChange: (inclusion: Inclusion) => void
+  disabled?: boolean
+}) {
+  const toggle = (role: InclusionRole) => {
+    const roles = inclusion.roles.includes(role) ? inclusion.roles.filter((r) => r !== role) : [...inclusion.roles, role]
+    onChange({ ...inclusion, roles: INCLUSION_ROLES.filter((r) => roles.includes(r)) })
+  }
+  return (
+    <fieldset aria-label={t("library.inclusion.roles")} style={{ ...row, border: 0, margin: 0, padding: 0 }}>
+      {INCLUSION_ROLES.map((role) => (
+        <label key={role} style={{ ...choice, ...(disabled ? { color: colors.textMuted, cursor: "default" } : {}) }}>
+          <input type="checkbox" checked={inclusion.roles.includes(role)} disabled={disabled} onChange={() => toggle(role)} />
+          {t(roleLabel[role])}
+        </label>
+      ))}
+    </fieldset>
+  )
+}
+
+/** Why the last change didn't save, if it didn't. */
+const NotSaved = ({ error }: { error: string | undefined }) =>
+  error === undefined ? null : (
+    <p role="alert" style={note}>
+      {t("library.inclusion.notSaved", { reason: error })}
+    </p>
+  )
+
+/**
+ * A skill's Inclusion control (#78): a switch, included in this project or not, and the roles it
+ * goes to, greyed while it is off. Each change is sent at once; the skill itself is never changed.
+ */
+export function SkillInclusionControl({
+  inclusion,
+  onChange,
+  error,
+  fromRepo = false
+}: {
+  inclusion: Inclusion
+  onChange: (inclusion: Inclusion) => void
+  error?: string | undefined
+  /** A project skill: build workers get it through the repo whatever is set here. */
+  fromRepo?: boolean
+}) {
+  const on = inclusion.include !== "never"
+  return (
+    <fieldset aria-label={t("library.inclusion")} style={box}>
+      <legend style={groupHeading}>{t("library.inclusion")}</legend>
+      <label style={choice}>
+        <input type="checkbox" checked={on} onChange={() => onChange({ ...inclusion, include: on ? "never" : "always" })} />
+        {t("library.skills.include")}
+      </label>
+      <RoleChoices inclusion={inclusion} onChange={onChange} disabled={!on} />
+      {fromRepo ? <p style={note}>{t("library.skills.fromRepo")}</p> : null}
+      <NotSaved error={error} />
+    </fieldset>
+  )
 }
 
 /**
@@ -53,10 +124,6 @@ export function InclusionControl({
   onChange: (inclusion: Inclusion) => void
   error?: string | undefined
 }) {
-  const toggle = (role: InclusionRole) => {
-    const roles = inclusion.roles.includes(role) ? inclusion.roles.filter((r) => r !== role) : [...inclusion.roles, role]
-    onChange({ ...inclusion, roles: INCLUSION_ROLES.filter((r) => roles.includes(r)) })
-  }
   return (
     <fieldset aria-label={t("library.inclusion")} style={box}>
       <legend style={groupHeading}>{t("library.inclusion")}</legend>
@@ -73,19 +140,8 @@ export function InclusionControl({
           </label>
         ))}
       </div>
-      <fieldset aria-label={t("library.inclusion.roles")} style={{ ...row, border: 0, margin: 0, padding: 0 }}>
-        {INCLUSION_ROLES.map((role) => (
-          <label key={role} style={choice}>
-            <input type="checkbox" checked={inclusion.roles.includes(role)} onChange={() => toggle(role)} />
-            {t(roleLabel[role])}
-          </label>
-        ))}
-      </fieldset>
-      {error === undefined ? null : (
-        <p role="alert" style={note}>
-          {t("library.inclusion.notSaved", { reason: error })}
-        </p>
-      )}
+      <RoleChoices inclusion={inclusion} onChange={onChange} />
+      <NotSaved error={error} />
     </fieldset>
   )
 }

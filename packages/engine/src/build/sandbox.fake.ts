@@ -5,6 +5,7 @@
  */
 import { spawn } from "node:child_process"
 import type { AgentRole } from "../config.js"
+import type { SkillMount } from "../library/skill-inclusion.js"
 import type { ExecResult, OpenSandbox, Sandbox } from "./sandbox.js"
 
 /** One scripted agent turn: it may run commands in the worktree and stream output; it returns its final words. */
@@ -61,6 +62,8 @@ export interface FakeAgentCall {
   readonly role: AgentRole
   readonly prompt: string
   readonly resume: string | undefined
+  /** The user's skills the call was given (#78). */
+  readonly skills: readonly SkillMount[]
 }
 
 export interface FakeSandbox extends Sandbox {
@@ -81,10 +84,10 @@ export function fakeSandbox(agents: Partial<Record<AgentRole, FakeAgent>>): Fake
       opened.push(options)
       return {
         exec: (command, onOutput, signal) => run(command, options, onOutput, signal),
-        async agent({ role, prompt, signals, onOutput, resume, signal }) {
+        async agent({ role, prompt, signals, onOutput, resume, signal, skills = [] }) {
           const script = agents[role]
           if (!script) throw new Error(`The fake sandbox has no ${role} agent.`)
-          calls.push({ role, prompt, resume })
+          calls.push({ role, prompt, resume, skills })
           const kill = signal ?? new AbortController().signal
           const session = resume ?? `fake-session-${++sessions}`
           const turn = script({

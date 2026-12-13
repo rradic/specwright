@@ -30,6 +30,11 @@ export interface AgentOptions {
   readonly settingSources: readonly SettingSource[]
   /** Added after the agent's own system prompt (#77): the Library's Always items for the session's roles. */
   readonly appendSystemPrompt?: string
+  /**
+   * The skills the agent may call (#78), the SDK's `skills` allowlist: the Library's skills included
+   * for the session's roles. Absent: the agent's own default, every skill it finds.
+   */
+  readonly skills?: readonly string[]
   /** Called around each tool the agent runs (#61): the chat snapshots a file before its first edit in a turn. */
   readonly tools?: ToolHooks
   /**

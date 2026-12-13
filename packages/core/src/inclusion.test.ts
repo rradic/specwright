@@ -1,5 +1,14 @@
 import { describe, expect, test } from "vitest"
-import { DEFAULT_INCLUSION, estimateTokens, type InclusionItem, resolveInclusion, TOKEN_WARNING } from "./index.js"
+import {
+  DEFAULT_INCLUSION,
+  defaultSkillInclusion,
+  estimateTokens,
+  type InclusionItem,
+  type InclusionRole,
+  resolveInclusion,
+  skillIncluded,
+  TOKEN_WARNING
+} from "./index.js"
 
 const item = (over: Partial<InclusionItem> & Pick<InclusionItem, "path" | "title">): InclusionItem => ({
   scope: "project",
@@ -112,5 +121,33 @@ describe("estimateTokens", () => {
     expect(TOKEN_WARNING).toBe(20_000)
     expect(estimateTokens([sized(80_000, { include: "always", roles: ["chat"] })]).chat).toEqual({ tokens: 20_000, over: false })
     expect(estimateTokens([sized(80_004, { include: "always", roles: ["chat"] })]).chat).toEqual({ tokens: 20_001, over: true })
+  })
+})
+
+describe("skill inclusion (#78)", () => {
+  test("a project skill is on for chat and every build role by default", () => {
+    const set = defaultSkillInclusion("project")
+    expect(["chat", "implementer", "reviewer", "fixer"].filter((r) => skillIncluded(set, r as InclusionRole))).toEqual([
+      "chat",
+      "implementer",
+      "reviewer",
+      "fixer"
+    ])
+  })
+
+  test("a global or plugin skill is on for chat and off for the build roles by default", () => {
+    for (const scope of ["global", "plugin"] as const) {
+      const set = defaultSkillInclusion(scope)
+      expect(skillIncluded(set, "chat")).toBe(true)
+      expect(skillIncluded(set, "implementer")).toBe(false)
+      expect(skillIncluded(set, "reviewer")).toBe(false)
+      expect(skillIncluded(set, "fixer")).toBe(false)
+    }
+  })
+
+  test("a skill switched off reaches no role, whatever roles it keeps", () => {
+    expect(skillIncluded({ include: "never", roles: ["chat", "implementer"] }, "chat")).toBe(false)
+    expect(skillIncluded({ include: "always", roles: ["implementer"] }, "implementer")).toBe(true)
+    expect(skillIncluded({ include: "always", roles: ["implementer"] }, "chat")).toBe(false)
   })
 })

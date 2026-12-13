@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query"
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
-import type { InclusionView, KnowledgeDocument, KnowledgeList, RuleItem, SkillItem } from "../../shared/bridge"
+import type { InclusionView, KnowledgeDocument, KnowledgeList, RuleItem, SkillInclusionEntry, SkillItem } from "../../shared/bridge"
 import { BridgeProvider } from "../bridge/BridgeProvider"
 import { createFakeBridge, type FakeBridgeImpl } from "../bridge/fakeBridge"
 import { Chat } from "../chat/Chat"
@@ -532,6 +532,111 @@ describe("Library: Inclusion (#75)", () => {
 
     const footer = await screen.findByRole("region", { name: "Inclusion estimate" })
     expect(within(footer).queryByRole("status")).toBeNull()
+  })
+})
+
+describe("Library: skill inclusion (#78)", () => {
+  const ALL = ["chat", "implementer", "reviewer", "fixer"] as const
+  /** The engine's defaults: the project's on for every role, the user's and plugins' on for chat only. */
+  const DEFAULTS: SkillInclusionEntry[] = [
+    { scope: "project", path: ".claude/skills/grill-with-docs/SKILL.md", inclusion: { include: "always", roles: ALL } },
+    { scope: "project", path: ".claude/commands/to-tickets.md", inclusion: { include: "always", roles: ALL } },
+    { scope: "global", path: ".claude/skills/tdd/SKILL.md", inclusion: { include: "always", roles: ["chat"] } },
+    { scope: "plugin", path: ".claude/plugins/review-kit/skills/deep-review/SKILL.md", inclusion: { include: "always", roles: ["chat"] } }
+  ]
+  const tags = (group: HTMLElement) =>
+    within(group)
+      .getAllByRole("button")
+      .map((b) => b.children[1]?.textContent ?? "")
+  const openSkills = async () => fireEvent.click(await screen.findByRole("tab", { name: "Skills 4" }))
+  const roleStates = (control: HTMLElement) =>
+    within(within(control).getByRole("group", { name: "Roles" }))
+      .getAllByRole("checkbox")
+      .map((c) => [c.parentElement?.textContent, (c as HTMLInputElement).checked, (c as HTMLInputElement).disabled])
+
+  it("shows each skill's inclusion in its row, the defaults when nothing is set", async () => {
+    renderLibrary({ skillInclusion: async () => DEFAULTS })
+    await openSkills()
+
+    const project = await screen.findByRole("region", { name: "Project" })
+    await waitFor(() => expect(tags(project)).toEqual(["Included · all roles", "CommandIncluded · all roles"]))
+    expect(tags(screen.getByRole("region", { name: "Global" }))).toEqual(["Included · Chat"])
+    expect(tags(screen.getByRole("region", { name: "Plugins" }))).toEqual(["Read-onlyIncluded · Chat"])
+  })
+
+  it("shows a selected global skill switched on for chat and off for the build roles by default", async () => {
+    renderLibrary({ skillInclusion: async () => DEFAULTS })
+    await openSkills()
+    fireEvent.click(await screen.findByRole("button", { name: /\/tdd/ }))
+
+    const control = await screen.findByRole("group", { name: "Inclusion" })
+    expect(within(control).getByRole("checkbox", { name: "Include in this project" })).toHaveProperty("checked", true)
+    expect(roleStates(control)).toEqual([
+      ["Chat", true, false],
+      ["Implementer", false, false],
+      ["Reviewer", false, false],
+      ["Fixer", false, false]
+    ])
+    expect(within(control).queryByRole("radiogroup")).toBeNull()
+  })
+
+  it("saves the switch and the roles at once; a skill switched off keeps its roles, greyed", async () => {
+    const saved: unknown[] = []
+    let view = DEFAULTS
+    renderLibrary({
+      skillInclusion: async () => view,
+      setSkillInclusion: async (change) => {
+        saved.push(change)
+        view = view.map((i) => (i.scope === change.scope && i.path === change.path ? { ...i, inclusion: change.inclusion } : i))
+        return undefined
+      }
+    })
+    await openSkills()
+    fireEvent.click(await screen.findByRole("button", { name: /\/tdd/ }))
+    const control = await screen.findByRole("group", { name: "Inclusion" })
+
+    fireEvent.click(within(control).getByRole("checkbox", { name: "Implementer" }))
+    await waitFor(() => expect(screen.getByRole("button", { name: /\/tdd/ }).textContent).toContain("Included · Chat, Implementer"))
+    fireEvent.click(within(control).getByRole("checkbox", { name: "Include in this project" }))
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /\/tdd/ }).textContent).toContain("Not included"))
+    expect(roleStates(control)).toEqual([
+      ["Chat", true, true],
+      ["Implementer", true, true],
+      ["Reviewer", false, true],
+      ["Fixer", false, true]
+    ])
+    expect(saved).toEqual([
+      {
+        project: PROJECT,
+        scope: "global",
+        path: ".claude/skills/tdd/SKILL.md",
+        inclusion: { include: "always", roles: ["chat", "implementer"] }
+      },
+      {
+        project: PROJECT,
+        scope: "global",
+        path: ".claude/skills/tdd/SKILL.md",
+        inclusion: { include: "never", roles: ["chat", "implementer"] }
+      }
+    ])
+  })
+
+  it("puts a skill's switch back, saying why, when it can't be saved", async () => {
+    renderLibrary({
+      skillInclusion: async () => DEFAULTS,
+      setSkillInclusion: async () => {
+        throw new Error("local.yaml is not valid YAML")
+      }
+    })
+    await openSkills()
+    fireEvent.click(await screen.findByRole("button", { name: /grill-with-docs/ }))
+    const control = await screen.findByRole("group", { name: "Inclusion" })
+
+    fireEvent.click(within(control).getByRole("checkbox", { name: "Include in this project" }))
+
+    expect((await within(control).findByRole("alert")).textContent).toBe("Inclusion not saved, put back: local.yaml is not valid YAML")
+    expect(within(control).getByRole("checkbox", { name: "Include in this project" })).toHaveProperty("checked", true)
   })
 })
 

@@ -1,6 +1,6 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect } from "react"
-import type { Inclusion, InclusionTab, InclusionView, LibraryScope, RuleScope, SkillScope } from "../../shared/bridge"
+import type { Inclusion, InclusionTab, InclusionView, LibraryScope, RuleScope, SkillInclusionEntry, SkillScope } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 import { problemsKey } from "./problems"
 
@@ -95,8 +95,55 @@ export function useSetInclusion(project: string) {
   })
 }
 
+/** Every skill's inclusion, the default where none is set (#78). */
+export function useSkillInclusion(project: string) {
+  const bridge = useBridge()
+  return useQuery({ queryKey: ["skillInclusion", project], queryFn: () => bridge.skillInclusion(project) })
+}
+
+/** One skill's switch and roles, as the Skills tab sends it. */
+export interface SkillInclusionChange {
+  readonly scope: SkillScope
+  readonly path: string
+  readonly inclusion: Inclusion
+}
+
+/** Sets a skill's inclusion optimistically (brief §5), going back with the reason on the mutation's error if the write fails. */
+export function useSetSkillInclusion(project: string) {
+  const bridge = useBridge()
+  const client = useQueryClient()
+  const key = ["skillInclusion", project]
+  return useMutation({
+    scope: { id: `skillInclusion:${project}` },
+    mutationFn: (change: SkillInclusionChange) => bridge.setSkillInclusion({ project, ...change }),
+    onMutate: async (change) => {
+      await client.cancelQueries({ queryKey: key })
+      const before = client.getQueryData<readonly SkillInclusionEntry[]>(key)
+      if (before)
+        client.setQueryData<readonly SkillInclusionEntry[]>(
+          key,
+          before.map((i) => (i.scope === change.scope && i.path === change.path ? { ...i, inclusion: change.inclusion } : i))
+        )
+      return { before }
+    },
+    onError: (_error, _change, context) => {
+      if (context?.before) client.setQueryData(key, context.before)
+    },
+    onSettled: () => void client.invalidateQueries({ queryKey: key })
+  })
+}
+
 /** The Library's reads a file written, created or deleted can change. */
-const LIBRARY_QUERIES = new Set(["knowledge", "knowledgeDocument", "rules", "ruleDocument", "skills", "skillDocument", "inclusion"])
+const LIBRARY_QUERIES = new Set([
+  "knowledge",
+  "knowledgeDocument",
+  "rules",
+  "ruleDocument",
+  "skills",
+  "skillDocument",
+  "inclusion",
+  "skillInclusion"
+])
 
 /** Reads the project's Library again: its lists, the documents open and the inclusion estimate. */
 export const invalidateLibrary = (client: QueryClient, project: string) =>
