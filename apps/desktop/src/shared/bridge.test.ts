@@ -158,6 +158,7 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
   },
   git: { initialize: async () => {}, setIdentity: async () => {}, missing: async () => [], initialCommit: async () => {} },
   engines: { get: () => fakeEngine(), reload: () => {} },
+  noProjectLibrary: fakeEngine(),
   credentials: {
     list: () => [],
     saveClaude: async () => ({ ok: true, summary: { kind: "claude", label: "oauthToken", lastFour: "0000" } }),
@@ -764,6 +765,38 @@ describe("the typed bridge", () => {
       path: ".specwright/rules.md",
       content: "/repos/app:.specwright/rules.md"
     })
+  })
+
+  it("reads and sets the Welcome window's Library for no project, never a project's engine (#80)", async () => {
+    const set: string[] = []
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          engines: {
+            reload: () => {},
+            get: () => {
+              throw new Error("no project engine for the Welcome window")
+            }
+          },
+          noProjectLibrary: {
+            ...fakeEngine(),
+            skills: async () => [{ scope: "global", kind: "skill", name: "tdd", path: ".claude/skills/tdd/SKILL.md", readOnly: false }],
+            setSkillInclusion: async (_scope, path) => {
+              set.push(path)
+            }
+          }
+        })
+      )
+    )
+
+    expect((await bridge.skills(null)).map((s) => s.name)).toEqual(["tdd"])
+    await bridge.setSkillInclusion({
+      project: null,
+      scope: "global",
+      path: ".claude/skills/tdd/SKILL.md",
+      inclusion: { include: "never", roles: [] }
+    })
+    expect(set).toEqual([".claude/skills/tdd/SKILL.md"])
   })
 
   it("answers a session's approval card and changes its permission mode through the chat (#58)", async () => {

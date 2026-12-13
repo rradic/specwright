@@ -128,6 +128,7 @@ export function CustomizedPrompt({
   return (
     <>
       <DocumentEditor
+        project={project}
         target={{ tab: "rules", scope: rule.scope, path: rule.path }}
         shownPath={rule.path}
         queryKey={ruleDocumentKey(project, rule.scope, rule.path)}

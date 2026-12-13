@@ -7,7 +7,6 @@ import { CodeEditor } from "../artifacts/Editor"
 import { Markdown } from "../artifacts/Markdown"
 import { useBridge } from "../bridge/BridgeProvider"
 import { invalidateLibrary } from "../data/library"
-import { useProject } from "../data/ProjectData"
 import { t } from "../i18n/t"
 import { reasonOf } from "../reasonOf"
 import { secondaryButton } from "../settings/buttons"
@@ -45,6 +44,8 @@ export interface EditTarget {
  * metadata) shows above the text; `actions` beside Edit.
  */
 export function DocumentEditor(props: {
+  /** The project the item belongs to; `null` for the Welcome window's global items (#80). */
+  project: string | null
   target: EditTarget
   /** The path as the user knows it: in the editor's label and the Delete confirmation. */
   shownPath: string
@@ -56,9 +57,8 @@ export function DocumentEditor(props: {
   header: ReactNode
   actions?: ReactNode
 }) {
-  const { target, shownPath, queryKey, read, deletable, onDeleted, header, actions } = props
+  const { project, target, shownPath, queryKey, read, deletable, onDeleted, header, actions } = props
   const bridge = useBridge()
-  const project = useProject()
   const client = useQueryClient()
   const [mode, setMode] = useState<Mode>(props.startInEdit ? "edit" : "preview")
   const [edit, setEdit] = useState<Edit>()
@@ -174,24 +174,27 @@ export function DocumentEditor(props: {
       {header}
       {toolbar}
       {body}
-      {deleting ? <DeleteDialog target={target} shownPath={shownPath} onCancel={() => setDeleting(false)} onDeleted={onDeleted} /> : null}
+      {deleting ? (
+        <DeleteDialog project={project} target={target} shownPath={shownPath} onCancel={() => setDeleting(false)} onDeleted={onDeleted} />
+      ) : null}
     </section>
   )
 }
 
 function DeleteDialog({
+  project,
   target,
   shownPath,
   onCancel,
   onDeleted
 }: {
+  project: string | null
   target: EditTarget
   shownPath: string
   onCancel: () => void
   onDeleted: () => void
 }) {
   const bridge = useBridge()
-  const project = useProject()
   const client = useQueryClient()
   const [failed, setFailed] = useState<string>()
   const confirm = async () => {

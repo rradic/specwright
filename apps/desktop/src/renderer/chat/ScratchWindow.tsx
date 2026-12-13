@@ -4,6 +4,7 @@ import type { SessionListItem, SessionToOpen } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 import { applyChatUpdate, chatModelKey, chatSessionsKey, useChatModel, useChatSessions } from "../data/chat"
 import { t } from "../i18n/t"
+import { WelcomeLibrary } from "../library/Library"
 import { reasonOf } from "../reasonOf"
 import { colors, fonts } from "../theme/tokens"
 import { useUiStore } from "../ui/store"
@@ -14,7 +15,8 @@ import { newButton, note, Sessions } from "./Sidebar"
  * The window without a project (spec #50, ticket #63): the sessions without a project beside
  * `children` (Welcome). Such a session runs in its own scratch folder, with no chips and no Build:
  * this window has no project, so it has neither the attach menu nor the Build screen. "Make a
- * project from this session" in its header moves it into a project.
+ * project from this session" in its header moves it into a project. "Library" shows the Library of
+ * global items, their inclusion for these sessions (#80).
  */
 export function ScratchWindow({ client, children }: { client: QueryClient; children: ReactNode }) {
   return (
@@ -38,6 +40,8 @@ function ScratchLayout({ children }: { children: ReactNode }) {
   const client = useQueryClient()
   const { data } = useChatSessions(null)
   const [active, setActive] = useState<string>()
+  /** What shows while no session is open: Welcome, or the Library of global items (#80). */
+  const [page, setPage] = useState<"welcome" | "library">("welcome")
   const [notice, setNotice] = useState<string>()
   // Loaded with the window, so the agent picker's choice is known before the first session.
   useChatModel()
@@ -96,11 +100,25 @@ function ScratchLayout({ children }: { children: ReactNode }) {
       >
         <button
           type="button"
-          aria-current={shown === undefined ? "page" : undefined}
-          onClick={() => setActive(undefined)}
+          aria-current={shown === undefined && page === "welcome" ? "page" : undefined}
+          onClick={() => {
+            setActive(undefined)
+            setPage("welcome")
+          }}
           style={newButton}
         >
           {t("scratch.projects")}
+        </button>
+        <button
+          type="button"
+          aria-current={shown === undefined && page === "library" ? "page" : undefined}
+          onClick={() => {
+            setActive(undefined)
+            setPage("library")
+          }}
+          style={newButton}
+        >
+          {t("scratch.library")}
         </button>
         <button type="button" onClick={() => void newSession()} style={newButton}>
           {t("chat.sidebar.new")}
@@ -114,7 +132,11 @@ function ScratchLayout({ children }: { children: ReactNode }) {
       </nav>
       <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
         {shown === undefined ? (
-          children
+          page === "library" ? (
+            <WelcomeLibrary />
+          ) : (
+            children
+          )
         ) : (
           <section aria-label={t("chat.label")} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
             <SessionPane key={shown} id={shown} />

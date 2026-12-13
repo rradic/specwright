@@ -183,6 +183,7 @@ export {
   listKnowledge,
   readKnowledge
 } from "./library/library.js"
+export { NO_PROJECT_INCLUSION, type NoProjectLibrary, type NoProjectSource, noProjectLibrary } from "./library/no-project.js"
 export { addRolesImport, ROLES_IMPORT, ROLES_MAP_FILE, type RolesMapStatus, regenerateRolesMap, rolesMap } from "./library/roles-map.js"
 export {
   AGENT_RULES,

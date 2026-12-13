@@ -247,14 +247,16 @@ export interface ChatOptions {
   readonly tracker?: (project: string) => ChatTracker
   /**
    * The project's documents and agent rules with their inclusion and content, read now (the project
-   * engine's `includedItems`, #77); without it, sessions get no knowledge.
+   * engine's `includedItems`, #77); for `null`, the global ones with their inclusion for sessions
+   * without a project (`noProjectLibrary`, #80). Without it, sessions get no knowledge.
    */
-  readonly knowledge?: (project: string) => Promise<readonly IncludedItem[]>
+  readonly knowledge?: (project: string | null) => Promise<readonly IncludedItem[]>
   /**
    * The names of the project's skills included for any of `roles` (the project engine's
-   * `skillAllowlist`, #78): a project session's allowlist. Without it, sessions get every skill.
+   * `skillAllowlist`, #78): a session's allowlist; for `null`, those included for sessions without a
+   * project (#80). Without it, sessions get every skill.
    */
-  readonly skills?: (project: string, roles: readonly InclusionRole[]) => Promise<readonly string[]>
+  readonly skills?: (project: string | null, roles: readonly InclusionRole[]) => Promise<readonly string[]>
   readonly now?: () => Date
   readonly newId?: () => string
 }
@@ -347,7 +349,7 @@ export function createChat({
   newId = () => crypto.randomUUID()
 }: ChatOptions): Chat {
   const live = new Map<string, Live>()
-  /** Whether a project session's messages wait for the Library to be read: its knowledge or its skills. */
+  /** Whether a session's messages wait for the Library to be read: its knowledge or its skills. */
   const libraryRead = knowledge !== undefined || skills !== undefined
   const listeners = new Set<(update: ChatUpdate) => void>()
   const publish = (update: ChatUpdate) => {
@@ -611,12 +613,13 @@ export function createChat({
     return session
   }
   /**
-   * A project session's message with the Library's knowledge (#77): the auto attachments it and its
-   * chips mention after the hand-attached ones, and the Always items for the system prompt.
+   * A session's message with the Library's knowledge (#77): the auto attachments it and its chips
+   * mention after the hand-attached ones, and the Always items for the system prompt. A session
+   * without a project reads the Welcome window's Library (#80).
    */
   const withKnowledge = async (session: SessionRecord, message: Message): Promise<Message> => {
     const { project } = session
-    if (project === null || !libraryRead) return message
+    if (!libraryRead) return message
     const roles = sessionRoles(session.takeoverTicket !== undefined)
     // A Library that can't be read (Problems says why) doesn't hold the message back.
     const [items, allowed] = await Promise.all([
@@ -698,7 +701,7 @@ export function createChat({
       }
       const pending = sends.get(id)
       const { project } = record(id)
-      if (chips.length === 0 && pending === undefined && (project === null || !libraryRead)) {
+      if (chips.length === 0 && pending === undefined && !libraryRead) {
         place({ text, attachments: [] })
         return Promise.resolve()
       }

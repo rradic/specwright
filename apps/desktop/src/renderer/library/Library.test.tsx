@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import type { InclusionView, KnowledgeDocument, KnowledgeList, RuleItem, SkillInclusionEntry, SkillItem } from "../../shared/bridge"
@@ -7,7 +7,7 @@ import { createFakeBridge, type FakeBridgeImpl } from "../bridge/fakeBridge"
 import { Chat } from "../chat/Chat"
 import { ProjectData } from "../data/ProjectData"
 import { useUiStore } from "../ui/store"
-import { Library } from "./Library"
+import { Library, WelcomeLibrary } from "./Library"
 
 // Monaco needs a real browser; a textarea stands in for it with the same props.
 vi.mock("../artifacts/Editor", () => ({
@@ -1029,5 +1029,99 @@ describe("Library: roles map (#79)", () => {
 
     await screen.findByRole("region", { name: "Agent rules" })
     expect(screen.queryByRole("button", { name: "Add to CLAUDE.md" })).toBeNull()
+  })
+})
+
+describe("the Welcome window's Library (#80)", () => {
+  const GLOBAL_KNOWLEDGE: KnowledgeList = { items: KNOWLEDGE.items.filter((i) => i.scope === "global"), looked: LOOKED }
+  const renderWelcomeLibrary = () => {
+    const asked: unknown[] = []
+    const set: unknown[] = []
+    const saved: unknown[] = []
+    let billing = "# billing.md\n\nInvoices are monthly."
+    const bridge = createFakeBridge({
+      knowledge: async (project) => {
+        asked.push(project)
+        return GLOBAL_KNOWLEDGE
+      },
+      rules: async () => RULES.filter((r) => r.scope === "global"),
+      skills: async () => SKILLS.filter((s) => s.scope !== "project"),
+      inclusion: async () => ({
+        items: [{ tab: "knowledge", scope: "global", path: "billing.md", inclusion: { include: "mentioned", roles: ["chat"] } }],
+        estimate: INCLUSION.estimate
+      }),
+      knowledgeDocument: async ({ project }) => {
+        asked.push(project)
+        return { content: billing, hash: "h" }
+      },
+      saveDocument: async (payload) => {
+        saved.push(payload)
+        return { ok: true, hash: "h-next" }
+      },
+      setInclusion: async (change) => {
+        set.push(change)
+        return undefined
+      }
+    })
+    render(
+      <BridgeProvider bridge={bridge}>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <WelcomeLibrary />
+        </QueryClientProvider>
+      </BridgeProvider>
+    )
+    return { asked, set, saved, bridge, changeOutside: (text: string) => (billing = text) }
+  }
+
+  it("shows only the global groups: no Project group, no build prompts, no project skills", async () => {
+    const { asked } = renderWelcomeLibrary()
+
+    expect(titles(await screen.findByRole("region", { name: "Global" }))).toEqual(["Billing domain"])
+    expect(screen.queryByRole("region", { name: "Project" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "New" })).toBeNull()
+    expect(asked).toEqual([null])
+
+    fireEvent.click(screen.getByRole("tab", { name: "Rules 2" }))
+    expect(titles(await screen.findByRole("region", { name: "Agent rules" }))).toEqual(["SOLID"])
+    expect(screen.queryByRole("region", { name: "Build prompts" })).toBeNull()
+
+    fireEvent.click(screen.getByRole("tab", { name: "Skills 2" }))
+    expect(await screen.findByRole("region", { name: "Global" })).toBeTruthy()
+    expect(screen.queryByRole("region", { name: "Project" })).toBeNull()
+  })
+
+  it("previews a global document and sets its inclusion for sessions without a project", async () => {
+    const { asked, set } = renderWelcomeLibrary()
+
+    fireEvent.click(await screen.findByRole("button", { name: /Billing domain/ }))
+    expect(await screen.findByText("Invoices are monthly.")).toBeTruthy()
+    fireEvent.click(await screen.findByRole("radio", { name: "Always" }))
+
+    await waitFor(() =>
+      expect(set).toEqual([
+        { project: null, tab: "knowledge", scope: "global", path: "billing.md", inclusion: { include: "always", roles: ["chat"] } }
+      ])
+    )
+    expect(asked.every((p) => p === null)).toBe(true)
+  })
+
+  it("edits a global document in place, with no project, and reads it again when it changes outside", async () => {
+    const { saved, bridge, changeOutside } = renderWelcomeLibrary()
+
+    fireEvent.click(await screen.findByRole("button", { name: /Billing domain/ }))
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }))
+    const editor = await screen.findByRole("textbox", { name: "Edit ~/.specwright/knowledge/billing.md" })
+    fireEvent.change(editor, { target: { value: "# Billing\n\nMine." } })
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    await waitFor(() =>
+      expect(saved).toEqual([
+        { project: null, tab: "knowledge", scope: "global", path: "billing.md", content: "# Billing\n\nMine.", hash: "h" }
+      ])
+    )
+    fireEvent.click(await screen.findByRole("button", { name: "Preview" }))
+
+    changeOutside("# billing.md\n\nChanged on disk.")
+    bridge.emit("libraryChanged", null)
+    expect(await screen.findByText("Changed on disk.")).toBeTruthy()
   })
 })

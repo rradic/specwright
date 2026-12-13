@@ -53,7 +53,8 @@ export function RuleGroups({
   query,
   selected,
   onSelect,
-  summaryOf = () => undefined
+  summaryOf = () => undefined,
+  shownGroups = ["claude", "agent", "build"]
 }: {
   rules: readonly RuleItem[]
   query: string
@@ -61,6 +62,8 @@ export function RuleGroups({
   onSelect: (rule: RuleItem) => void
   /** An agent rule's inclusion in short (#75); none for the rest. */
   summaryOf?: (rule: RuleItem) => string | undefined
+  /** The groups shown; the Welcome window has no build prompts (#80). */
+  shownGroups?: readonly RuleItem["group"][]
 }) {
   const filtering = query.trim() !== ""
   const shown = rules.filter((r) => ruleMatches(r, query))
@@ -71,6 +74,7 @@ export function RuleGroups({
     { group: "build", title: "library.rules.build" }
   ]
   return groups.map(({ group, title, empty }) => {
+    if (!shownGroups.includes(group)) return null
     const items = shown.filter((r) => r.group === group)
     if (items.length === 0 && filtering) return null
     return (
@@ -108,7 +112,8 @@ export function SkillGroups({
   query,
   selected,
   onSelect,
-  summaryOf = () => undefined
+  summaryOf = () => undefined,
+  scopes = ["project", "global", "plugin"]
 }: {
   skills: readonly SkillItem[]
   query: string
@@ -116,11 +121,14 @@ export function SkillGroups({
   onSelect: (skill: SkillItem) => void
   /** A skill's inclusion in short (#78), once read. */
   summaryOf?: (skill: SkillItem) => string | undefined
+  /** The groups shown; the Welcome window has no project skills (#80). */
+  scopes?: readonly SkillScope[]
 }) {
   const filtering = query.trim() !== ""
   const shown = skills.filter((s) => skillMatches(s, query))
   if (filtering && shown.length === 0) return <p style={note}>{t("library.filter.none", { query: query.trim() })}</p>
   return skillGroups.map(({ scope, title, empty }) => {
+    if (!scopes.includes(scope)) return null
     const items = shown.filter((s) => s.scope === scope)
     if (items.length === 0 && filtering) return null
     return (
@@ -145,7 +153,7 @@ export function SkillGroups({
 }
 
 /** A rule in Preview: Claude Code's say it always loads them; a build prompt says Default (engine) or Customized. */
-export function RulePreview({ project, rule }: { project: string; rule: RuleItem }) {
+export function RulePreview({ project, rule }: { project: string | null; rule: RuleItem }) {
   const { data, error } = useRuleDocument(project, rule.scope, rule.path)
   const label = rule.group === "claude" ? t("library.rules.claude") : rule.group === "build" ? buildState(rule) : undefined
   return (
@@ -155,8 +163,11 @@ export function RulePreview({ project, rule }: { project: string; rule: RuleItem
   )
 }
 
+/** The global knowledge folder under the home folder, as the engine's `GLOBAL_KNOWLEDGE`. */
+export const GLOBAL_KNOWLEDGE = ".specwright/knowledge"
+
 /** A skill in Preview, read-only. */
-export function SkillPreview({ project, skill }: { project: string; skill: SkillItem }) {
+export function SkillPreview({ project, skill }: { project: string | null; skill: SkillItem }) {
   const { data, error } = useSkillDocument(project, skill.scope, skill.path)
   return (
     <FilePreview
