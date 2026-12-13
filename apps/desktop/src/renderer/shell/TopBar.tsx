@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
 import { t } from "../i18n/t"
-import { colors, radius, sizes, statusColors, target } from "../theme/tokens"
+import { colors, radius, sizes, target } from "../theme/tokens"
 
 /** Places later tickets fill: each renders nothing until its feature lands. */
 export interface TopBarSlots {
@@ -46,8 +46,8 @@ export function TopBar({ slots, decisionsWaiting }: { slots: TopBarSlots; decisi
 function Logo() {
   return (
     <svg role="img" aria-label={t("app.name")} width="20" height="20" viewBox="0 0 24 24" style={{ flex: "0 0 auto", marginRight: 6 }}>
-      <rect x="2" y="2" width="20" height="20" rx="6" fill={colors.accent} />
-      <path d="M8 8h8M8 12h5M8 16h8" stroke={colors.onAccent} strokeWidth="2.2" strokeLinecap="round" />
+      <rect x="2" y="2" width="20" height="20" rx="6" fill={colors.raised} />
+      <path d="M8 8h8M8 12h5M8 16h8" stroke={colors.text} strokeWidth="2.2" strokeLinecap="round" />
     </svg>
   )
 }
@@ -65,13 +65,13 @@ function DecisionsCounter({ count }: { count: number }) {
         minHeight: target,
         padding: "0 10px",
         borderRadius: radius.control,
-        background: "rgba(242,180,90,0.12)",
-        color: statusColors.running,
+        background: colors.raised,
+        color: colors.text,
         fontSize: 12,
         fontWeight: 500
       }}
     >
-      <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: "50%", background: statusColors.running }} />
+      <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: "50%", background: colors.textMuted }} />
       {t(count === 1 ? "shell.decisions.waiting.one" : "shell.decisions.waiting.other", { count })}
     </span>
   )
