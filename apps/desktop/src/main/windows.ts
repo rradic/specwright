@@ -20,7 +20,10 @@ export interface WindowFactory {
 }
 
 export interface ProjectWindowsDeps {
-  readonly appState: Pick<AppState, "recordOpened" | "windowOpened" | "windowMoved" | "windowClosed" | "windowsOpenAtQuit" | "lastBounds">
+  readonly appState: Pick<
+    AppState,
+    "recordOpened" | "windowOpened" | "windowMoved" | "windowClosed" | "quitting" | "windowsOpenAtQuit" | "lastBounds"
+  >
   readonly describeProject: (path: string) => Promise<ProjectSummary>
   readonly factory: WindowFactory
 }
@@ -42,32 +45,34 @@ export interface ProjectWindows {
 export function createProjectWindows({ appState, describeProject, factory }: ProjectWindowsDeps): ProjectWindows {
   const open = new Map<string, WindowHandle>()
   let welcomeWindow: WindowHandle | undefined
-  let quitting = false
+
+  const show = (project: ProjectSummary, bounds: Bounds | undefined): void => {
+    const existing = open.get(project.path)
+    if (existing) {
+      existing.focus()
+    } else {
+      const handle = factory.project(project.path, bounds ?? appState.lastBounds(project.path), {
+        moved: (b) => appState.windowMoved(project.path, b),
+        closed: () => {
+          open.delete(project.path)
+          appState.windowClosed(project.path)
+        }
+      })
+      open.set(project.path, handle)
+      appState.windowOpened(project.path, handle.bounds())
+    }
+    welcomeWindow?.close()
+  }
 
   const self: ProjectWindows = {
     async open(path, bounds) {
       const project = await describeProject(path)
       appState.recordOpened(project)
-      const existing = open.get(project.path)
-      if (existing) {
-        existing.focus()
-      } else {
-        const handle = factory.project(project.path, bounds ?? appState.lastBounds(project.path), {
-          moved: (b) => appState.windowMoved(project.path, b),
-          closed: () => {
-            open.delete(project.path)
-            if (!quitting) appState.windowClosed(project.path)
-          }
-        })
-        open.set(project.path, handle)
-        appState.windowOpened(project.path, handle.bounds())
-      }
-      welcomeWindow?.close()
+      show(project, bounds)
     },
     async restore() {
-      const toRestore = appState.windowsOpenAtQuit()
-      for (const { project, bounds } of toRestore) await self.open(project, bounds)
-      if (toRestore.length === 0) self.welcome()
+      for (const { project, bounds } of appState.windowsOpenAtQuit()) show(await describeProject(project), bounds)
+      if (!self.any()) self.welcome()
     },
     welcome() {
       if (welcomeWindow) {
@@ -81,9 +86,7 @@ export function createProjectWindows({ appState, describeProject, factory }: Pro
         }
       })
     },
-    quitting() {
-      quitting = true
-    },
+    quitting: () => appState.quitting(),
     any: () => open.size > 0 || welcomeWindow !== undefined
   }
   return self

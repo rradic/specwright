@@ -99,4 +99,17 @@ describe("project windows", () => {
       [join(dir, "b"), { ...at, x: 400 }]
     ])
   })
+
+  it("does not reorder recents when restoring windows at launch", async () => {
+    const before = fakeFactory()
+    const first = createProjectWindows({ appState: state, describeProject, factory: before.factory })
+    await first.open(join(dir, "a"))
+    const opened = state.recentProjects()
+    first.quitting()
+    before.project[0]?.events.closed()
+
+    await createProjectWindows({ appState: state, describeProject, factory: fakeFactory().factory }).restore()
+
+    expect(state.recentProjects()).toEqual(opened)
+  })
 })

@@ -51,8 +51,10 @@ export interface AppState {
   windowOpened(project: string, bounds: Bounds): void
   /** The open window for `project` moved or resized. */
   windowMoved(project: string, bounds: Bounds): void
-  /** The user closed `project`'s window; it does not reopen on launch. Not called on quit. */
+  /** The user closed `project`'s window; it does not reopen on launch. Ignored once `quitting()` was called. */
   windowClosed(project: string): void
+  /** The app is quitting: windows closing from now on keep their open-at-quit flag. */
+  quitting(): void
   /** The windows still open when the app last quit, in the order they were first opened. */
   windowsOpenAtQuit(): readonly WindowRecord[]
   /** Where `project`'s window last was, open or not. */
@@ -114,6 +116,8 @@ export function openAppState(file: string = APP_DB): AppState {
   const setBounds = db.prepare("UPDATE windows SET x = :x, y = :y, width = :width, height = :height WHERE project = :project")
   const round = (b: Bounds) => ({ x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) })
 
+  let quitting = false
+
   return {
     schemaVersion: () => (db.prepare("SELECT MAX(version) AS version FROM schema_version").get() as { version: number }).version,
     recordOpened: (project, at = new Date()) => {
@@ -138,7 +142,11 @@ export function openAppState(file: string = APP_DB): AppState {
     windowMoved: (project, bounds) => {
       setBounds.run({ project, ...round(bounds) })
     },
+    quitting: () => {
+      quitting = true
+    },
     windowClosed: (project) => {
+      if (quitting) return
       db.prepare("UPDATE windows SET open_at_quit = 0 WHERE project = ?").run(project)
     },
     windowsOpenAtQuit: () =>
