@@ -148,6 +148,17 @@ describe("applyOnboarding", () => {
     expect(await readFile(join(root, ".specwright/project.yaml"), "utf8")).toMatch(/base: dev/)
   })
 
+  it("leaves a committed config byte for byte as it is when only this machine's questions were open", async () => {
+    const committed = "# Our setup\nsource: github\npr: github\nbase: main\npaths:\n  adr: docs/adr/\n  glossary: GLOSSARY.md\nteam: platform\n"
+    const root = await repo({ ".specwright/project.yaml": committed, ".gitignore": ".specwright/logs/\n", "GLOSSARY.md": "# Shop\n" })
+
+    await expect(applyOnboarding(root, {}, {})).rejects.toThrow(/github, claude/)
+    await applyOnboarding(root, {}, connected)
+
+    expect(await read(root, ".specwright/project.yaml")).toBe(committed)
+    expect(await simpleGit(root).status()).toMatchObject({ files: [] })
+  })
+
   it.each(["../outside.md", "/tmp/outside.md"])("refuses a glossary path outside the repo (%s), writing nothing", async (glossary) => {
     const root = await repo()
 
