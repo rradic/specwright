@@ -4,6 +4,7 @@ import {
   type ApprovalAnswer,
   type ArtifactView,
   type BridgeHandlers,
+  type BuildPrompt,
   type ChatUpdate,
   type Chip,
   type ChipChoices,
@@ -35,6 +36,7 @@ import {
   type ProjectOverview,
   type ProjectSummary,
   type ProjectTabs,
+  type PromptComparison,
   type Proposal,
   type PublishResult,
   type RecentProject,
@@ -114,6 +116,9 @@ export interface ProjectEngine {
   saveDocument(tab: EditableTab, scope: RuleScope, path: string, content: string, hash: string): Promise<SaveItemResult>
   createDocument(scope: LibraryScope, kind: NewKind, name: string): Promise<DocumentRef>
   deleteDocument(tab: EditableTab, scope: RuleScope, path: string): Promise<void>
+  customizePrompt(prompt: BuildPrompt): Promise<DocumentRef>
+  compareWithDefault(prompt: BuildPrompt): Promise<PromptComparison>
+  revertPrompt(prompt: BuildPrompt): Promise<void>
   projectFile(path: string): Promise<ProjectFile>
   saveItem(number: number, body: string, hash: string): Promise<SaveItemResult>
   markReady(ticket: number): Promise<void>
@@ -538,6 +543,12 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     createDocument: ({ project, scope, kind, name }) => deps.engines.get(project).createDocument(scope, kind, name),
     async deleteDocument({ project, tab, scope, path }) {
       await deps.engines.get(project).deleteDocument(tab, scope, path)
+      return undefined
+    },
+    customizePrompt: ({ project, prompt }) => deps.engines.get(project).customizePrompt(prompt),
+    compareWithDefault: ({ project, prompt }) => deps.engines.get(project).compareWithDefault(prompt),
+    async revertPrompt({ project, prompt }) {
+      await deps.engines.get(project).revertPrompt(prompt)
       return undefined
     },
     item: ({ project, number }) => deps.engines.get(project).item(number),

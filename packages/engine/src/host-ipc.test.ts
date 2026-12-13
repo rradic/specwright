@@ -222,6 +222,17 @@ function scriptedEngine() {
     async deleteDocument(tab, scope, path) {
       calls.push(["deleteDocument", tab, scope, path])
     },
+    async customizePrompt(prompt) {
+      calls.push(["customizePrompt", prompt])
+      return { tab: "rules", scope: "project", path: ".specwright/prompts/reviewer.md" }
+    },
+    async compareWithDefault(prompt) {
+      calls.push(["compareWithDefault", prompt])
+      return { default: "Default.\n", customized: "Mine.\n" }
+    },
+    async revertPrompt(prompt) {
+      calls.push(["revertPrompt", prompt])
+    },
     subscribeLibrary(onChange) {
       libraryChanges.add(onChange)
       return () => libraryChanges.delete(onChange)
@@ -400,12 +411,18 @@ describe("the IPC adapter", () => {
       path: ".specwright/agent-rules/ui.md"
     })
     expect(await client.deleteDocument("rules", "global", ".specwright/agent-rules/solid.md")).toBeUndefined()
+    expect(await client.customizePrompt("reviewer")).toEqual({ tab: "rules", scope: "project", path: ".specwright/prompts/reviewer.md" })
+    expect(await client.compareWithDefault("reviewer")).toEqual({ default: "Default.\n", customized: "Mine.\n" })
+    expect(await client.revertPrompt("reviewer")).toBeUndefined()
     libraryChanged()
 
     expect(calls).toEqual([
       ["saveDocument", "knowledge", "project", "docs/brief.md", "Mine\n", "h1"],
       ["createDocument", "project", "rule", "UI"],
-      ["deleteDocument", "rules", "global", ".specwright/agent-rules/solid.md"]
+      ["deleteDocument", "rules", "global", ".specwright/agent-rules/solid.md"],
+      ["customizePrompt", "reviewer"],
+      ["compareWithDefault", "reviewer"],
+      ["revertPrompt", "reviewer"]
     ])
     await expect.poll(() => changes).toBe(1)
   })

@@ -20,7 +20,10 @@ const sameSkill = (a: SkillItem | undefined, b: SkillItem) => a?.scope === b.sco
 /** A global item's path as the user knows it: under `~`. */
 export const shownPath = (scope: string, path: string) => (scope === "global" ? `~/${path}` : path)
 
-const ruleTitle = (rule: RuleItem) => (rule.group === "build" ? t(promptLabel[rule.prompt]) : rule.title)
+/** A build prompt's name: Implementer, Reviewer, Fixer or Build rules (engine). */
+export const promptTitle = (prompt: BuildPrompt) => t(promptLabel[prompt])
+
+const ruleTitle = (rule: RuleItem) => (rule.group === "build" ? promptTitle(rule.prompt) : rule.title)
 
 export const buildState = (rule: Extract<RuleItem, { group: "build" }>) =>
   t(rule.state === "customized" ? "library.rules.build.customized" : "library.rules.build.default")

@@ -29,13 +29,15 @@ import { type MessageKey, t } from "../i18n/t"
 import { reasonOf } from "../reasonOf"
 import { secondaryButton } from "../settings/buttons"
 import { colors, fonts, radius, target } from "../theme/tokens"
+import { CustomizedPrompt, DefaultPrompt } from "./BuildPrompts"
 import { DocumentEditor } from "./DocumentEditor"
 import { InclusionControl, InclusionFooter, inclusionSummary, SkillInclusionControl, skillSummary } from "./inclusion"
 import { NewDialog } from "./NewDialog"
 import { badge, groupHeading, ItemGroup, ItemRow, note } from "./parts"
-import { buildState, RuleGroups, RulePreview, SkillGroups, SkillPreview, shownPath } from "./RulesAndSkills"
+import { RuleGroups, SkillGroups, SkillPreview, shownPath } from "./RulesAndSkills"
 
 type LibraryTab = "knowledge" | "rules" | "skills"
+type BuildRule = Extract<RuleItem, { group: "build" }>
 
 const tabLabel: Record<LibraryTab, MessageKey> = {
   knowledge: "library.tab.knowledge",
@@ -62,6 +64,11 @@ type Selected = (
  * (#73); skills and the engine's default prompts only previewed. A change outside the app reads
  * the Library again at once.
  */
+/** The build prompt as the list reads it now, or the one held when the list has none. */
+function currentBuildRule(rules: readonly RuleItem[] | undefined, held: BuildRule): BuildRule {
+  return rules?.find((r): r is BuildRule => r.group === "build" && r.prompt === held.prompt) ?? held
+}
+
 export function Library() {
   const project = useProject()
   const knowledge = useKnowledge(project)
@@ -90,7 +97,10 @@ export function Library() {
     rules: rules.data?.length ?? 0,
     skills: skills.data?.length ?? 0
   }
-  const shown = selected?.tab === tab ? selected : undefined
+  const picked = selected?.tab === tab ? selected : undefined
+  // A build prompt is followed by its role as the list reads it again: Customize and Revert change its file (#74).
+  const shown: Selected | undefined =
+    picked?.tab === "rules" && picked.item.group === "build" ? { ...picked, item: currentBuildRule(rules.data, picked.item) } : picked
   const controlled =
     shown?.tab === "knowledge" || (shown?.tab === "rules" && shown.item.group === "agent")
       ? { tab: shown.tab, scope: shown.item.scope as LibraryScope, path: shown.item.path }
@@ -213,8 +223,23 @@ export function Library() {
               onDeleted={() => setSelected(undefined)}
             />
           ) : shown.tab === "rules" ? (
-            shown.item.group === "build" && shown.item.state === "default" ? (
-              <RulePreview key={`${shown.item.scope}:${shown.item.path}`} project={project} rule={shown.item} />
+            shown.item.group === "build" ? (
+              shown.item.state === "default" ? (
+                <DefaultPrompt
+                  key={`${shown.item.scope}:${shown.item.path}`}
+                  project={project}
+                  rule={shown.item}
+                  onCustomized={() => setSelected({ tab: "rules", item: shown.item, edit: true })}
+                />
+              ) : (
+                <CustomizedPrompt
+                  key={`${shown.item.scope}:${shown.item.path}`}
+                  project={project}
+                  rule={shown.item}
+                  startInEdit={shown.edit === true}
+                  onReverted={() => setSelected({ tab: "rules", item: shown.item })}
+                />
+              )
             ) : (
               <RuleEditor
                 key={`${shown.item.scope}:${shown.item.path}`}
@@ -368,7 +393,7 @@ function KnowledgePane({
 /** The global knowledge folder under the home folder, as the engine's `GLOBAL_KNOWLEDGE`. */
 const GLOBAL_KNOWLEDGE = ".specwright/knowledge"
 
-/** A Claude-loaded rule, an agent rule or a customized build prompt, editable in place; a build prompt is reverted, not deleted. */
+/** A Claude-loaded rule or an agent rule, editable in place. */
 function RuleEditor({
   project,
   rule,
@@ -381,7 +406,7 @@ function RuleEditor({
   onDeleted: () => void
 }) {
   const read = useRuleDocument(project, rule.scope, rule.path)
-  const label = rule.group === "claude" ? t("library.rules.claude") : rule.group === "build" ? buildState(rule) : undefined
+  const label = rule.group === "claude" ? t("library.rules.claude") : undefined
   return (
     <DocumentEditor
       target={{ tab: "rules", scope: rule.scope, path: rule.path }}
@@ -389,7 +414,7 @@ function RuleEditor({
       queryKey={ruleDocumentKey(project, rule.scope, rule.path)}
       read={read}
       startInEdit={startInEdit}
-      deletable={rule.group !== "build"}
+      deletable
       onDeleted={onDeleted}
       header={label === undefined ? null : <span style={{ ...badge, alignSelf: "flex-start" }}>{label}</span>}
     />

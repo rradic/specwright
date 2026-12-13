@@ -146,15 +146,27 @@ function renderKnowledge(items: ReadonlyArray<KnowledgeEntry>): string {
   ].join("\n")
 }
 
-/** `<root>/.specwright/<path>` when it exists, else the engine's default of the same name. */
 /** A build prompt's override path under the project root: `rules` is the build rules, else a role's prompt. */
 export const overridePath = (prompt: string): string =>
   prompt === "rules" ? join(PROJECT_DIR, "rules.md") : join(PROJECT_DIR, "prompts", `${prompt}.md`)
 
+/** The first line the Library's "Customize" writes in a copy (#74): the hash of the default it was copied from. */
+const CUSTOMIZED_HEADER = /^<!-- specwright: customized from ([0-9a-f]+) -->\r?(?:\n|$)/
+
+/** The header line for a copy of a default whose text hashes to `hash`. */
+export const customizedHeader = (hash: string): string => `<!-- specwright: customized from ${hash} -->\n`
+
+/** A customized copy's text without its header line, and the hash the header names; none for a copy made by hand. */
+export function splitCustomized(text: string): { readonly body: string; readonly from?: string } {
+  const match = CUSTOMIZED_HEADER.exec(text)
+  return match?.[1] === undefined ? { body: text } : { body: text.slice(match[0].length), from: match[1] }
+}
+
+/** `<root>/.specwright/<path>` when it exists, else the engine's default of the same name. */
 async function resolveFile(root: string, path: string): Promise<{ text: string; from: Prompt["from"]; file: string }> {
   const file = join(root, PROJECT_DIR, path)
   try {
-    return { text: await readFile(file, "utf8"), from: "project", file }
+    return { text: splitCustomized(await readFile(file, "utf8")).body, from: "project", file }
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
   }

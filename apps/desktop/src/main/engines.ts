@@ -1,5 +1,6 @@
 import { hasLiveRun, type LiveRun, nextLiveRuns, type OutputBlock, type RunEvent, type RunsInput } from "@specwright/core"
 import {
+  type BuildPrompt,
   type Chip,
   type EditableTab,
   ENGINE_EXITED,
@@ -143,6 +144,9 @@ export function createProjectEngines(
       ),
       createDocument: watch((scope: LibraryScope, kind: NewKind, name: string) => engine.createDocument(scope, kind, name)),
       deleteDocument: watch((tab: EditableTab, scope: RuleScope, path: string) => engine.deleteDocument(tab, scope, path)),
+      customizePrompt: watch((prompt: BuildPrompt) => engine.customizePrompt(prompt)),
+      compareWithDefault: watch((prompt: BuildPrompt) => engine.compareWithDefault(prompt)),
+      revertPrompt: watch((prompt: BuildPrompt) => engine.revertPrompt(prompt)),
       saveItem: watch((number: number, body: string, hash: string) => engine.saveItem(number, body, hash)),
       markReady: watch((ticket: number) => engine.markReady(ticket)),
       trackerTool: watch((name: string, input: unknown) => engine.trackerTool(name, input)),
@@ -253,6 +257,9 @@ function exitedEngine(code: number): EngineProcess["engine"] {
     saveDocument: fail,
     createDocument: fail,
     deleteDocument: fail,
+    customizePrompt: fail,
+    compareWithDefault: fail,
+    revertPrompt: fail,
     saveItem: fail,
     markReady: fail,
     trackerTool: fail,

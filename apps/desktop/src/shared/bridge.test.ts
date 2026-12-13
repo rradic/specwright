@@ -129,7 +129,10 @@ function fakeEngine(calls: string[] = []) {
     skillAllowlist: async () => [],
     saveDocument: async () => ({ ok: true as const, hash: "" }),
     createDocument: async () => ({ tab: "knowledge" as const, scope: "project" as const, path: "docs/x.md" }),
-    deleteDocument: async () => {}
+    deleteDocument: async () => {},
+    customizePrompt: async () => ({ tab: "rules" as const, scope: "project" as const, path: ".specwright/prompts/reviewer.md" }),
+    compareWithDefault: async () => ({ default: "", customized: "" }),
+    revertPrompt: async () => {}
   }
 }
 
@@ -419,6 +422,9 @@ describe("the typed bridge", () => {
       "specwright:saveDocument",
       "specwright:createDocument",
       "specwright:deleteDocument",
+      "specwright:customizePrompt",
+      "specwright:compareWithDefault",
+      "specwright:revertPrompt",
       "specwright:item",
       "specwright:saveItem",
       "specwright:markReady",

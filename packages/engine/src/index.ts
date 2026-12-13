@@ -151,6 +151,7 @@ export {
 } from "./host/ipc.js"
 export { openProjectEngine, type ProjectHostOptions, serveProject } from "./host/project.js"
 export { loginShellPath } from "./host/shell-path.js"
+export { compareWithDefault, customizePrompt, type PromptComparison, revertPrompt } from "./library/customize.js"
 export {
   createDocument,
   type DocumentRef,

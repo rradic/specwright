@@ -66,10 +66,17 @@ const RULES: RuleItem[] = [
   { group: "claude", scope: "global", path: ".claude/CLAUDE.md", title: "Mine" },
   { group: "agent", scope: "project", path: ".specwright/agent-rules/ui.md", title: "How we build UI" },
   { group: "agent", scope: "global", path: ".specwright/agent-rules/solid.md", title: "SOLID" },
-  { group: "build", prompt: "implementer", state: "default", scope: "engine", path: "implementer.md" },
-  { group: "build", prompt: "reviewer", state: "customized", scope: "project", path: ".specwright/prompts/reviewer.md" },
-  { group: "build", prompt: "fixer", state: "default", scope: "engine", path: "fixer.md" },
-  { group: "build", prompt: "rules", state: "default", scope: "engine", path: "rules.md" }
+  { group: "build", prompt: "implementer", state: "default", scope: "engine", path: "implementer.md", defaultChanged: false },
+  {
+    group: "build",
+    prompt: "reviewer",
+    state: "customized",
+    scope: "project",
+    path: ".specwright/prompts/reviewer.md",
+    defaultChanged: false
+  },
+  { group: "build", prompt: "fixer", state: "default", scope: "engine", path: "fixer.md", defaultChanged: false },
+  { group: "build", prompt: "rules", state: "default", scope: "engine", path: "rules.md", defaultChanged: false }
 ]
 
 const SKILLS: SkillItem[] = [
@@ -860,5 +867,135 @@ describe("Library: editing in place (#73)", () => {
     fireEvent.click(await screen.findByRole("button", { name: /The brief/ }))
     expect(await screen.findByText("What Specwright is.")).toBeTruthy()
     expect(screen.queryByRole("button", { name: "Elaborate with /grill-with-docs" })).toBeNull()
+  })
+})
+
+describe("Library: customizing build prompts (#74)", () => {
+  const openRules = async () => fireEvent.click(await screen.findByRole("tab", { name: /^Rules/ }))
+
+  it("Customize on a default prompt copies it into the project and opens the copy in Edit", async () => {
+    const customized: unknown[] = []
+    let rules = RULES
+    renderLibrary({
+      rules: async () => rules,
+      customizePrompt: async (payload) => {
+        customized.push(payload)
+        rules = RULES.map((r) =>
+          r.group === "build" && r.prompt === "implementer"
+            ? { ...r, state: "customized", scope: "project", path: ".specwright/prompts/implementer.md" }
+            : r
+        )
+        return { tab: "rules", scope: "project", path: ".specwright/prompts/implementer.md" }
+      },
+      ruleDocument: async ({ scope, path }) => ({ content: `${scope}:${path}\n`, hash: `h-${path}` })
+    })
+    await openRules()
+    fireEvent.click(await screen.findByRole("button", { name: /^Implementer/ }))
+
+    fireEvent.click(await screen.findByRole("button", { name: "Customize" }))
+
+    await waitFor(() => expect(customized).toEqual([{ project: PROJECT, prompt: "implementer" }]))
+    const editor = (await screen.findByRole("textbox", { name: "Edit .specwright/prompts/implementer.md" })) as HTMLTextAreaElement
+    expect(editor.value).toBe("project:.specwright/prompts/implementer.md\n")
+    expect(rows(screen.getByRole("region", { name: "Build prompts" }))).toContain("ImplementerCustomized.specwright/prompts/implementer.md")
+  })
+
+  it("says why a prompt couldn't be customized", async () => {
+    renderLibrary({
+      customizePrompt: async () => {
+        throw new Error(".specwright/prompts/fixer.md already exists.")
+      }
+    })
+    await openRules()
+    fireEvent.click(await screen.findByRole("button", { name: /^Fixer/ }))
+    fireEvent.click(await screen.findByRole("button", { name: "Customize" }))
+
+    expect(await screen.findByText("Not customized: .specwright/prompts/fixer.md already exists.")).toBeTruthy()
+  })
+
+  it("offers Customize only on a default prompt, Compare and Revert only on a customized one", async () => {
+    renderLibrary()
+    await openRules()
+    fireEvent.click(await screen.findByRole("button", { name: /^Fixer/ }))
+    expect(await screen.findByRole("button", { name: "Customize" })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "Compare with default" })).toBeNull()
+
+    fireEvent.click(screen.getByRole("button", { name: /^Reviewer/ }))
+    expect(await screen.findByRole("button", { name: "Compare with default" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Revert to default" })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "Customize" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull()
+  })
+
+  it("Compare with default shows the default against the customized copy", async () => {
+    const asked: unknown[] = []
+    renderLibrary({
+      compareWithDefault: async (payload) => {
+        asked.push(payload)
+        return { default: "Review.\nThe default's line.\n", customized: "Review.\nMy line.\n" }
+      }
+    })
+    await openRules()
+    fireEvent.click(await screen.findByRole("button", { name: /^Reviewer/ }))
+
+    fireEvent.click(await screen.findByRole("button", { name: "Compare with default" }))
+
+    const diff = await screen.findByRole("list", { name: "The default against yours" })
+    expect(within(diff).getByText("The default's line.")).toBeTruthy()
+    expect(within(diff).getByText("My line.")).toBeTruthy()
+    expect(asked).toEqual([{ project: PROJECT, prompt: "reviewer" }])
+  })
+
+  it("Revert to default asks first; Cancel keeps the copy, Revert deletes it and shows the default", async () => {
+    const reverted: unknown[] = []
+    let rules = RULES
+    renderLibrary({
+      rules: async () => rules,
+      revertPrompt: async (payload) => {
+        reverted.push(payload)
+        rules = RULES.map((r) =>
+          r.group === "build" && r.prompt === "reviewer" ? { ...r, state: "default", scope: "engine", path: "reviewer.md" } : r
+        )
+        return undefined
+      }
+    })
+    await openRules()
+    fireEvent.click(await screen.findByRole("button", { name: /^Reviewer/ }))
+
+    fireEvent.click(await screen.findByRole("button", { name: "Revert to default" }))
+    const dialog = screen.getByRole("alertdialog", { name: "Revert Reviewer to the default?" })
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }))
+    expect(reverted).toEqual([])
+
+    fireEvent.click(screen.getByRole("button", { name: "Revert to default" }))
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Revert" }))
+
+    await waitFor(() => expect(reverted).toEqual([{ project: PROJECT, prompt: "reviewer" }]))
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+    expect(await screen.findByRole("button", { name: "Customize" })).toBeTruthy()
+    expect(rows(screen.getByRole("region", { name: "Build prompts" }))).toContain("ReviewerDefault (engine)")
+  })
+
+  it("says the default changed since you customized, with Compare", async () => {
+    renderLibrary({
+      rules: async () => RULES.map((r) => (r.group === "build" && r.prompt === "reviewer" ? { ...r, defaultChanged: true } : r)),
+      compareWithDefault: async () => ({ default: "The new default.\n", customized: "Mine.\n" })
+    })
+    await openRules()
+    fireEvent.click(await screen.findByRole("button", { name: /^Reviewer/ }))
+
+    const notice = await screen.findByRole("note", { name: "The default changed since you customized" })
+    fireEvent.click(within(notice).getByRole("button", { name: "Compare" }))
+
+    expect(within(await screen.findByRole("list", { name: "The default against yours" })).getByText("The new default.")).toBeTruthy()
+  })
+
+  it("shows no notice when the default is the one customized", async () => {
+    renderLibrary()
+    await openRules()
+    fireEvent.click(await screen.findByRole("button", { name: /^Reviewer/ }))
+
+    expect(await screen.findByRole("button", { name: "Compare with default" })).toBeTruthy()
+    expect(screen.queryByRole("note", { name: "The default changed since you customized" })).toBeNull()
   })
 })
