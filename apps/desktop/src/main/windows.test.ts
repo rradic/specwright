@@ -158,4 +158,25 @@ describe("project windows", () => {
     fake.project[1]?.events.closed()
     expect([...engines.running.keys()]).toEqual([join(dir, "a")])
   })
+
+  it("sends a project's terminal events to its window only, and ends its terminal when the window closes (#43)", async () => {
+    const fake = fakeFactory()
+    const stopped: string[] = []
+    const windows = createProjectWindows({
+      appState: state,
+      describeProject,
+      factory: fake.factory,
+      engines: noEngines,
+      terminals: { stop: (path) => stopped.push(path) }
+    })
+    await windows.open(join(dir, "a"))
+    await windows.open(join(dir, "b"))
+
+    windows.send(join(dir, "a"), "specwright:event:terminalOutput", "hello")
+    windows.send(join(dir, "c"), "specwright:event:terminalOutput", "nobody")
+    expect(fake.project.map((w) => w.sent)).toEqual([[["specwright:event:terminalOutput", "hello"]], []])
+
+    fake.project[0]?.events.closed()
+    expect(stopped).toEqual([join(dir, "a")])
+  })
 })

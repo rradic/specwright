@@ -124,5 +124,17 @@
   "settings.accounts.remove": "Remove",
   "settings.accounts.removeFailed": "The credential could not be removed: {reason}",
   "settings.accounts.github": "GitHub",
-  "settings.accounts.github.later": "Connecting a GitHub account comes in a later version."
+  "settings.accounts.github.later": "Connecting a GitHub account comes in a later version.",
+  "agent.picker.label": "Agent",
+  "agent.claude": "Claude Code",
+  "agent.claude.found": "Claude Code found on the PATH",
+  "agent.claude.missing": "Claude Code not found on the PATH",
+  "agent.claude.missing.short": "not found",
+  "terminal.label": "Terminal",
+  "terminal.setupToken.run": "Run claude setup-token",
+  "terminal.setupToken.again": "Run it again",
+  "terminal.exited": "The command ended with code {code}.",
+  "terminal.startFailed": "The terminal could not start: {reason}",
+  "onboarding.claude.terminalLead": "Run claude setup-token below and sign in; the token it prints is stored for you. Or paste a token or an API key.",
+  "onboarding.claude.captureRefused": "A token was found in the output but not stored: {reason}"
 }

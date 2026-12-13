@@ -1,3 +1,4 @@
+import { homedir } from "node:os"
 import { join } from "node:path"
 import {
   applyOnboarding,
@@ -6,17 +7,21 @@ import {
   describeProject,
   type Endpoint,
   KeychainUnavailableError,
+  loginShellPath,
   machineAccounts,
   onboardingView,
+  onPath,
   openAppState,
   readCredentials,
   storeClaudeCredential
 } from "@specwright/engine"
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, utilityProcess } from "electron"
+import { spawn as spawnPty } from "node-pty"
 import { toEngineArgs } from "../engine/args"
 import { registerHandlers } from "../shared/bridge"
 import { createProjectEngines, type EngineProcess } from "./engines"
 import { createHandlers } from "./handlers"
+import { createSetupTokenTerminals, type Pty } from "./terminal"
 import { createProjectWindows, type WindowEvents, type WindowHandle } from "./windows"
 
 /** Milliseconds between a project engine's polls of GitHub while its window is visible (brief §5). */
@@ -49,6 +54,27 @@ function spawnEngine(root: string, onExit: (code: number) => void): EngineProces
       engine.close()
       child.kill()
     }
+  }
+}
+
+/** The user's login shell: it runs `claude setup-token` and gives the PATH `claude` and `gh` are found on. */
+const SHELL = process.env.SHELL || "/bin/zsh"
+
+/** `claude setup-token` in a pty, through the login shell so its PATH and a missing `claude` read as in Terminal. */
+function spawnSetupToken(size: { cols: number; rows: number }): Pty {
+  const pty = spawnPty(SHELL, ["-ilc", "claude setup-token"], {
+    name: "xterm-256color",
+    cols: size.cols,
+    rows: size.rows,
+    cwd: homedir(),
+    env: process.env
+  })
+  return {
+    onData: (listener) => void pty.onData(listener),
+    onExit: (listener) => void pty.onExit(listener),
+    write: (data) => pty.write(data),
+    resize: (cols, rows) => pty.resize(cols, rows),
+    kill: () => pty.kill()
   }
 }
 
@@ -112,12 +138,23 @@ function browserWindow(
 }
 
 void app.whenReady().then(async () => {
+  // Opened from the Finder, the app has launchd's bare PATH; adopt the login shell's before anything looks for `claude`.
+  if (process.platform !== "win32") {
+    const path = await loginShellPath(SHELL)
+    if (path) process.env.PATH = path
+  }
   const appState = openAppState()
   const engines = createProjectEngines(spawnEngine)
+  const terminals = createSetupTokenTerminals({
+    spawn: spawnSetupToken,
+    store: (token) => storeClaudeCredential(appState, keychain, token),
+    send: (path, ipcName, payload) => windows.send(path, ipcName, payload)
+  })
   const windows = createProjectWindows({
     appState,
     describeProject,
     engines,
+    terminals,
     factory: {
       project: (path, bounds, events) => browserWindow(bounds ?? { width: 1440, height: 900 }, { project: path }, events),
       welcome: (events) => browserWindow({ width: 960, height: 640 }, {}, events)
@@ -140,6 +177,8 @@ void app.whenReady().then(async () => {
         read: () => readCredentials(appState, keychain)
       },
       engines,
+      terminals,
+      agents: async () => ({ claude: await onPath("claude") }),
       windows: {
         open: (path) => windows.open(path),
         openFolder: async () => {

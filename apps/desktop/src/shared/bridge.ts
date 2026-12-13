@@ -149,6 +149,17 @@ export type SaveCredentialResult =
 /** A run that started, or why the engine refused to start one (the engine's `Started`). */
 export type Started = { readonly ok: true; readonly run: string } | { readonly ok: false; readonly reason: string }
 
+/** The size of the terminal pane, in character cells. */
+export interface TerminalSize {
+  readonly cols: number
+  readonly rows: number
+}
+
+/** Which agents the machine has: whether `claude` is on the PATH. */
+export interface AgentAvailability {
+  readonly claude: boolean
+}
+
 export interface StartRequest {
   /** The project's folder. */
   readonly project: string
@@ -182,6 +193,16 @@ export const channels = {
   /** Stores a pasted Claude token or API key, sealed by the keychain, replacing the one before. */
   saveClaudeCredential: channel<string, SaveCredentialResult>(),
   removeCredential: channel<CredentialKind, undefined>(),
+  /**
+   * Runs `claude setup-token` in the project window's terminal, ending the one before. Its output
+   * comes back as `terminalOutput`; a token in it is stored by main and reported as `claudeCaptured`.
+   */
+  setupTokenStart: channel<{ readonly project: string; readonly size: TerminalSize }, undefined>(),
+  /** Keys typed in the terminal. */
+  terminalInput: channel<{ readonly project: string; readonly data: string }, undefined>(),
+  terminalResize: channel<{ readonly project: string; readonly size: TerminalSize }, undefined>(),
+  /** Whether the agents Specwright drives are installed. */
+  agents: channel<undefined, AgentAvailability>(),
   /** Starts a run on the spec; main hands the project's engine the credentials, decrypted only then. */
   start: channel<StartRequest, Started>()
 }
@@ -196,7 +217,13 @@ const event = <Payload>(): BridgeEvent<Payload> => ({})
 /** What main sends a window; a project window hears only its own project's. */
 export const events = {
   /** The window's project engine read the overview again after its tracker changed. */
-  overviewUpdated: event<OverviewUpdate>()
+  overviewUpdated: event<OverviewUpdate>(),
+  /** Output of the window's terminal, as the command wrote it. */
+  terminalOutput: event<string>(),
+  /** The terminal's command ended, with its exit code. */
+  terminalExit: event<number>(),
+  /** A token was captured from `claude setup-token`'s output: what was stored, or why not. */
+  claudeCaptured: event<SaveCredentialResult>()
 }
 
 export type Events = typeof events

@@ -1,4 +1,5 @@
 import type {
+  AgentAvailability,
   BridgeHandlers,
   CredentialKind,
   CredentialSummary,
@@ -8,7 +9,8 @@ import type {
   ProjectSummary,
   RecentProject,
   SaveCredentialResult,
-  Started
+  Started,
+  TerminalSize
 } from "../shared/bridge"
 
 /** Secrets in clear, as the engine's `start` takes them (the engine's `Credentials`). */
@@ -48,6 +50,14 @@ export interface HandlerDeps {
     /** Decrypts every stored credential; called only as a run starts. */
     read(): Promise<Credentials>
   }
+  /** The setup-token terminal of each project window (`createSetupTokenTerminals`). */
+  readonly terminals: {
+    start(project: string, size: TerminalSize): void
+    input(project: string, data: string): void
+    resize(project: string, size: TerminalSize): void
+  }
+  /** Whether `claude` is on the PATH (the engine's `onPath`). */
+  readonly agents: () => Promise<AgentAvailability>
   /** The engine of each open project (`createProjectEngines`); throws for a project with none. */
   readonly engines: { get(path: string): ProjectEngine }
 }
@@ -90,6 +100,19 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       deps.credentials.remove(kind)
       return undefined
     },
+    setupTokenStart: ({ project, size }) => {
+      deps.terminals.start(project, size)
+      return undefined
+    },
+    terminalInput: ({ project, data }) => {
+      deps.terminals.input(project, data)
+      return undefined
+    },
+    terminalResize: ({ project, size }) => {
+      deps.terminals.resize(project, size)
+      return undefined
+    },
+    agents: () => deps.agents(),
     // Decrypted at this moment and only for the engine; the renderer gets back the run or the refusal.
     start: async ({ project, spec }) => {
       const engine = deps.engines.get(project)

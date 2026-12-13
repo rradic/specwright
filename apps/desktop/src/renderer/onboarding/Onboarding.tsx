@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import type { OnboardingAnswers, OnboardingView, Question } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 import { t } from "../i18n/t"
@@ -27,6 +27,7 @@ export function Onboarding({ project, onCreated }: { project: string; onCreated:
   const [creating, setCreating] = useState(false)
   // Bumped when a credential is saved, so the plan is read again with it.
   const [accounts, setAccounts] = useState(0)
+  const credentialSaved = useCallback(() => setAccounts((n) => n + 1), [])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `accounts` only triggers a fresh read once a credential is saved.
   useEffect(() => {
@@ -81,7 +82,7 @@ export function Onboarding({ project, onCreated }: { project: string; onCreated:
         </header>
         {view.questions.map((q) =>
           q.id === "claude" ? (
-            <ClaudeQuestion key={q.id} question={q} onSaved={() => setAccounts((n) => n + 1)} />
+            <ClaudeQuestion key={q.id} project={project} question={q} onSaved={credentialSaved} />
           ) : (
             <QuestionCard key={q.id} question={q} onAnswer={(value) => setAnswers((a) => ({ ...a, [q.id]: value }))} />
           )

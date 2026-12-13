@@ -5,7 +5,7 @@ import { type MessageKey, t } from "../i18n/t"
 import { colors, fonts, radius, target } from "../theme/tokens"
 import { secondaryButton } from "./buttons"
 
-const refusalKey = {
+export const refusalKey = {
   empty: "credential.refusal.empty",
   spaces: "credential.refusal.spaces",
   keychain: "credential.refusal.keychain"

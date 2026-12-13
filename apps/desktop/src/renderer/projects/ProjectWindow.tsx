@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { useBridge } from "../bridge/BridgeProvider"
 import { Onboarding } from "../onboarding/Onboarding"
 import type { ScreenDefinition } from "../screens/registry"
+import { AgentPicker } from "../shell/AgentPicker"
 import { Shell } from "../shell/Shell"
 import { ProjectPicker } from "./ProjectPicker"
 
@@ -24,12 +25,14 @@ export function ProjectWindow({ project, screens }: { project: string; screens: 
   }, [bridge, project])
 
   if (setUp === undefined) return null
+  const agentPicker = <AgentPicker />
+  const slots = { projectPicker: <ProjectPicker project={project} />, agentPicker }
   return (
     <Shell
       // A new key once set up remounts the picker, so it reads the new source.
       key={setUp ? "project" : "onboarding"}
       screens={screens}
-      slots={{ projectPicker: <ProjectPicker project={project} /> }}
+      slots={slots}
       content={setUp ? undefined : <Onboarding project={project} onCreated={() => setSetUp(true)} />}
     />
   )
