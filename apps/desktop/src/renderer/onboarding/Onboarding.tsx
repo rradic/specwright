@@ -26,7 +26,18 @@ function withDefaults(questions: readonly Question[], answers: OnboardingAnswers
  * (ticket #45): only the questions open when it opened are shown, each staying once answered, and
  * finishing leaves the config as it is.
  */
-export function Onboarding({ project, onCreated, finishing = false }: { project: string; onCreated: () => void; finishing?: boolean }) {
+export function Onboarding({
+  project,
+  onCreated,
+  onCancel,
+  finishing = false
+}: {
+  project: string
+  onCreated: () => void
+  /** Leaves the shortened onboarding for the project's screens. */
+  onCancel?: () => void
+  finishing?: boolean
+}) {
   const bridge = useBridge()
   const [answers, setAnswers] = useState<OnboardingAnswers>({})
   const [view, setView] = useState<OnboardingView>()
@@ -156,6 +167,24 @@ export function Onboarding({ project, onCreated, finishing = false }: { project:
               }}
             >
               {t("onboarding.skip")}
+            </button>
+          ) : null}
+          {finishing && onCancel ? (
+            <button
+              type="button"
+              onClick={onCancel}
+              style={{
+                minHeight: target,
+                padding: "0 14px",
+                borderRadius: radius.control,
+                border: `1px solid ${colors.border}`,
+                background: "transparent",
+                color: colors.text,
+                cursor: "pointer",
+                font: "inherit"
+              }}
+            >
+              {t("onboarding.finish.cancel")}
             </button>
           ) : null}
           {open > 0 ? (

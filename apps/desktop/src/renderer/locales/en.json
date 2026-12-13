@@ -58,6 +58,7 @@
   "onboarding.finish.title": "Finish setting up {name}",
   "onboarding.finish.lead": "The project is already configured; answer what this machine lacks. project.yaml stays as it is.",
   "onboarding.finish": "Finish setup",
+  "onboarding.finish.cancel": "Back to project",
   "onboarding.finish.failed": "Setup could not be finished: {reason}",
   "onboarding.loadFailed": "The repo could not be scanned: {reason}",
   "onboarding.yaml.label": "project.yaml",

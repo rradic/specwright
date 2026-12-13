@@ -160,6 +160,15 @@ describe("applyOnboarding", () => {
     expect(await simpleGit(root).status()).toMatchObject({ files: [] })
   })
 
+  it("writes nothing at all on a committed config, not even .gitignore or a glossary", async () => {
+    const committed = "source: github\npr: github\nbase: main\npaths:\n  adr: docs/adr/\n  glossary: GLOSSARY.md\n"
+    const root = await repo({ ".specwright/project.yaml": committed })
+
+    await applyOnboarding(root, {}, connected)
+
+    expect(await simpleGit(root).status()).toMatchObject({ files: [] })
+  })
+
   it.each(["../outside.md", "/tmp/outside.md"])("refuses a glossary path outside the repo (%s), writing nothing", async (glossary) => {
     const root = await repo()
 

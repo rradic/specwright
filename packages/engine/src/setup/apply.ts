@@ -150,11 +150,13 @@ export async function applyOnboarding(
     .map((q) => q.id)
   if (open.length > 0) throw new Error(`Onboarding has open questions: ${open.join(", ")}`)
 
-  // A committed config the answers change nothing in (only this machine's questions were open) is left byte for byte as it is.
-  const glossaryFile =
-    existing !== undefined && !changes(configAnswers(existing), answers)
-      ? glossaryPath(scan.root, configAnswers(existing).glossary!)
-      : await writeProject(scan, existing, answers)
+  // A committed config the answers change nothing in (only this machine's questions were open) is left as it is:
+  // no rewrite, no .gitignore line, no glossary file.
+  if (existing !== undefined && !changes(configAnswers(existing), answers)) {
+    glossaryPath(scan.root, configAnswers(existing).glossary!)
+    return
+  }
+  const glossaryFile = await writeProject(scan, existing, answers)
   await ignoreLogs(scan.root)
   await skeletonGlossary(scan.root, glossaryFile)
 }

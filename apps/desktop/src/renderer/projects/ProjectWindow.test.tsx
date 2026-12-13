@@ -82,6 +82,17 @@ describe("ProjectWindow", () => {
     expect((screen.getByRole("button", { name: "Finish setup" }) as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it("lets the shortened onboarding be left for the project's screens, the banner staying", async () => {
+    renderConfigured()
+
+    fireEvent.click(within(await screen.findByRole("alert", { name: "Setup incomplete" })).getByRole("button", { name: "Finish setup" }))
+    await screen.findByRole("heading", { name: "Finish setting up shop" })
+    fireEvent.click(screen.getByRole("button", { name: "Back to project" }))
+
+    expect(screen.queryByRole("heading", { name: "Finish setting up shop" })).toBeNull()
+    expect(await screen.findByRole("alert", { name: "Setup incomplete" })).toBeTruthy()
+  })
+
   it("leaves the shortened onboarding once the machine's question is answered, with no change to the config, and drops the banner", async () => {
     const { applied, capture } = renderConfigured()
 

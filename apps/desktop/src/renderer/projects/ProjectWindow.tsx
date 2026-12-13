@@ -61,6 +61,7 @@ export function ProjectWindow({ project, screens }: { project: string; screens: 
           <Onboarding
             project={project}
             finishing
+            onCancel={() => setFinishing(false)}
             onCreated={() => {
               setFinishing(false)
               void client.invalidateQueries({ queryKey: setupKey(project) })
