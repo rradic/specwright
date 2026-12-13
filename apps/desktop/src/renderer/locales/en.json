@@ -1,0 +1,18 @@
+{
+  "app.name": "Specwright",
+  "shell.topBar.label": "Project bar",
+  "shell.tabs.label": "Tabs",
+  "shell.decisions.waiting.one": "{count} decision waiting",
+  "shell.decisions.waiting.other": "{count} decisions waiting",
+  "shell.activityBar.label": "Screens",
+  "shell.statusBar.label": "Status",
+  "shell.statusBar.version": "Specwright {version}",
+  "screen.chat": "Chat, specs and artifacts",
+  "screen.graph": "Ticket graph and rounds",
+  "screen.kanban": "Kanban and lane",
+  "screen.build": "Build: terminal and logs",
+  "screen.uml": "Code and UML",
+  "screen.library": "Knowledge, skills and rules",
+  "screen.sessions": "All sessions",
+  "screen.settings": "Settings"
+}

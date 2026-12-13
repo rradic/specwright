@@ -11,7 +11,8 @@
     "fix": "biome check --write .",
     "build": "pnpm -r build",
     "test": "vitest run",
-    "sandcastle": "node .sandcastle/main.ts"
+    "sandcastle": "node .sandcastle/main.ts",
+    "dist:mac": "pnpm --filter @specwright/desktop dist:mac"
   },
   "devDependencies": {
     "@ai-hero/sandcastle": "^0.12.0",
