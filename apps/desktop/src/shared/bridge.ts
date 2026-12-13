@@ -459,6 +459,8 @@ export interface StartRequest {
   /** The project's folder. */
   readonly project: string
   readonly spec: number
+  /** "Notify me when the run ends or a ticket fails" (#54), stored with the run on its `run.start`; on when absent. */
+  readonly notify?: boolean
 }
 
 export const channels = {

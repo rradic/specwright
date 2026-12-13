@@ -35,7 +35,7 @@ const started: RunEvent[] = [
 
 function renderBuild(overrides: FakeBridgeImpl = {}) {
   const bridge = createFakeBridge({
-    liveRuns: async () => [{ project: PROJECT, run, lane, spec: 50, since: at }],
+    liveRuns: async () => [{ project: PROJECT, run, lane, spec: 50, since: at, notify: true }],
     runs: async () => [{ run, start: at, merged: [], failed: [] }],
     runHistory: async () => ({ events: started, blocks: [] }),
     refresh: async () => undefined,

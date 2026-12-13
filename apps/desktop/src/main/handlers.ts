@@ -52,7 +52,7 @@ export interface ProjectEngine {
   refresh(): Promise<void>
   pause(): Promise<void>
   resume(): Promise<void>
-  start(spec: number, options: { readonly credentials: Credentials }): Promise<Started>
+  start(spec: number, options: { readonly credentials: Credentials; readonly notify?: boolean }): Promise<Started>
   plan(spec: number): Promise<RoundPlan>
   history(spec: number, run: string): Promise<RunHistory>
   runs(spec: number): Promise<readonly RunSummary[]>
@@ -306,9 +306,10 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     buildImage: ({ project, answers }) => deps.sandbox.build(project, answers),
     agents: () => deps.agents(),
     // Decrypted at this moment and only for the engine; the renderer gets back the run or the refusal.
-    start: async ({ project, spec }) => {
+    start: async ({ project, spec, notify }) => {
       const engine = deps.engines.get(project)
-      return engine.start(spec, { credentials: await deps.credentials.read() })
+      const credentials = await deps.credentials.read()
+      return engine.start(spec, notify === undefined ? { credentials } : { credentials, notify })
     },
     buildPlan: ({ project, spec }) => deps.engines.get(project).plan(spec),
     runs: ({ project, spec }) => deps.engines.get(project).runs(spec),

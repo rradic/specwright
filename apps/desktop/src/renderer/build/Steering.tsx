@@ -292,7 +292,7 @@ function BuildAgain({ spec, until }: { spec: number; until?: string | undefined 
         type="button"
         disabled={disabled}
         aria-describedby={held ? reasonId : undefined}
-        onClick={() => start.mutate()}
+        onClick={() => start.mutate({})}
         style={primary(disabled)}
       >
         {t("build.finish.buildAgain")}
@@ -498,7 +498,7 @@ const card: CSSProperties = {
 }
 
 /** An outlined button (Screens 3: the rest are secondary). */
-function secondaryOf(disabled: boolean): CSSProperties {
+export function secondaryOf(disabled: boolean): CSSProperties {
   return {
     minHeight: target,
     padding: "0 12px",
@@ -515,7 +515,7 @@ function secondaryOf(disabled: boolean): CSSProperties {
 export const secondary = secondaryOf(false)
 
 /** The view's one filled button, in the accent (an action). */
-function primary(disabled: boolean): CSSProperties {
+export function primary(disabled: boolean): CSSProperties {
   return {
     ...secondaryOf(disabled),
     border: 0,

@@ -52,14 +52,14 @@ export function usePastRun(project: string, spec: number, run: string) {
 }
 
 /**
- * Starts a run on the lane ("Build again", #55): a refusal comes back as its reason. A started run
+ * Starts a run on the lane ("Build again", #55; the Build dialog with its Notify choice, #54): a refusal comes back as its reason. A started run
  * shows once its `run.start` arrives; the lane's runs and live runs are read again meanwhile.
  */
 export function useStartRun(project: string, spec: number) {
   const bridge = useBridge()
   const client = useQueryClient()
   return useMutation({
-    mutationFn: () => bridge.start({ project, spec }),
+    mutationFn: (options: { readonly notify?: boolean }) => bridge.start({ project, spec, ...options }),
     onSuccess: (started) => {
       if (!started.ok) return
       void client.invalidateQueries({ queryKey: runsKey(project, spec) })
