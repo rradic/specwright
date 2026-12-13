@@ -97,7 +97,7 @@ describe("sessions without a project (#63)", () => {
 
 describe("a session without a project opened from a project's Sessions screen (#81)", () => {
   it("shows the session the window was opened for", async () => {
-    renderScratch({ takeSessionToOpen: async (window) => (window === null ? "s-1" : null) })
+    renderScratch({ takeSessionToOpen: async (window) => (window === null ? { session: "s-1" } : null) })
     const pane = await screen.findByRole("region", { name: "Session" })
     expect(await within(pane).findByText("What if…")).toBeTruthy()
   })
@@ -105,7 +105,7 @@ describe("a session without a project opened from a project's Sessions screen (#
   it("shows a session another window sent while it is open", async () => {
     const { bridge } = renderScratch()
     expect(screen.getByText("Welcome")).toBeTruthy()
-    act(() => bridge.emit("openSession", "s-1"))
+    act(() => bridge.emit("openSession", { session: "s-1" }))
     expect(await within(await screen.findByRole("region", { name: "Session" })).findByText("What if…")).toBeTruthy()
   })
 })

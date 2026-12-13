@@ -45,6 +45,7 @@ import {
   type SessionHistoryQuery,
   type SessionRecord,
   type SessionStatus,
+  type SessionToOpen,
   type SettingsResult,
   type ShellOutput,
   type ShellView,
@@ -253,7 +254,7 @@ export interface HandlerDeps {
   /** The chat sessions of every window (the engine's `createChat` over `sdkChatAgent`). */
   readonly chat: ChatSessions
   /** Opens a session in its own window (`createSessionOpener`, #81). */
-  readonly sessions: { open(session: string): Promise<void>; take(window: string | null): string | null }
+  readonly sessions: { open(session: SessionToOpen): Promise<void>; take(window: string | null): SessionToOpen | null }
 }
 
 /** One handler per bridge channel; a channel without a handler fails typecheck. */

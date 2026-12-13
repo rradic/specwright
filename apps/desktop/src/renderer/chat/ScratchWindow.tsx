@@ -1,11 +1,12 @@
 import { type QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query"
 import { type ReactNode, useEffect, useState } from "react"
-import type { SessionListItem } from "../../shared/bridge"
+import type { SessionListItem, SessionToOpen } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 import { applyChatUpdate, chatModelKey, chatSessionsKey, useChatModel, useChatSessions } from "../data/chat"
 import { t } from "../i18n/t"
 import { reasonOf } from "../reasonOf"
 import { colors, fonts } from "../theme/tokens"
+import { useUiStore } from "../ui/store"
 import { SessionPane } from "./Chat"
 import { newButton, note, Sessions } from "./Sidebar"
 
@@ -43,11 +44,15 @@ function ScratchLayout({ children }: { children: ReactNode }) {
   // A project window's Sessions screen opened a session without a project here (#81): live, or as this window loaded.
   useEffect(() => {
     let live = true
-    const off = bridge.on("openSession", setActive)
+    const show = (to: SessionToOpen) => {
+      useUiStore.getState().revealBlock(to)
+      setActive(to.session)
+    }
+    const off = bridge.on("openSession", show)
     void bridge
       .takeSessionToOpen(null)
-      .then((id) => {
-        if (live && id !== null) setActive(id)
+      .then((to) => {
+        if (live && to !== null) show(to)
       })
       .catch(() => {})
     return () => {

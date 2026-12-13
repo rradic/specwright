@@ -220,6 +220,30 @@ describe("Chat (#57)", () => {
   })
 })
 
+describe("opening a session at a search hit (#82)", () => {
+  it("scrolls to the hit's block, marks it, and takes the ask", async () => {
+    const scrolled: Element[] = []
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this)
+    }
+    useUiStore.getState().revealBlock({ session: "s-1", seq: 2 })
+    renderChat({
+      session,
+      status: { working: false, queued: [] },
+      events: [event(1, { kind: "user", text: "Translate the menu" }), event(2, { kind: "text", text: "The labels are in ćirilica." })]
+    })
+
+    const block = await screen.findByText("The labels are in ćirilica.")
+    await waitFor(() => expect(scrolled).toHaveLength(1))
+    expect(scrolled[0]?.contains(block)).toBe(true)
+    expect(scrolled[0]?.contains(screen.getByText("Translate the menu"))).toBe(false)
+    expect(scrolled[0]?.getAttribute("aria-current")).toBe("true")
+    expect(useUiStore.getState().revealedBlock).toBeUndefined()
+    // jsdom has no scrollIntoView; take the stand-in back out.
+    delete (Element.prototype as Partial<Element>).scrollIntoView
+  })
+})
+
 describe("slash commands and chips (#60)", () => {
   const idle = { session, status: { working: false, queued: [] }, events: [] } satisfies SessionView
 
