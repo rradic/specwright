@@ -26,7 +26,7 @@ type OpenShells = readonly OpenShell[]
 const noOutputYet = (): Map<string, ShellEvent[]> => new Map()
 
 /** The size a shell starts at, before its view measures itself and resizes it. */
-const START_SIZE = { cols: 80, rows: 12 }
+export const START_SIZE = { cols: 80, rows: 12 }
 
 /** ⌃` (Control and the backquote key), on every keyboard layout that has the key. */
 const isToggle = (event: KeyboardEvent) => event.ctrlKey && !event.metaKey && (event.code === "Backquote" || event.key === "`")
@@ -279,12 +279,21 @@ export function TerminalPanel({ layout, onLayout, session }: TerminalPanelProps)
           </p>
         ) : null}
         {shells.length === 0 ? <p style={{ ...note, padding: 16 }}>{t("terminal.none")}</p> : null}
+        {/* A command Specwright typed but never runs (#68): the user reads it and decides. */}
+        {shells.find((shell) => shell.id === shown)?.prepared === undefined ? null : (
+          <p style={{ ...note, padding: "6px 12px", borderBottom: `1px solid ${colors.border}` }}>{t("terminal.prepared")}</p>
+        )}
         {shells.map((shell) => (
           <ShellScreen
             key={shell.id}
             initial={shell}
             claim={() => claimMissed(shell.id)}
             active={visible && shell.id === shown}
+            onInput={() =>
+              setShells((open) =>
+                open.map((one) => (one.id === shell.id && one.prepared !== undefined ? { ...one, prepared: undefined } : one))
+              )
+            }
             selections={selections.current}
           />
         ))}
@@ -302,11 +311,14 @@ function ShellScreen({
   initial,
   claim,
   active,
+  onInput,
   selections
 }: {
   initial: ShellView
   claim: () => readonly ShellEvent[]
   active: boolean
+  /** The user typed in the shell. */
+  onInput: () => void
   /** Where the view says how to read its selection, for ⌘I. */
   selections: Map<string, () => string>
 }) {
@@ -314,6 +326,8 @@ function ShellScreen({
   // What the shell had sent when its view mounted; later output comes as events.
   const first = useRef(initial)
   const claimMissed = useRef(claim)
+  const input = useRef(onInput)
+  input.current = onInput
   const bridge = useBridge()
   const host = useRef<HTMLDivElement>(null)
   const fit = useRef<FitAddon>(undefined)
@@ -350,7 +364,10 @@ function ShellScreen({
     term.write(first.current.output)
     // Output that came between the panel learning of the shell and this view mounting.
     for (const event of claimMissed.current()) if (event.kind === "output") take(event.data, event.end)
-    const typed = term.onData((data) => void bridge.shellInput({ shell: id, data }).catch(() => {}))
+    const typed = term.onData((data) => {
+      input.current()
+      void bridge.shellInput({ shell: id, data }).catch(() => {})
+    })
     const resized = term.onResize((size) => void bridge.shellResize({ shell: id, size }).catch(() => {}))
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => fitter.fit())
     observer?.observe(element)

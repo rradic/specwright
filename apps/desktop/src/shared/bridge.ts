@@ -286,12 +286,16 @@ export interface TerminalSize {
   readonly rows: number
 }
 
-/** A shell of the terminal panel (the engine's `ShellView`): its tab number and recent output, up to `end` characters sent in all (#65). */
+/**
+ * A shell of the terminal panel (the engine's `ShellView`): its tab number and recent output, up to
+ * `end` characters sent in all (#65), and the command Specwright typed on its input line (#68).
+ */
 export interface ShellView {
   readonly id: string
   readonly number: number
   readonly output: string
   readonly end: number
+  readonly prepared?: string
 }
 
 /** What ⌘I attaches of a shell (the engine's `ShellOutput`, #66): its last command's output, else its last 200 lines. */
@@ -659,8 +663,11 @@ export const channels = {
   terminalInput: channel<{ readonly project: string; readonly data: string }, undefined>(),
   /** The terminal panel's open shells of the project, with their recent output (#65). */
   shells: channel<string, readonly ShellView[]>(),
-  /** Starts a shell in the project's root; its output comes back as `shellEvent`. */
-  shellOpen: channel<{ readonly project: string; readonly size: TerminalSize }, ShellView>(),
+  /**
+   * Starts a shell in the project's root; its output comes back as `shellEvent`. A `prepared`
+   * command is typed on its input line without a newline, never run (#68); one with a line break is refused.
+   */
+  shellOpen: channel<{ readonly project: string; readonly size: TerminalSize; readonly prepared?: string }, ShellView>(),
   /** Keys typed in a shell of the panel. */
   shellInput: channel<{ readonly shell: string; readonly data: string }, undefined>(),
   shellResize: channel<{ readonly shell: string; readonly size: TerminalSize }, undefined>(),

@@ -11,12 +11,16 @@ export type TerminalEvent =
   | { readonly kind: "output"; readonly shell: string; readonly data: string; readonly end: number }
   | { readonly kind: "exit"; readonly shell: string; readonly code: number }
 
-/** A shell as the panel draws it: its tab number and its recent output, up to `end` characters sent in all. */
+/**
+ * A shell as the panel draws it: its tab number and its recent output, up to `end` characters sent
+ * in all, and the command Specwright typed on its input line when it opened one (#68).
+ */
 export interface ShellView {
   readonly id: string
   readonly number: number
   readonly output: string
   readonly end: number
+  readonly prepared?: string
 }
 
 /**
@@ -41,8 +45,12 @@ export interface TerminalsOptions {
 }
 
 export interface Terminals {
-  /** Starts a shell in the project's root. */
-  open(project: string, size: PtySize): ShellView
+  /**
+   * Starts a shell in the project's root. A `prepared` command (#68) is typed on its input line
+   * once the shell first shows output (its prompt), without a newline: it runs only when the user
+   * presses Enter (Actions 2, 3). A command holding a line break is refused, as it would run.
+   */
+  open(project: string, size: PtySize, prepared?: string): ShellView
   write(shell: string, data: string): void
   resize(shell: string, size: PtySize): void
   /** Ends a shell. */
@@ -64,9 +72,21 @@ interface Shell {
   readonly number: number
   readonly pty: ReturnType<SpawnPty>
   readonly commands: ShellCommands
+  /** The prepared command: typed at the shell's first output, and dropped at the user's first input. */
+  prepared?: string
+  /** The prepared command has been typed. */
+  typed: boolean
   output: string
   end: number
 }
+
+const view = ({ id, number, output, end, prepared }: Shell): ShellView => ({
+  id,
+  number,
+  output,
+  end,
+  ...(prepared === undefined ? {} : { prepared })
+})
 
 export function createTerminals({ spawn, emit, scrollback = SCROLLBACK, now = Date.now }: TerminalsOptions): Terminals {
   const shells = new Map<string, Shell>()
@@ -81,15 +101,32 @@ export function createTerminals({ spawn, emit, scrollback = SCROLLBACK, now = Da
   }
 
   return {
-    open(project, size) {
+    open(project, size, prepared) {
+      if (prepared !== undefined && /[\r\n]/.test(prepared))
+        throw new Error("A prepared command can't hold a line break: it would run by itself.")
       const id = `shell-${++next}`
       const number = (numbers.get(project) ?? 0) + 1
       numbers.set(project, number)
       const pty = spawn({ cwd: project, cols: size.cols, rows: size.rows })
-      const shell: Shell = { id, project, number, pty, commands: createShellCommands({ now }), output: "", end: 0 }
+      const shell: Shell = {
+        id,
+        project,
+        number,
+        pty,
+        commands: createShellCommands({ now }),
+        ...(prepared === undefined || prepared === "" ? {} : { prepared }),
+        typed: false,
+        output: "",
+        end: 0
+      }
       shells.set(id, shell)
       pty.onData((raw) => {
         if (shells.get(id) !== shell) return
+        // Typed only once the shell reads its input line: keys sent before it starts could be lost.
+        if (!shell.typed && shell.prepared !== undefined) {
+          shell.typed = true
+          pty.write(shell.prepared)
+        }
         // Each command's end gains its duration, so a view that mounts later draws the same blocks.
         const data = shell.commands.feed(raw)
         if (data === "") return
@@ -102,17 +139,22 @@ export function createTerminals({ spawn, emit, scrollback = SCROLLBACK, now = Da
         shells.delete(id)
         emit(project, { kind: "exit", shell: id, code: exitCode })
       })
-      return { id, number, output: "", end: 0 }
+      return view(shell)
     },
-    write: (id, data) => shells.get(id)?.pty.write(data),
+    write(id, data) {
+      const shell = shells.get(id)
+      if (shell === undefined) return
+      // The user has taken the input line over: the label no longer describes it.
+      delete shell.prepared
+      shell.pty.write(data)
+    },
     resize: (id, size) => shells.get(id)?.pty.resize(size),
     close,
     closeAll(project) {
       for (const shell of [...shells.values()]) if (shell.project === project) close(shell.id)
       numbers.delete(project)
     },
-    list: (project) =>
-      [...shells.values()].filter((shell) => shell.project === project).map(({ id, number, output, end }) => ({ id, number, output, end })),
+    list: (project) => [...shells.values()].filter((shell) => shell.project === project).map(view),
     lastOutput(id) {
       const shell = shells.get(id)
       if (shell === undefined) return undefined

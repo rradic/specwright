@@ -90,6 +90,17 @@ describe("the terminal panel (#65)", () => {
     await waitFor(() => expect(shellTabs()).toEqual(["Shell 4"]))
   })
 
+  it("labels a shell Specwright opened with a prepared command, and only that one (#68)", async () => {
+    renderPanel([
+      { id: "shell-1", number: 1, output: "$ ", end: 2 },
+      { id: "shell-2", number: 2, output: "$ git merge-tree", end: 16, prepared: "git merge-tree" }
+    ])
+    await waitFor(() => expect(shellTabs()).toEqual(["Shell 1", "Shell 2"]))
+    expect(within(panel()).getByText("Prepared command, press Enter to run")).toBeTruthy()
+    fireEvent.click(screen.getByRole("tab", { name: "Shell 1" }))
+    expect(within(panel()).queryByText("Prepared command, press Enter to run")).toBeNull()
+  })
+
   it("hides to a bar and comes back, and maximizes over the artifact panel but never over the chat", async () => {
     renderPanel([{ id: "shell-1", number: 1, output: "", end: 0 }])
     await waitFor(() => expect(shellTabs()).toEqual(["Shell 1"]))

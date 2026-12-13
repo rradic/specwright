@@ -5,7 +5,7 @@ import type { OutputBlock, RoundPlan, RunEvent, RunHistory } from "../../shared/
 import { BridgeProvider } from "../bridge/BridgeProvider"
 import { createFakeBridge, type FakeBridgeImpl } from "../bridge/fakeBridge"
 import { ProjectData } from "../data/ProjectData"
-import { initialUiState, useUiStore } from "../ui/store"
+import { activeScreenOf, initialUiState, useUiStore } from "../ui/store"
 import { Build } from "./Build"
 
 const PROJECT = "/work/shop"
@@ -376,15 +376,33 @@ describe("Steering a run and how it ends (#55)", () => {
     expect(within(banner).getByText(`GitHub holds requests until ${hhmm}.`)).toBeTruthy()
   })
 
-  it("lane-conflict and error: the message, with a place for Open terminal or Open log", async () => {
-    ended({ reason: "lane-conflict", message: "main conflicts with spec-50-build in a.ts" })
-    let banner = await screen.findByRole("status", { name: "Run ended" })
+  it("lane-conflict: the message, and Open terminal opens a shell in the project's root with the conflict's merge prepared, not run (#68)", async () => {
+    const opened: unknown[] = []
+    ended(
+      { reason: "lane-conflict", message: "main conflicts with spec-50-build in a.ts" },
+      {
+        overview: async () => ({ source: "github", base: "main", specs: [] }),
+        shellOpen: async (request) => {
+          opened.push(request)
+          return { id: "shell-1", number: 1, output: "", end: 0, prepared: request.prepared ?? "" }
+        }
+      }
+    )
+    const banner = await screen.findByRole("status", { name: "Run ended" })
     expect(within(banner).getByText("main conflicts with spec-50-build in a.ts")).toBeTruthy()
-    expect(banner.querySelector('[data-slot="open-terminal"]')).toBeTruthy()
+    fireEvent.click(within(banner).getByRole("button", { name: "Open terminal" }))
+    await waitFor(() =>
+      expect(opened).toEqual([
+        expect.objectContaining({ project: PROJECT, prepared: "git merge-tree --write-tree --name-only spec-50-build main" })
+      ])
+    )
+    // The Build tab now shows the Chat screen, whose terminal panel holds the new shell.
+    await waitFor(() => expect(activeScreenOf(useUiStore.getState())).toBe("chat"))
+  })
 
-    cleanup()
+  it("error: the message, with a place for Open log", async () => {
     ended({ reason: "error", message: "The preflight gate is red" })
-    banner = await screen.findByRole("status", { name: "Run ended" })
+    const banner = await screen.findByRole("status", { name: "Run ended" })
     expect(within(banner).getByText("The preflight gate is red")).toBeTruthy()
     expect(banner.querySelector('[data-slot="open-log"]')).toBeTruthy()
   })
