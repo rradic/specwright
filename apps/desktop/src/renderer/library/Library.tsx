@@ -35,7 +35,7 @@ import { InclusionControl, InclusionFooter, inclusionSummary, SkillInclusionCont
 import { NewDialog } from "./NewDialog"
 import { badge, groupHeading, ItemGroup, ItemRow, note } from "./parts"
 import { RolesImport } from "./RolesImport"
-import { RuleGroups, SkillGroups, SkillPreview, shownPath } from "./RulesAndSkills"
+import { GLOBAL_KNOWLEDGE, KnowledgePreview, RuleGroups, RulePreview, SkillGroups, SkillPreview, shownPath } from "./RulesAndSkills"
 
 type LibraryTab = "knowledge" | "rules" | "skills"
 type BuildRule = Extract<RuleItem, { group: "build" }>
@@ -71,7 +71,18 @@ function currentBuildRule(rules: readonly RuleItem[] | undefined, held: BuildRul
 }
 
 export function Library() {
-  const project = useProject()
+  return <LibraryView project={useProject()} />
+}
+
+/**
+ * The Welcome window's Library (#80; brief §7): only the user's global items, read-only, with
+ * their inclusion for sessions without a project. No project groups, no build prompts, no "New".
+ */
+export function WelcomeLibrary() {
+  return <LibraryView project={null} />
+}
+
+function LibraryView({ project }: { project: string | null }) {
   const knowledge = useKnowledge(project)
   const rules = useRules(project)
   const skills = useSkills(project)
@@ -139,7 +150,7 @@ export function Library() {
               </button>
             ))}
           </div>
-          {tab === "skills" ? null : (
+          {tab === "skills" || project === null ? null : (
             <button type="button" onClick={() => setCreating(true)} style={{ ...secondaryButton(), alignSelf: "flex-start" }}>
               {t("library.new")}
             </button>
@@ -158,6 +169,7 @@ export function Library() {
                 {(data) => (
                   <KnowledgeGroups
                     knowledge={data}
+                    scopes={project === null ? ["global"] : ["project", "global"]}
                     query={query}
                     selected={shown?.tab === "knowledge" ? shown.item : undefined}
                     onSelect={(item) => setSelected({ tab: "knowledge", item })}
@@ -169,9 +181,10 @@ export function Library() {
               <Loaded query={rules}>
                 {(data) => (
                   <>
-                    <RolesImport project={project} />
+                    {project === null ? null : <RolesImport project={project} />}
                     <RuleGroups
                       rules={data}
+                      shownGroups={project === null ? ["claude", "agent"] : ["claude", "agent", "build"]}
                       query={query}
                       selected={shown?.tab === "rules" ? shown.item : undefined}
                       onSelect={(item) => setSelected({ tab: "rules", item })}
@@ -185,6 +198,7 @@ export function Library() {
                 {(data) => (
                   <SkillGroups
                     skills={data}
+                    scopes={project === null ? ["global", "plugin"] : ["project", "global", "plugin"]}
                     query={query}
                     selected={shown?.tab === "skills" ? shown.item : undefined}
                     onSelect={(item) => setSelected({ tab: "skills", item })}
@@ -218,6 +232,15 @@ export function Library() {
           )}
           {shown === undefined ? (
             <p style={note}>{t("library.preview.none")}</p>
+          ) : shown.tab === "skills" ? (
+            <SkillPreview key={`${shown.item.scope}:${shown.item.path}`} project={project} skill={shown.item} />
+          ) : project === null ? (
+            // The Welcome window previews its global items; it has no project to edit them in (#80).
+            shown.tab === "knowledge" ? (
+              <KnowledgePreview key={`${shown.item.scope}:${shown.item.path}`} item={shown.item} />
+            ) : (
+              <RulePreview key={`${shown.item.scope}:${shown.item.path}`} project={null} rule={shown.item} />
+            )
           ) : shown.tab === "knowledge" ? (
             <KnowledgePane
               key={`${shown.item.scope}:${shown.item.path}`}
@@ -253,9 +276,7 @@ export function Library() {
                 onDeleted={() => setSelected(undefined)}
               />
             )
-          ) : (
-            <SkillPreview key={`${shown.item.scope}:${shown.item.path}`} project={project} skill={shown.item} />
-          )}
+          ) : null}
         </main>
       </div>
       {inclusion.data === undefined ? null : <InclusionFooter view={inclusion.data} />}
@@ -297,12 +318,15 @@ const matches = (item: KnowledgeItem, query: string) => {
 
 function KnowledgeGroups({
   knowledge,
+  scopes,
   query,
   selected,
   onSelect,
   summaryOf
 }: {
   knowledge: KnowledgeList
+  /** The groups shown; the Welcome window has no project (#80). */
+  scopes: readonly LibraryScope[]
   query: string
   selected: KnowledgeItem | undefined
   onSelect: (item: KnowledgeItem) => void
@@ -322,7 +346,7 @@ function KnowledgeGroups({
         ],
     global: filtering ? [] : [t("library.knowledge.noGlobal", { path: looked.global })]
   }
-  return (["project", "global"] as const).map((scope) => {
+  return scopes.map((scope) => {
     const items = shown.filter((i) => i.scope === scope)
     const notes = scope === "global" && items.length > 0 ? [] : empties[scope]
     if (items.length === 0 && notes.length === 0) return null
@@ -393,9 +417,6 @@ function KnowledgePane({
     />
   )
 }
-
-/** The global knowledge folder under the home folder, as the engine's `GLOBAL_KNOWLEDGE`. */
-const GLOBAL_KNOWLEDGE = ".specwright/knowledge"
 
 /** A Claude-loaded rule or an agent rule, editable in place. */
 function RuleEditor({

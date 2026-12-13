@@ -675,6 +675,7 @@
   "move.failed": "Not moved: {reason}",
   "scratch.label": "Sessions without a project",
   "scratch.projects": "Projects",
+  "scratch.library": "Library",
   "chat.sidebar.label": "Sessions and specs",
   "chat.sidebar.new": "New session",
   "chat.sidebar.shortcut": "⌘N",

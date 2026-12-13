@@ -153,7 +153,7 @@ Where one agent keeps the rules it always loads and its skills (for Claude Code:
 _Avoid_: agent config, folder map
 
 **Inclusion**:
-How a knowledge document, rule or skill reaches a project's agents: a mode (always, when mentioned, never) and the roles it goes to (`chat` and the build roles). A project's own items are set for the whole team; global items are set per person. A skill has no mode: it is included or not, for its roles, set per person (the project's on for every role by default, global ones for `chat` only).
+How a knowledge document, rule or skill reaches a project's agents: a mode (always, when mentioned, never) and the roles it goes to (`chat` and the build roles). A project's own items are set for the whole team; global items are set per person. A skill has no mode: it is included or not, for its roles, set per person (the project's on for every role by default, global ones for `chat` only). Sessions without a project have their own inclusion of global items, set in the Welcome window's Library and kept in the app's state, not in any project.
 _Avoid_: context setting, attach (that is a chip)
 
 **Roles map**:
