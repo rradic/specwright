@@ -94,6 +94,7 @@ export function usePaletteCommands(
   }
   const markReady = (ticket: number) => {
     const key = chipChoicesKey(project)
+    void client.cancelQueries({ queryKey: key })
     const before = client
       .getQueryData<ChipChoices>(key)
       ?.specs.flatMap((s) => s.tickets)

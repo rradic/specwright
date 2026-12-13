@@ -46,3 +46,15 @@ export function markReadyRefusal(state: TicketState): Exclude<TicketState, "not-
 export function stateMarkedReady(state: TicketState): TicketState {
   return state === "not-ready" ? "ready" : state
 }
+
+/** What "Mark ready-for-agent" (#84) does to a ticket: refused when closed, nothing when it has the label, else the labels to write. */
+export type MarkReadyPlan =
+  | { readonly kind: "closed" }
+  | { readonly kind: "unchanged" }
+  | { readonly kind: "write"; readonly labels: readonly string[] }
+
+export function planMarkReady(ticket: Ticket): MarkReadyPlan {
+  if (!ticket.open) return { kind: "closed" }
+  if (ticket.labels.includes(READY_FOR_AGENT)) return { kind: "unchanged" }
+  return { kind: "write", labels: [...ticket.labels, READY_FOR_AGENT] }
+}

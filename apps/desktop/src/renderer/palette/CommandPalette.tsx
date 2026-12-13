@@ -34,7 +34,9 @@ export function CommandPalette({ screens }: { screens: readonly ScreenDefinition
       const bound = latest.current.commands.find((c) => c.chord && isChord(e, c.chord.key, c.chord.shift))
       if (bound === undefined) return
       e.preventDefault()
-      if (bound.check().ok) bound.run(false)
+      const check = bound.check()
+      if (check.ok) bound.run(false)
+      else setNotice(check.reason)
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
