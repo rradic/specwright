@@ -46,7 +46,9 @@ function fakeSpawn() {
         runs: async () => [],
         stopRun: async (run) => {
           stoppedRuns.push(`${path} ${run}`)
-        }
+        },
+        stopWorker: async () => {},
+        instruct: async () => {}
       },
       stop: () => {
         stopped.push(path)

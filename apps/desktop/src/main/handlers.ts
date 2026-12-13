@@ -1,3 +1,4 @@
+import { isPullRequestUrl } from "@specwright/core"
 import {
   type AgentAvailability,
   type BridgeHandlers,
@@ -52,6 +53,9 @@ export interface ProjectEngine {
   plan(spec: number): Promise<RoundPlan>
   history(spec: number, run: string): Promise<RunHistory>
   runs(spec: number): Promise<readonly RunSummary[]>
+  stopRun(run: string): Promise<void>
+  stopWorker(run: string, ticket: number): Promise<void>
+  instruct(run: string, ticket: number, text: string): Promise<void>
   chipChoices(): Promise<ChipChoices>
   /** Each chip's content read now (the engine's `attachments`). */
   attachments(chips: readonly Chip[]): Promise<readonly SessionBlockOf<"attachment">[]>
@@ -158,6 +162,8 @@ export interface HandlerDeps {
   }
   /** Whether `claude` is on the PATH (the engine's `onPath`). */
   readonly agents: () => Promise<AgentAvailability>
+  /** The browser (`shell.openExternal`). */
+  readonly browser: { open(url: string): Promise<void> }
   /** The runs live now across every project (`createProjectEngines`'s `live`). */
   readonly liveRuns: () => readonly LiveRun[]
   /** The engine of each open project (`createProjectEngines`); `get` throws for a project with none. */
@@ -299,6 +305,23 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     runs: ({ project, spec }) => deps.engines.get(project).runs(spec),
     runHistory: ({ project, spec, run }) => deps.engines.get(project).history(spec, run),
     liveRuns: (project) => deps.liveRuns().filter((r) => r.project === project),
+    stopRun: async ({ project, run }) => {
+      await deps.engines.get(project).stopRun(run)
+      return undefined
+    },
+    stopWorker: async ({ project, run, ticket }) => {
+      await deps.engines.get(project).stopWorker(run, ticket)
+      return undefined
+    },
+    instruct: async ({ project, run, ticket, text }) => {
+      await deps.engines.get(project).instruct(run, ticket, text)
+      return undefined
+    },
+    openPullRequest: async (url) => {
+      if (!isPullRequestUrl(url)) throw new Error(`${url} is not a GitHub pull request.`)
+      await deps.browser.open(url)
+      return undefined
+    },
     chatSessions: (project) => deps.chat.sessions(project).map((session) => ({ session, status: deps.chat.status(session.id) })),
     chatSession: (id) => {
       const session = deps.chat.session(id)

@@ -161,3 +161,8 @@ export function queuedInstructions(outcomes: readonly InstructionOutcome[], sent
   }
   return queued
 }
+
+/** Whether `url` is a pull request's page on GitHub, the only link a run's end opens in the browser (#55). */
+export function isPullRequestUrl(url: string): boolean {
+  return /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(url)
+}

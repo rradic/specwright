@@ -59,6 +59,7 @@ export {
   type InstructionOutcome,
   type InstructionRefusal,
   instructionRefusal,
+  isPullRequestUrl,
   queuedInstructions,
   type RunFinishView,
   type RunRound,

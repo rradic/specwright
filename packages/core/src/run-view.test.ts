@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest"
 import type { RunEvent } from "./events.js"
-import { firstRunning, instructionRefusal, queuedInstructions, runView } from "./run-view.js"
+import { firstRunning, instructionRefusal, isPullRequestUrl, queuedInstructions, runView } from "./run-view.js"
 
 const at = "2026-12-13T10:00:00.000Z"
 const base = { run: "r1", lane: "spec-50-build", at }
@@ -142,5 +142,17 @@ describe("instructions and the run's end (#55)", () => {
         ]
       )
     ).toEqual(["Twice"])
+  })
+
+  test("only a GitHub pull request's page counts as the lane's PR link", () => {
+    expect(isPullRequestUrl("https://github.com/acme/shop/pull/4")).toBe(true)
+    for (const url of [
+      "http://github.com/acme/shop/pull/4",
+      "https://github.com.evil.io/a/b/pull/4",
+      "file:///etc/passwd",
+      "https://github.com/acme/shop/pull/4/files"
+    ]) {
+      expect(isPullRequestUrl(url)).toBe(false)
+    }
   })
 })

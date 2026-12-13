@@ -415,6 +415,12 @@ export interface LaneRequest {
   readonly spec: number
 }
 
+/** A run of a project, by its id. */
+export interface RunRequest {
+  readonly project: string
+  readonly run: string
+}
+
 export interface StartRequest {
   /** The project's folder. */
   readonly project: string
@@ -534,7 +540,15 @@ export const channels = {
   /** A run's events and output blocks so far; a screen then follows `runEvent` and `workerOutput`, skipping every `seq` it has. */
   runHistory: channel<LaneRequest & { readonly run: string }, RunHistory>(),
   /** The project's runs live now; `runEvent` tells their starts and finishes after. */
-  liveRuns: channel<string, readonly LiveRun[]>()
+  liveRuns: channel<string, readonly LiveRun[]>(),
+  /** Stops a live run at once: its workers' work is kept as WIP on their branches, and it ends as `stopped`. */
+  stopRun: channel<RunRequest, undefined>(),
+  /** Stops one worker of a live run, its work kept as WIP on `issue-<n>`; the run goes on. */
+  stopWorker: channel<RunRequest & { readonly ticket: number }, undefined>(),
+  /** Queues an instruction for a worker; the run tells `instruction.delivered` or `instruction.dropped`. */
+  instruct: channel<RunRequest & { readonly ticket: number; readonly text: string }, undefined>(),
+  /** Opens a lane's pull request on GitHub in the browser; refuses any other URL. */
+  openPullRequest: channel<string, undefined>()
 }
 
 /** An event's payload type; the value carries no data at runtime. */
