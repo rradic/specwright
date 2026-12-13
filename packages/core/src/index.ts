@@ -80,6 +80,6 @@ export {
   type StepState,
   type WorkerState
 } from "./run-view.js"
-export { TICKET_STATES, type TicketState, type TicketStateInput, ticketState } from "./state.js"
+export { markReadyRefusal, stateMarkedReady, TICKET_STATES, type TicketState, type TicketStateInput, ticketState } from "./state.js"
 export { parseTouches, runsAlone, SHARED, type Ticket, type Touches } from "./ticket.js"
 export { checkTouches, type TouchesProject, type TouchesWarning, type TouchesWarningKind } from "./touches-check.js"

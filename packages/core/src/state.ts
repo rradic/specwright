@@ -32,3 +32,17 @@ export function ticketState(ticket: Ticket, { done, inProgress, failed }: Ticket
   if (!ticket.labels.includes(READY_FOR_AGENT)) return "not-ready"
   return "ready"
 }
+
+/**
+ * Why "Mark ready-for-agent" (#84) does not apply to a ticket in `state`, as that state, or
+ * `undefined` when it does: a ticket Not ready or Blocked may lack the label. A Ready, Failed or
+ * In progress ticket was picked by its labels, so it has it; a Done one is closed.
+ */
+export function markReadyRefusal(state: TicketState): Exclude<TicketState, "not-ready" | "blocked"> | undefined {
+  return state === "not-ready" || state === "blocked" ? undefined : state
+}
+
+/** A ticket's state once it carries `ready-for-agent`: Not ready turns Ready, anything else stays (a blocker still blocks). */
+export function stateMarkedReady(state: TicketState): TicketState {
+  return state === "not-ready" ? "ready" : state
+}

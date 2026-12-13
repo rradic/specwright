@@ -212,7 +212,9 @@ function stubChat(): ChatSessions & { sent: string[] } {
     },
     interrupt: async () => {},
     commands: async () => [{ name: "to-spec", description: "Write a spec", source: "user" }],
-    projectCommands: async (project: string | null) => [{ name: project === null ? "scratch" : "to-spec", description: "Write a spec", source: "user" as const }],
+    projectCommands: async (project: string | null) => [
+      { name: project === null ? "scratch" : "to-spec", description: "Write a spec", source: "user" as const }
+    ],
     rename: (id, title) => {
       const session = { ...(sessions.get(id) as SessionRecord), title }
       sessions.set(id, session)
