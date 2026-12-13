@@ -298,7 +298,7 @@ describe("loadProjectConfig: what a build needs", () => {
 
 describe("inclusion settings", () => {
   const local = () => join(root, ".specwright", "local.yaml")
-  const ALL = ["chat", "implementer", "reviewer", "fixer"]
+  const ALL = ["chat", "implementer", "reviewer", "fixer"] as const
 
   it("reads none when project.yaml has no knowledge: key and there is no local.yaml", async () => {
     await writeConfig(`source: local\nbase: main\n${REPO}`)

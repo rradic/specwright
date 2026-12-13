@@ -243,6 +243,56 @@ describe("the Problems tab's list (#67)", () => {
   })
 })
 
+describe("inclusion problems (#75)", () => {
+  let home: string
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), "specwright-home-"))
+  })
+  afterEach(async () => {
+    await rm(home, { recursive: true, force: true })
+  })
+  const empty: ProblemTracker = {
+    specs: async () => ({ value: [], diagnostics: [] }),
+    tickets: async () => ({ value: [], diagnostics: [] }),
+    done: async () => new Set()
+  }
+
+  it("lists a global item local.yaml names but this machine lacks, opening local.yaml", async () => {
+    await mkdir(join(home, ".specwright/knowledge"), { recursive: true })
+    await writeFile(join(home, ".specwright/knowledge/billing.md"), "# Billing\n")
+    await put(
+      ".specwright/local.yaml",
+      "knowledge:\n  knowledge/billing.md: { include: always }\n  agent-rules/solid.md: { include: never }\n"
+    )
+
+    const problems = await collectProblems({ root, home, config: await loadProjectConfig(root), tracker: empty })
+
+    expect(problems).toEqual([
+      {
+        source: "inclusion",
+        level: "warning",
+        kind: "missing-global",
+        name: "agent-rules/solid.md",
+        target: { kind: "file", path: ".specwright/local.yaml" }
+      }
+    ])
+  })
+
+  it("warns about a role whose Always items come to more than 20k tokens, opening the Library", async () => {
+    await put("docs/big.md", "x".repeat(80_004))
+    await put(
+      ".specwright/project.yaml",
+      "source: local\nbase: main\npr: none\nknowledge:\n  docs/big.md: { include: always, roles: [reviewer] }\n"
+    )
+
+    const problems = await collectProblems({ root, home, config: await loadProjectConfig(root), tracker: empty })
+
+    expect(problems).toEqual([
+      { source: "inclusion", level: "warning", kind: "tokens", role: "reviewer", tokens: 20_001, target: { kind: "library" } }
+    ])
+  })
+})
+
 describe("a problem's file, read for the artifact panel (#67)", () => {
   it("reads a file under the project's root and refuses one outside it", async () => {
     await put(".specwright/rules.md", "Follow {{HOUSE_RULES}}.\n")

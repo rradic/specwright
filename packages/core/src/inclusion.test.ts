@@ -9,8 +9,18 @@ const item = (over: Partial<InclusionItem> & Pick<InclusionItem, "path" | "title
 })
 
 const adr = item({ kind: "adr", path: "docs/adr/0014-use-sqlite.md", title: "Use SQLite" })
-const ui = item({ kind: "rule", path: ".specwright/agent-rules/ui.md", title: "How we build UI", inclusion: { include: "always", roles: ["implementer", "reviewer"] } })
-const billing = item({ scope: "global", path: "knowledge/billing.md", title: "Billing domain", inclusion: { include: "never", roles: ["chat"] } })
+const ui = item({
+  kind: "rule",
+  path: ".specwright/agent-rules/ui.md",
+  title: "How we build UI",
+  inclusion: { include: "always", roles: ["implementer", "reviewer"] }
+})
+const billing = item({
+  scope: "global",
+  path: "knowledge/billing.md",
+  title: "Billing domain",
+  inclusion: { include: "never", roles: ["chat"] }
+})
 
 const paths = (items: readonly { item: InclusionItem }[]) => items.map((r) => r.item.path)
 
@@ -62,7 +72,12 @@ describe("resolveInclusion", () => {
   })
 
   test("gives an item that is Always and mentioned once, as Always", () => {
-    const always = item({ kind: "adr", path: "docs/adr/0014-use-sqlite.md", title: "Use SQLite", inclusion: { include: "always", roles: ["chat"] } })
+    const always = item({
+      kind: "adr",
+      path: "docs/adr/0014-use-sqlite.md",
+      title: "Use SQLite",
+      inclusion: { include: "always", roles: ["chat"] }
+    })
     expect(resolveInclusion([always, always], "chat", "ADR 0014, use SQLite")).toEqual([{ item: always, reason: "always" }])
   })
 

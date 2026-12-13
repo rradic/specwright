@@ -2,14 +2,26 @@
  * The Problems tab's list (spec #50, ticket #67): what needs fixing in the project before or after
  * a build, collected in one list, each with where it came from (`source`) and what a click opens
  * (`target`). Tracker diagnostics (spec #11), the Touches warnings of every ticket not done, the
- * placeholders the project's prompts or rules leave unfilled (ADR 0004) and each lane's last gate
- * when its latest run left it red. Never the project's compiler or lint errors.
+ * placeholders the project's prompts or rules leave unfilled (ADR 0004), each lane's last gate
+ * when its latest run left it red, and inclusion's (#75): a global item `local.yaml` names that
+ * this machine lacks, and a role whose Always items come to more than 20k tokens. Never the
+ * project's compiler or lint errors.
  */
 import { readFile } from "node:fs/promises"
-import { isAbsolute, join, relative, resolve } from "node:path"
-import { checkTouches, type Gate, type RunEvent, type Ticket, type TouchesWarning } from "@specwright/core"
+import { homedir } from "node:os"
+import { isAbsolute, join, relative, resolve, sep } from "node:path"
+import {
+  checkTouches,
+  type Gate,
+  INCLUSION_ROLES,
+  type InclusionRole,
+  type RunEvent,
+  type Ticket,
+  type TouchesWarning
+} from "@specwright/core"
 import { listRuns, readBlocks, readEvents, specLogDir } from "../build/run-log.js"
-import type { AgentRole, ProjectConfig } from "../config.js"
+import { type AgentRole, LOCAL_FILE, type ProjectConfig } from "../config.js"
+import { listInclusion, missingGlobals } from "../library/inclusion.js"
 import { type PromptRun, renderPrompt } from "../prompts/render.js"
 import { type Diagnostic, type DiagnosticKind, Invalid, type Tracker } from "../tracker.js"
 
@@ -19,6 +31,8 @@ export type ProblemTarget =
   | { readonly kind: "item"; readonly number: number }
   /** The run's gate output on the Build screen; `ticket` for a merge gate, whose output is its worker's. */
   | { readonly kind: "gate"; readonly spec: number; readonly run: string; readonly ticket?: number }
+  /** The Library screen, where inclusion is set. */
+  | { readonly kind: "library" }
 
 export type Problem =
   | {
@@ -47,6 +61,22 @@ export type Problem =
       readonly ticket?: number
       readonly target: ProblemTarget
     }
+  | {
+      readonly source: "inclusion"
+      readonly level: "warning"
+      readonly kind: "missing-global"
+      /** The global item's name, its path under `~/.specwright/`. */
+      readonly name: string
+      readonly target: ProblemTarget
+    }
+  | {
+      readonly source: "inclusion"
+      readonly level: "warning"
+      readonly kind: "tokens"
+      readonly role: InclusionRole
+      readonly tokens: number
+      readonly target: ProblemTarget
+    }
 
 export type ProblemTracker = Pick<Tracker, "specs" | "tickets" | "done">
 
@@ -54,10 +84,12 @@ export interface ProblemSource {
   readonly root: string
   readonly config: ProjectConfig
   readonly tracker: ProblemTracker
+  /** The user's home folder, holding their global knowledge and agent rules; `os.homedir()` when absent. */
+  readonly home?: string
 }
 
-/** The project's problems now: diagnostics, then Touches warnings, unfilled placeholders and red gates. */
-export async function collectProblems({ root, config, tracker }: ProblemSource): Promise<Problem[]> {
+/** The project's problems now: diagnostics, then Touches warnings, unfilled placeholders, red gates and inclusion's. */
+export async function collectProblems({ root, config, tracker, home = homedir() }: ProblemSource): Promise<Problem[]> {
   const specs = await tracker.specs()
   const perSpec = await Promise.all(
     specs.value.map(async (s) => {
@@ -68,15 +100,43 @@ export async function collectProblems({ root, config, tracker }: ProblemSource):
   const diagnostics = uniqueDiagnostics([...specs.diagnostics, ...perSpec.flatMap((s) => s.tickets.diagnostics)])
   const all = perSpec.flatMap((s) => s.tickets.value)
   const notDone = perSpec.flatMap((s) => s.tickets.value.filter((t) => t.open && !s.done.has(t.number)))
-  const [placeholders, gates] = await Promise.all([
+  const [placeholders, gates, inclusion] = await Promise.all([
     unfilledPlaceholders(root, config),
-    Promise.all(specs.value.map((s) => redGate(root, s.number)))
+    Promise.all(specs.value.map((s) => redGate(root, s.number))),
+    inclusionProblems(root, home, config)
   ])
   return [
     ...diagnostics.map((d) => diagnosticProblem(d, config.source)),
     ...notDone.flatMap((t) => touchesProblems(t, all)),
     ...placeholders,
-    ...gates.flatMap((g) => (g === undefined ? [] : [g]))
+    ...gates.flatMap((g) => (g === undefined ? [] : [g])),
+    ...inclusion
+  ]
+}
+
+async function inclusionProblems(root: string, home: string, config: ProjectConfig): Promise<Problem[]> {
+  const source = { root, home, paths: config.paths }
+  const [missing, { estimate }] = await Promise.all([missingGlobals(source), listInclusion(source)])
+  return [
+    ...missing.map(
+      (name): Problem => ({
+        source: "inclusion",
+        level: "warning",
+        kind: "missing-global",
+        name,
+        target: { kind: "file", path: LOCAL_FILE.split(sep).join("/") }
+      })
+    ),
+    ...INCLUSION_ROLES.filter((role) => estimate[role].over).map(
+      (role): Problem => ({
+        source: "inclusion",
+        level: "warning",
+        kind: "tokens",
+        role,
+        tokens: estimate[role].tokens,
+        target: { kind: "library" }
+      })
+    )
   ]
 }
 

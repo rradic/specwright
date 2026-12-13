@@ -283,9 +283,7 @@ const readOptional = (file: string) =>
 function inclusionOf(value: unknown): Inclusion {
   const entry = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {}
   const include = INCLUSION_MODES.find((m) => m === entry.include) ?? DEFAULT_INCLUSION.include
-  const roles = Array.isArray(entry.roles)
-    ? INCLUSION_ROLES.filter((r) => (entry.roles as unknown[]).includes(r))
-    : DEFAULT_INCLUSION.roles
+  const roles = Array.isArray(entry.roles) ? INCLUSION_ROLES.filter((r) => (entry.roles as unknown[]).includes(r)) : DEFAULT_INCLUSION.roles
   return { include, roles }
 }
 
