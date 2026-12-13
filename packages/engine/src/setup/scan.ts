@@ -170,7 +170,8 @@ async function firstExisting(root: string, candidates: readonly string[]): Promi
   return undefined
 }
 
-async function onPath(command: string, path: string): Promise<boolean> {
+/** Whether `command` is an executable in a folder of `path` (`process.env.PATH` by default). */
+export async function onPath(command: string, path: string = process.env.PATH ?? ""): Promise<boolean> {
   for (const dir of path.split(delimiter).filter(Boolean)) {
     if (await exists(join(dir, command), constants.X_OK)) return true
   }
