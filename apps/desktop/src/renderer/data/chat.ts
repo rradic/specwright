@@ -1,5 +1,5 @@
 import { type QueryClient, useQuery } from "@tanstack/react-query"
-import type { ChatUpdate, SessionListItem, SessionView } from "../../shared/bridge"
+import { type ChatUpdate, type SessionListItem, type SessionView, sessionOf } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 
 export const chatSessionsKey = (project: string) => ["chatSessions", project] as const
@@ -23,7 +23,7 @@ export function useChatSession(session: string) {
  * while it loaded is not lost.
  */
 export function applyChatUpdate(client: QueryClient, project: string, update: ChatUpdate): void {
-  const id = update.kind === "event" ? update.event.session : update.kind === "status" ? update.session : update.session.id
+  const id = sessionOf(update)
   const key = chatSessionKey(id)
   if (client.getQueryData(key) === undefined) {
     if (client.getQueryState(key) !== undefined) void client.invalidateQueries({ queryKey: key })

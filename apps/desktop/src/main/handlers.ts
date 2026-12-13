@@ -1,29 +1,30 @@
-import type {
-  AgentAvailability,
-  BridgeHandlers,
-  ChatUpdate,
-  ConnectGitHubResult,
-  CredentialKind,
-  CredentialSummary,
-  DeviceCodeResult,
-  GitHubClientId,
-  ImageBuilt,
-  OnboardingAnswers,
-  OnboardingView,
-  Prerequisite,
-  ProjectOverview,
-  ProjectSummary,
-  ProjectTabs,
-  RecentProject,
-  SandboxRuntime,
-  SandboxStatus,
-  SaveCredentialResult,
-  SessionEvent,
-  SessionRecord,
-  SessionStatus,
-  SettingsResult,
-  Started,
-  TerminalSize
+import {
+  type AgentAvailability,
+  type BridgeHandlers,
+  type ChatUpdate,
+  type ConnectGitHubResult,
+  type CredentialKind,
+  type CredentialSummary,
+  type DeviceCodeResult,
+  type GitHubClientId,
+  type ImageBuilt,
+  type OnboardingAnswers,
+  type OnboardingView,
+  type Prerequisite,
+  type ProjectOverview,
+  type ProjectSummary,
+  type ProjectTabs,
+  type RecentProject,
+  type SandboxRuntime,
+  type SandboxStatus,
+  type SaveCredentialResult,
+  type SessionEvent,
+  type SessionRecord,
+  type SessionStatus,
+  type SettingsResult,
+  type Started,
+  sessionOf,
+  type TerminalSize
 } from "../shared/bridge"
 
 /** Secrets in clear, as the engine's `start` takes them (the engine's `Credentials`). */
@@ -60,7 +61,7 @@ export interface ChatSessions {
  */
 export function forwardChatUpdates(chat: ChatSessions, send: (project: string | null, update: ChatUpdate) => void): () => void {
   return chat.subscribe((update) => {
-    const id = update.kind === "event" ? update.event.session : update.kind === "status" ? update.session : update.session.id
+    const id = sessionOf(update)
     const project = update.kind === "session" ? update.session.project : chat.session(id)?.project
     if (project !== undefined) send(project, update)
   })

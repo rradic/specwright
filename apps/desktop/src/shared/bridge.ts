@@ -344,6 +344,10 @@ export type ChatUpdate =
   | { readonly kind: "status"; readonly session: string; readonly status: SessionStatus }
   | { readonly kind: "session"; readonly session: SessionRecord }
 
+/** The id of the session a chat update is about. */
+export const sessionOf = (update: ChatUpdate): string =>
+  update.kind === "event" ? update.event.session : update.kind === "status" ? update.session : update.session.id
+
 export interface StartRequest {
   /** The project's folder. */
   readonly project: string

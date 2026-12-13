@@ -6,8 +6,9 @@ import { chatSessionKey, useChatSession } from "../data/chat"
 import { useProject } from "../data/ProjectData"
 import { t } from "../i18n/t"
 import { secondaryButton } from "../settings/buttons"
+import { changeTabs } from "../shell/changeTabs"
 import { colors, fonts, radius, target } from "../theme/tokens"
-import { savedTabs, useUiStore } from "../ui/store"
+import { useUiStore } from "../ui/store"
 
 type ToolCall = SessionBlock & { kind: "tool-call" }
 type ToolResult = SessionBlock & { kind: "tool-result" }
@@ -48,11 +49,8 @@ function NoSession() {
   const start = async () => {
     try {
       const session = await bridge.chatCreate({ project })
-      const ui = useUiStore.getState()
-      ui.openTab({ kind: "session", ref: session.id })
-      await bridge.saveTabs({ project, tabs: savedTabs(useUiStore.getState()) }).catch((e: unknown) => {
-        setNotice(t("shell.tabs.notSaved", { reason: reasonOf(e) }))
-      })
+      const failure = await changeTabs(bridge, project, (ui) => ui.openTab({ kind: "session", ref: session.id }))
+      if (failure !== undefined) setNotice(t("shell.tabs.notSaved", { reason: reasonOf(failure) }))
     } catch (e) {
       setNotice(t("chat.notCreated", { reason: reasonOf(e) }))
     }

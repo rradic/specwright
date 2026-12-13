@@ -24,11 +24,13 @@ export interface UiState {
   openTab(tab: Tab): void
   /** Closes `tab`; closing the active one activates its neighbour, or none once the last is closed. */
   closeTab(tab: Tab): void
+  /** Set by the first change the user makes: a restore that arrives later must not overwrite their tabs. */
+  readonly tabsChanged: boolean
   /** Replaces the tabs with the project's saved ones. */
   restoreTabs(saved: ProjectTabs): void
 }
 
-export const initialUiState = { tabs: [], activeTab: undefined, screens: {} } satisfies Partial<UiState>
+export const initialUiState = { tabs: [], activeTab: undefined, screens: {}, tabsChanged: false } satisfies Partial<UiState>
 
 /** The tabs as `saveTabs` stores them. */
 export const savedTabs = ({ tabs, activeTab }: Pick<UiState, "tabs" | "activeTab">): ProjectTabs =>

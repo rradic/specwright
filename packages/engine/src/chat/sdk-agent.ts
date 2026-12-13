@@ -145,6 +145,7 @@ export function sdkChatAgent(run: QueryFn = query): ChatAgent {
               onEvent(event)
             }
           }
+          if (!closed) onEvent({ kind: "turn-end", reason: "error", message: "The agent process ended" })
         } catch (e) {
           if (!closed) onEvent({ kind: "turn-end", reason: "error", message: e instanceof Error ? e.message : String(e) })
         }
@@ -155,7 +156,12 @@ export function sdkChatAgent(run: QueryFn = query): ChatAgent {
         },
         interrupt: async () => {
           interrupted = true
-          await q.interrupt()
+          try {
+            await q.interrupt()
+          } catch (e) {
+            interrupted = false
+            throw e
+          }
         },
         close: () => {
           closed = true

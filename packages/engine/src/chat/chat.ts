@@ -137,7 +137,11 @@ export function createChat({
     if (session.title === "") update(id, { title: titleFrom(text) })
     l.working = true
     publishStatus(id)
-    connect(session, l).send(text)
+    try {
+      connect(session, l).send(text)
+    } catch (e) {
+      onAgent(id, { kind: "turn-end", reason: "error", message: e instanceof Error ? e.message : String(e) })
+    }
   }
 
   function onAgent(id: string, event: AgentEvent): void {

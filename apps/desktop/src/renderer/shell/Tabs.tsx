@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useState } from "react"
 import type { OverviewUpdate, SessionListItem, SpecSummary, Tab } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 import { useChatSessions } from "../data/chat"
 import { useOverview } from "../data/overview"
 import { t } from "../i18n/t"
 import { colors, fonts, radius, target } from "../theme/tokens"
-import { savedTabs, tabKey, type UiState, useUiStore } from "../ui/store"
+import { tabKey, type UiState, useUiStore } from "../ui/store"
+import { changeTabs } from "./changeTabs"
 
 /** A tab's context state, each with its own dot shape and text label, in neutral colours: never a chosen colour, never a status colour. */
 type TabState = "open" | "closed" | "settingUp" | "working" | "idle" | "unknown"
@@ -54,15 +55,12 @@ function ProjectTabs({ project }: { project: string }) {
   const restoreTabs = useUiStore((s) => s.restoreTabs)
   const [picking, setPicking] = useState(false)
   const [notice, setNotice] = useState<string>()
-  /** Set by the first change: a restore that arrives later must not overwrite the user's tabs. */
-  const changed = useRef(false)
-
   useEffect(() => {
     let live = true
-    changed.current = false
+    useUiStore.setState({ tabsChanged: false })
     void bridge.tabs(project).then(
       (saved) => {
-        if (live && !changed.current) restoreTabs(saved)
+        if (live && !useUiStore.getState().tabsChanged) restoreTabs(saved)
       },
       (e: unknown) => {
         if (live) setNotice(t("shell.tabs.notRead", { reason: reasonOf(e) }))
@@ -73,18 +71,11 @@ function ProjectTabs({ project }: { project: string }) {
     }
   }, [bridge, project, restoreTabs])
 
-  /** Applies a change to the tabs, then saves them; a failed save reads the saved ones back. */
+  /** Applies a change to the tabs and saves them, with a notice if the save fails. */
   const change = (apply: (s: UiState) => void) => {
-    changed.current = true
-    const before = savedTabs(useUiStore.getState())
-    apply(useUiStore.getState())
-    bridge.saveTabs({ project, tabs: savedTabs(useUiStore.getState()) }).then(
-      () => setNotice(undefined),
-      async (e: unknown) => {
-        setNotice(t("shell.tabs.notSaved", { reason: reasonOf(e) }))
-        restoreTabs(await bridge.tabs(project).catch(() => before))
-      }
-    )
+    void changeTabs(bridge, project, apply).then((e) => {
+      setNotice(e === undefined ? undefined : t("shell.tabs.notSaved", { reason: reasonOf(e) }))
+    })
   }
 
   return (
