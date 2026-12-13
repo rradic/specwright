@@ -2,6 +2,8 @@ import {
   type AgentAvailability,
   type BridgeHandlers,
   type ChatUpdate,
+  type Chip,
+  type ChipChoices,
   type ConnectGitHubResult,
   type CredentialKind,
   type CredentialSummary,
@@ -22,10 +24,12 @@ import {
   type SandboxRuntime,
   type SandboxStatus,
   type SaveCredentialResult,
+  type SessionBlock,
   type SessionEvent,
   type SessionRecord,
   type SessionStatus,
   type SettingsResult,
+  type SlashCommand,
   type Started,
   sessionOf,
   type TerminalSize
@@ -47,7 +51,12 @@ export interface ProjectEngine {
   plan(spec: number): Promise<RoundPlan>
   history(spec: number, run: string): Promise<RunHistory>
   runs(spec: number): Promise<readonly RunSummary[]>
+  chipChoices(): Promise<ChipChoices>
+  /** Each chip's content read now (the engine's `attachments`). */
+  attachments(chips: readonly Chip[]): Promise<readonly SessionBlockOf<"attachment">[]>
 }
+
+type SessionBlockOf<K extends SessionBlock["kind"]> = Omit<SessionBlock & { kind: K }, "kind">
 
 /** What a handler asks of the chat (the engine's `Chat`, run in main). */
 export interface ChatSessions {
@@ -56,7 +65,8 @@ export interface ChatSessions {
   sessions(project: string | null): readonly SessionRecord[]
   events(session: string): readonly SessionEvent[]
   status(session: string): SessionStatus
-  send(session: string, text: string): void
+  send(session: string, text: string, chips?: readonly Chip[]): Promise<void>
+  commands(session: string): Promise<readonly SlashCommand[]>
   interrupt(session: string): Promise<void>
   rename(session: string, title: string): SessionRecord
   subscribe(listener: (update: ChatUpdate) => void): () => void
@@ -273,14 +283,16 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       return { session, events: deps.chat.events(id), status: deps.chat.status(id) }
     },
     chatCreate: ({ project }) => deps.chat.create({ project }),
-    chatSend: ({ session, text }) => {
-      deps.chat.send(session, text)
+    chatSend: async ({ session, text, chips }) => {
+      await deps.chat.send(session, text, chips)
       return undefined
     },
     chatInterrupt: async (session) => {
       await deps.chat.interrupt(session)
       return undefined
     },
+    chatCommands: (session) => deps.chat.commands(session),
+    chipChoices: (project) => deps.engines.get(project).chipChoices(),
     chatRename: ({ session, title }) => deps.chat.rename(session, title)
   }
 }

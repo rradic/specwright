@@ -308,8 +308,34 @@ export interface SessionRecord {
   readonly takeoverTicket?: number
 }
 
+/** What a context chip points at (the engine's `Chip`): a spec or ticket, an ADR by its path, or the glossary. */
+export type Chip =
+  | { readonly kind: "spec"; readonly number: number }
+  | { readonly kind: "ticket"; readonly number: number }
+  | { readonly kind: "adr"; readonly path: string }
+  | { readonly kind: "glossary" }
+
+/** What the composer offers to attach (the engine's `ChipChoices`). */
+export interface ChipChoices {
+  readonly specs: readonly {
+    readonly number: number
+    readonly title: string
+    readonly tickets: readonly { readonly number: number; readonly title: string }[]
+  }[]
+  readonly adrs: readonly string[]
+  readonly glossary?: string
+}
+
+/** A skill or command the "/" menu offers (the engine's `SlashCommand`). */
+export interface SlashCommand {
+  readonly name: string
+  readonly description: string
+  readonly source: "project" | "user"
+}
+
 /** One block a session shows (the engine's `SessionBlock`). */
 export type SessionBlock =
+  | { readonly kind: "attachment"; readonly chip: Chip; readonly label: string; readonly content: string }
   | { readonly kind: "user"; readonly text: string }
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "tool-call"; readonly id: string; readonly name: string; readonly input: string }
@@ -472,7 +498,11 @@ export const channels = {
   /** Starts a new session in the project; untitled until its first message. */
   chatCreate: channel<{ readonly project: string }, SessionRecord>(),
   /** Sends a message, or queues it while the session's turn is on. */
-  chatSend: channel<{ readonly session: string; readonly text: string }, undefined>(),
+  chatSend: channel<{ readonly session: string; readonly text: string; readonly chips?: readonly Chip[] }, undefined>(),
+  /** The skills and commands the session's agent loads, for the "/" menu. */
+  chatCommands: channel<string, readonly SlashCommand[]>(),
+  /** What a message in the project can carry as chips: its specs with their tickets, ADRs and glossary. */
+  chipChoices: channel<string, ChipChoices>(),
   /** Stops the session's turn. */
   chatInterrupt: channel<string, undefined>(),
   chatRename: channel<{ readonly session: string; readonly title: string }, SessionRecord>(),

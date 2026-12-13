@@ -9,7 +9,8 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import type { AppState, SessionRecord } from "../app-state/app-state.js"
 import type { AgentConnection, AgentEvent, ChatAgent } from "./agent.js"
-import type { PermissionMode, SessionBlock, SessionEvent } from "./blocks.js"
+import type { Chip, PermissionMode, SessionBlock, SessionEvent } from "./blocks.js"
+import { type Attachment, type SlashCommand, slashCommands } from "./context.js"
 
 /** Where sessions without a project run, one folder each. */
 export const SCRATCH = join(homedir(), ".specwright", "scratch")
@@ -44,8 +45,14 @@ export interface Chat {
   sessions(project: string | null): readonly SessionRecord[]
   events(session: string): readonly SessionEvent[]
   status(session: string): SessionStatus
-  /** Sends `text`, or queues it while a turn is on; it is sent when the turn ends. */
-  send(session: string, text: string): void
+  /**
+   * Sends `text`, or queues it while a turn is on; it is sent when the turn ends. Each chip's
+   * content is read now (#60) and goes above the text as an attachment; a session without a
+   * project takes no chips. Resolves once the message is sent or queued.
+   */
+  send(session: string, text: string, chips?: readonly Chip[]): Promise<void>
+  /** The skills and commands the session's agent loads, for the "/" menu (#60). */
+  commands(session: string): Promise<SlashCommand[]>
   /** Stops the session's turn, if one is on. */
   interrupt(session: string): Promise<void>
   rename(session: string, title: string): SessionRecord
@@ -59,20 +66,41 @@ export interface ChatOptions {
   readonly state: Pick<AppState, "createSession" | "session" | "sessions" | "updateSession" | "appendSessionEvent" | "sessionEvents">
   /** Where sessions without a project get their folder; `~/.specwright/scratch` by default. */
   readonly scratch?: string
+  /** The user's home, whose `.claude` holds their own skills and commands; the OS's by default. */
+  readonly home?: string
+  /** Reads chips' current content in the project (the project engine's `attachments`). */
+  readonly attach?: (project: string, chips: readonly Chip[]) => Promise<Attachment[]>
   readonly now?: () => Date
   readonly newId?: () => string
+}
+
+/** A message as the user sent it, with what its chips read. */
+interface Message {
+  readonly text: string
+  readonly attachments: readonly Attachment[]
 }
 
 interface Live {
   connection?: AgentConnection
   working: boolean
-  queued: string[]
+  queued: Message[]
 }
+
+const escapeAttr = (s: string): string =>
+  s.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+
+/** What the agent is sent: each attachment, labelled, then the text. */
+const forAgent = ({ text, attachments }: Message): string =>
+  [...attachments.map((a) => `<attachment label="${escapeAttr(a.label)}">\n${a.content}\n</attachment>`), text].join("\n\n")
 
 export function createChat({
   agent,
   state,
   scratch = SCRATCH,
+  home = homedir(),
+  attach = async () => {
+    throw new Error("Chips can't be read here.")
+  },
   now = () => new Date(),
   newId = () => crypto.randomUUID()
 }: ChatOptions): Chat {
@@ -82,6 +110,7 @@ export function createChat({
     for (const l of listeners) l(update)
   }
   const stamp = () => now().toISOString()
+  const sends = new Map<string, Promise<void>>()
   const liveOf = (id: string): Live => {
     let l = live.get(id)
     if (l === undefined) {
@@ -92,7 +121,7 @@ export function createChat({
   }
   const statusOf = (id: string): SessionStatus => {
     const l = live.get(id)
-    return { working: l?.working ?? false, queued: [...(l?.queued ?? [])] }
+    return { working: l?.working ?? false, queued: (l?.queued ?? []).map((m) => m.text) }
   }
   const publishStatus = (id: string) => publish({ kind: "status", session: id, status: statusOf(id) })
   const record = (id: string): SessionRecord => {
@@ -130,15 +159,17 @@ export function createChat({
     return connection
   }
 
-  const startTurn = (id: string, text: string) => {
+  const startTurn = (id: string, message: Message) => {
+    const { text } = message
     const session = record(id)
     const l = liveOf(id)
+    for (const a of message.attachments) append(id, { kind: "attachment", ...a })
     append(id, { kind: "user", text })
     if (session.title === "") update(id, { title: titleFrom(text) })
     l.working = true
     publishStatus(id)
     try {
-      connect(session, l).send(text)
+      connect(session, l).send(forAgent(message))
     } catch (e) {
       onAgent(id, { kind: "turn-end", reason: "error", message: e instanceof Error ? e.message : String(e) })
     }
@@ -193,13 +224,39 @@ export function createChat({
     sessions: (project) => state.sessions(project),
     events: (id) => state.sessionEvents(id),
     status: statusOf,
-    send: (id, text) => {
-      const l = liveOf(id)
-      if (l.working) {
-        l.queued.push(text)
-        publishStatus(id)
-      } else startTurn(id, text)
+    send: (id, text, chips = []) => {
+      // Sends of a session go one after the other, so a message with chips keeps its place while they are read.
+      const place = (attachments: readonly Attachment[]) => {
+        const l = liveOf(id)
+        if (l.working) {
+          l.queued.push({ text, attachments })
+          publishStatus(id)
+        } else startTurn(id, { text, attachments })
+      }
+      const pending = sends.get(id)
+      if (chips.length === 0 && pending === undefined) {
+        place([])
+        return Promise.resolve()
+      }
+      const run = async () => {
+        let attachments: readonly Attachment[] = []
+        if (chips.length > 0) {
+          const { project } = record(id)
+          if (project === null) throw new Error("A session without a project takes no chips.")
+          attachments = await attach(project, chips)
+        }
+        place(attachments)
+      }
+      const result = (pending ?? Promise.resolve()).then(run)
+      const tail = result
+        .catch(() => undefined)
+        .then(() => {
+          if (sends.get(id) === tail) sends.delete(id)
+        })
+      sends.set(id, tail)
+      return result
     },
+    commands: async (id) => slashCommands({ project: record(id).project, home }),
     interrupt: async (id) => {
       const l = live.get(id)
       if (l?.working && l.connection) await l.connection.interrupt()

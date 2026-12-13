@@ -74,7 +74,9 @@ function fakeEngine(calls: string[] = []) {
     start: async (): Promise<Started> => ({ ok: true, run: "run-1" }),
     plan: async (): Promise<RoundPlan> => ({ goes: [], waits: [], slots: { free: 2, empty: [] } }),
     history: async (): Promise<RunHistory> => ({ events: [], blocks: [] }),
-    runs: async (): Promise<readonly RunSummary[]> => []
+    runs: async (): Promise<readonly RunSummary[]> => [],
+    chipChoices: async () => ({ specs: [], adrs: [] }),
+    attachments: async () => []
   }
 }
 
@@ -155,13 +157,14 @@ function stubChat(): ChatSessions & { sent: string[] } {
     sessions: (project) => [...sessions.values()].filter((s) => s.project === project),
     events: (id) => events.filter((e) => e.session === id),
     status: () => ({ working: false, queued: [] }),
-    send: (session, text) => {
-      sent.push(text)
+    send: async (session, text, chips = []) => {
+      sent.push(chips.length === 0 ? text : `${JSON.stringify(chips)} ${text}`)
       const event: SessionEvent = { session, seq: events.length + 1, at: "t", block: { kind: "user", text } }
       events.push(event)
       tell({ kind: "event", event })
     },
     interrupt: async () => {},
+    commands: async () => [{ name: "to-spec", description: "Write a spec", source: "user" }],
     rename: (id, title) => {
       const session = { ...(sessions.get(id) as SessionRecord), title }
       sessions.set(id, session)
@@ -227,6 +230,8 @@ describe("the typed bridge", () => {
       "specwright:chatSession",
       "specwright:chatCreate",
       "specwright:chatSend",
+      "specwright:chatCommands",
+      "specwright:chipChoices",
       "specwright:chatInterrupt",
       "specwright:chatRename",
       "specwright:buildPlan",
@@ -298,6 +303,28 @@ describe("the typed bridge", () => {
       ["/repos/app", "event"]
     ])
     await expect(bridge.chatSession("missing")).rejects.toMatchObject({ message: "No session missing" })
+  })
+
+  it("sends a message's chips to the chat, lists its commands and asks the project's engine what can be attached (#60)", async () => {
+    const chat = stubChat()
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          chat,
+          engines: {
+            reload: () => {},
+            get: () => ({ ...fakeEngine(), chipChoices: async () => ({ specs: [], adrs: ["docs/adr/0001.md"] }) })
+          }
+        })
+      )
+    )
+    const session = await bridge.chatCreate({ project: "/repos/app" })
+
+    await bridge.chatSend({ session: session.id, text: "Read this", chips: [{ kind: "glossary" }] })
+
+    expect(chat.sent).toEqual(['[{"kind":"glossary"}] Read this'])
+    expect(await bridge.chatCommands(session.id)).toEqual([{ name: "to-spec", description: "Write a spec", source: "user" }])
+    expect(await bridge.chipChoices("/repos/app")).toEqual({ specs: [], adrs: ["docs/adr/0001.md"] })
   })
 
   it("reads and saves a project's tabs in app state, under that project (#47)", async () => {

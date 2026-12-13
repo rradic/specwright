@@ -9,7 +9,16 @@ export type PermissionMode = "default" | "acceptEdits" | "plan"
 /** Why a turn ended: the agent finished, the user stopped it, or it failed. */
 export type TurnEnd = "done" | "interrupted" | "error"
 
+/** What a context chip points at (#60): a spec or ticket by number, an ADR by its path in the project, or the glossary. */
+export type Chip =
+  | { readonly kind: "spec"; readonly number: number }
+  | { readonly kind: "ticket"; readonly number: number }
+  | { readonly kind: "adr"; readonly path: string }
+  | { readonly kind: "glossary" }
+
 export type SessionBlock =
+  /** A chip's content as read when the message below it was sent; `label` is what its chip shows. */
+  | { readonly kind: "attachment"; readonly chip: Chip; readonly label: string; readonly content: string }
   /** What the user sent. */
   | { readonly kind: "user"; readonly text: string }
   /** What the agent said. */
@@ -33,6 +42,8 @@ export interface SessionEvent {
 /** The words a block carries, for the search spec E indexes: what was said, or the tool's name. */
 export function searchableText(block: SessionBlock): string {
   switch (block.kind) {
+    case "attachment":
+      return block.label
     case "user":
     case "text":
       return block.text

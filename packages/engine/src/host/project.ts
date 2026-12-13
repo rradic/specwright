@@ -79,6 +79,8 @@ function unavailableEngine(error: unknown): Engine {
     runs: fail,
     exportRun: fail,
     overview: fail,
+    chipChoices: fail,
+    attachments: fail,
     refresh: fail,
     pause: fail,
     resume: fail,
