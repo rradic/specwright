@@ -127,6 +127,20 @@ export interface SessionHistoryQuery {
   /** The window's project, what "This project" means; `null` in the window without a project. */
   readonly project: string | null
   readonly facets?: SessionFacetChoice
+  /** Words to find in what was said or in the title (#82), each as a word prefix, diacritics ignored; blank finds every session. */
+  readonly search?: string
+}
+
+/** A piece of a search hit's snippet; `match` for the words the search found. */
+export interface SnippetPart {
+  readonly text: string
+  readonly match: boolean
+}
+
+/** Where a search found a session (#82): its best-matching block, or its title (no `seq`). */
+export interface SearchHit {
+  readonly seq?: number
+  readonly snippet: readonly SnippetPart[]
 }
 
 /** A session as the Sessions screen's card shows it. */
@@ -137,6 +151,8 @@ export interface SessionSummary {
   readonly spec?: number
   /** The last line of its last message, the user's or the agent's; empty when it has none. */
   readonly lastLine: string
+  /** Set when the query searched: where the session matched. */
+  readonly hit?: SearchHit
 }
 
 /** Each facet's values with how many sessions have them, most first. */
@@ -290,7 +306,29 @@ const MIGRATIONS: readonly string[] = [
      name TEXT,
      at TEXT NOT NULL
    );
-   CREATE INDEX session_refs_by_session ON session_refs (session);`
+   CREATE INDEX session_refs_by_session ON session_refs (session);`,
+  // #82: full-text search over what was said (each event's \`text\`, which leaves out tool output and
+  // artifact content) and over session titles (a row with no \`seq\`). Diacritics are folded, so
+  // "cirilic" finds "ćirilica". Triggers keep it in step; the sessions already stored are indexed here.
+  `CREATE VIRTUAL TABLE session_search USING fts5(text, session UNINDEXED, seq UNINDEXED, tokenize = 'unicode61 remove_diacritics 2');
+   INSERT INTO session_search (text, session, seq) SELECT title, id, NULL FROM sessions WHERE title <> '';
+   INSERT INTO session_search (text, session, seq) SELECT text, session, seq FROM session_events WHERE text <> '';
+   CREATE TRIGGER session_titles_added AFTER INSERT ON sessions WHEN new.title <> '' BEGIN
+     INSERT INTO session_search (text, session, seq) VALUES (new.title, new.id, NULL);
+   END;
+   CREATE TRIGGER session_titles_renamed AFTER UPDATE OF title ON sessions BEGIN
+     DELETE FROM session_search WHERE session = old.id AND seq IS NULL;
+     INSERT INTO session_search (text, session, seq) SELECT new.title, new.id, NULL WHERE new.title <> '';
+   END;
+   CREATE TRIGGER sessions_removed AFTER DELETE ON sessions BEGIN
+     DELETE FROM session_search WHERE session = old.id;
+   END;
+   CREATE TRIGGER session_events_added AFTER INSERT ON session_events WHEN new.text <> '' BEGIN
+     INSERT INTO session_search (text, session, seq) VALUES (new.text, new.session, new.seq);
+   END;
+   CREATE TRIGGER session_events_removed AFTER DELETE ON session_events BEGIN
+     DELETE FROM session_search WHERE session = old.session AND seq = old.seq;
+   END;`
 ]
 
 function migrate(db: DatabaseSync): void {
@@ -481,9 +519,12 @@ export function openAppState(file: string = APP_DB): AppState {
       const lastLine = db.prepare(
         "SELECT text FROM session_events WHERE session = ? AND kind IN ('user', 'text') ORDER BY seq DESC LIMIT 1"
       )
-      const entries = rows.map((r) => {
+      const hits = query.search === undefined ? undefined : search(query.search)
+      const entries = rows.flatMap((r) => {
         const session = toSession(r)
-        return { session, agent: String(r.agent), refs: readRefs(session.id) }
+        const hit = hits?.get(session.id)
+        if (hits !== undefined && hit === undefined) return []
+        return [{ session, agent: String(r.agent), refs: readRefs(session.id), ...(hit === undefined ? {} : { hit }) }]
       })
       return sessionHistory(entries, query, (id) => {
         const row = lastLine.get(id)
@@ -491,6 +532,26 @@ export function openAppState(file: string = APP_DB): AppState {
       })
     },
     close: () => db.close()
+  }
+
+  /** Each session the words match, with its best hit; `undefined` for a search with no words. */
+  function search(words: string): Map<string, SearchHit> | undefined {
+    const match = matchExpression(words)
+    if (match === undefined) return undefined
+    const rows = db
+      .prepare(
+        `SELECT session, seq, snippet(session_search, 0, char(2), char(3), '…', 16) AS snippet
+         FROM session_search WHERE session_search MATCH ? ORDER BY rank`
+      )
+      .all(match)
+    const hits = new Map<string, SearchHit>()
+    for (const r of rows) {
+      const session = String(r.session)
+      if (hits.has(session)) continue
+      const snippet = snippetParts(String(r.snippet))
+      hits.set(session, r.seq === null ? { snippet } : { seq: Number(r.seq), snippet })
+    }
+    return hits
   }
 
   function readRefs(session: string): StoredSessionRef[] {
@@ -530,6 +591,30 @@ function toSession(r: Record<string, unknown>): SessionRecord {
   }
 }
 
+/**
+ * The FTS5 query for what the user typed: every word, as a quoted prefix, must appear. Quoting
+ * makes \`OR\`, \`NOT\`, \`*\` and parentheses plain words; \`undefined\` when no word is left.
+ */
+function matchExpression(words: string): string | undefined {
+  const tokens = words.split(/[^\p{L}\p{N}]+/u).filter((w) => w !== "")
+  return tokens.length === 0 ? undefined : tokens.map((w) => `"${w}"*`).join(" ")
+}
+
+/** A snippet marked by \`char(2)\` … \`char(3)\` around each match, as parts. */
+function snippetParts(marked: string): SnippetPart[] {
+  return marked
+    .split("\u0002")
+    .flatMap((piece, i) => {
+      if (i === 0) return [{ text: piece, match: false }]
+      const end = piece.indexOf("\u0003")
+      return [
+        { text: piece.slice(0, end), match: true },
+        { text: piece.slice(end + 1), match: false }
+      ]
+    })
+    .filter((p) => p.text !== "")
+}
+
 const lastLineOf = (text: string): string =>
   text
     .split("\n")
@@ -541,6 +626,7 @@ interface HistoryEntry {
   readonly session: SessionRecord
   readonly agent: string
   readonly refs: readonly StoredSessionRef[]
+  readonly hit?: SearchHit
 }
 
 const specsOf = (e: HistoryEntry) => e.refs.flatMap((r) => (r.kind === "spec" ? [r.number] : []))
@@ -596,7 +682,8 @@ function sessionHistory(
         session: e.session,
         agent: e.agent,
         ...(spec?.kind === "spec" ? { spec: spec.number } : {}),
-        lastLine: lastLine(e.session.id)
+        lastLine: lastLine(e.session.id),
+        ...(e.hit === undefined ? {} : { hit: e.hit })
       }
     }),
     facets: {
