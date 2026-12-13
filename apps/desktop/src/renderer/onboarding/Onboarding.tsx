@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { isMachineQuestion, type OnboardingAnswers, type OnboardingView, type Question } from "../../shared/bridge"
+import { isMachineQuestion, type OnboardingAnswers, type OnboardingView, type Question, type QuestionId } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 import { t } from "../i18n/t"
 import { colors, fonts, radius, target } from "../theme/tokens"
@@ -21,11 +21,16 @@ function withDefaults(questions: readonly Question[], answers: OnboardingAnswers
 /**
  * Onboarding for a folder without a `.specwright/project.yaml`: a fixed form (ADR 0006) with the
  * questions on the left and the live `project.yaml` and what the scan found on the right.
+ *
+ * `finishing` is the shortened onboarding "Setup incomplete" opens on a configured project
+ * (ticket #45): only the questions open when it opened are shown, each staying once answered, and
+ * finishing leaves the config as it is.
  */
-export function Onboarding({ project, onCreated }: { project: string; onCreated: () => void }) {
+export function Onboarding({ project, onCreated, finishing = false }: { project: string; onCreated: () => void; finishing?: boolean }) {
   const bridge = useBridge()
   const [answers, setAnswers] = useState<OnboardingAnswers>({})
   const [view, setView] = useState<OnboardingView>()
+  const [shown, setShown] = useState<ReadonlySet<QuestionId>>()
   const [error, setError] = useState<string>()
   const [creating, setCreating] = useState(false)
   // Bumped when a credential is saved or the sandbox may have changed, so the plan is read again with it.
@@ -37,7 +42,9 @@ export function Onboarding({ project, onCreated }: { project: string; onCreated:
     let live = true
     bridge.onboarding({ project, answers }).then(
       (v) => {
-        if (live) setView(v)
+        if (!live) return
+        setView(v)
+        setShown((s) => s ?? new Set(v.questions.filter((q) => q.answer === undefined).map((q) => q.id)))
       },
       (e: unknown) => {
         if (live) setError(t("onboarding.loadFailed", { reason: (e as Error).message }))
@@ -51,6 +58,10 @@ export function Onboarding({ project, onCreated }: { project: string; onCreated:
   if (!view) return error ? <p role="alert">{error}</p> : null
 
   const open = view.questions.filter((q) => q.answer === undefined).length
+  // A question that opens later (the GitHub account once a source is GitHub) joins them, so none open is hidden.
+  const questions = finishing ? view.questions.filter((q) => shown?.has(q.id) || q.answer === undefined) : view.questions
+  // "Skip, use defaults" settles project.yaml's questions; a machine's question has no default.
+  const skippable = view.questions.some((q) => q.answer === undefined && !isMachineQuestion(q.id))
   const name = view.scan.root.split(/[\\/]/).filter(Boolean).pop() ?? view.scan.root
   const reasonId = "onboarding-create-reason"
   // "Initialize git" creates the repository on the base the form holds: the answer, else the recommendation.
@@ -64,7 +75,7 @@ export function Onboarding({ project, onCreated }: { project: string; onCreated:
       await bridge.applyOnboarding({ project, answers })
       onCreated()
     } catch (e) {
-      setError(t("onboarding.create.failed", { reason: (e as Error).message }))
+      setError(t(finishing ? "onboarding.finish.failed" : "onboarding.create.failed", { reason: (e as Error).message }))
     } finally {
       setCreating(false)
     }
@@ -83,10 +94,12 @@ export function Onboarding({ project, onCreated }: { project: string; onCreated:
     >
       <div style={{ overflow: "auto", padding: "32px 32px 24px", display: "flex", flexDirection: "column", gap: 24 }}>
         <header style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <h1 style={{ margin: 0, fontSize: 20, fontWeight: 600 }}>{t("onboarding.title", { name })}</h1>
-          <p style={{ margin: 0, color: colors.textMuted, fontSize: 13 }}>{t("onboarding.lead")}</p>
+          <h1 style={{ margin: 0, fontSize: 20, fontWeight: 600 }}>
+            {t(finishing ? "onboarding.finish.title" : "onboarding.title", { name })}
+          </h1>
+          <p style={{ margin: 0, color: colors.textMuted, fontSize: 13 }}>{t(finishing ? "onboarding.finish.lead" : "onboarding.lead")}</p>
         </header>
-        {view.questions.map((q) =>
+        {questions.map((q) =>
           q.id === "claude" ? (
             <ClaudeQuestion key={q.id} project={project} question={q} onSaved={machineChanged} />
           ) : q.id === "sandbox" ? (
@@ -125,9 +138,9 @@ export function Onboarding({ project, onCreated }: { project: string; onCreated:
               font: "inherit"
             }}
           >
-            {t("onboarding.create")}
+            {t(finishing ? "onboarding.finish" : "onboarding.create")}
           </button>
-          {open > 0 ? (
+          {skippable ? (
             <button
               type="button"
               onClick={() => setAnswers((a) => withDefaults(view.questions, a))}

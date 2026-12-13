@@ -89,10 +89,14 @@ describe("onboardingPlan", () => {
         .map((q) => q.id)
     const tag = "specwright-shop:bb57c7da220a"
 
-    expect(open({ sandbox: { runtime: "docker", state: "running", image: { tag, state: "missing" } } })).toEqual(["github", "claude", "sandbox"])
-    expect(open({ github: "octocat", claude: "oauthToken", sandbox: { runtime: "docker", state: "running", image: { tag, state: "built" } } })).toEqual(
-      []
-    )
+    expect(open({ sandbox: { runtime: "docker", state: "running", image: { tag, state: "missing" } } })).toEqual([
+      "github",
+      "claude",
+      "sandbox"
+    ])
+    expect(
+      open({ github: "octocat", claude: "oauthToken", sandbox: { runtime: "docker", state: "running", image: { tag, state: "built" } } })
+    ).toEqual([])
   })
 
   it("recommends the GitHub source and GitHub PRs from a GitHub remote", () => {
