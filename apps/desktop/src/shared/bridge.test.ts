@@ -5,6 +5,7 @@ import {
   type ChatUpdate,
   createBridge,
   eventChannel,
+  type KnowledgeList,
   type OverviewUpdate,
   type ProjectOverview,
   type ProjectTabs,
@@ -97,7 +98,17 @@ function fakeEngine(calls: string[] = []) {
     trackerTool: async () => ({ text: "", isError: false }),
     publishProposal: async (): Promise<PublishResult> => ({ ok: true, numbers: [] }),
     problems: async () => [],
-    projectFile: async (path: string) => ({ path, content: "" })
+    projectFile: async (path: string) => ({ path, content: "" }),
+    knowledge: async (): Promise<KnowledgeList> => ({
+      items: [],
+      looked: {
+        adr: { path: "docs/adr/", found: false },
+        glossary: { path: "GLOSSARY.md", found: false },
+        knowledge: { paths: ["docs/"], found: false },
+        global: "/home/u/.specwright/knowledge"
+      }
+    }),
+    knowledgeDocument: async () => ({ content: "" })
   }
 }
 
@@ -356,6 +367,8 @@ describe("the typed bridge", () => {
       "specwright:chatDiscardProposal",
       "specwright:problems",
       "specwright:projectFile",
+      "specwright:knowledge",
+      "specwright:knowledgeDocument",
       "specwright:item",
       "specwright:saveItem",
       "specwright:buildPlan",

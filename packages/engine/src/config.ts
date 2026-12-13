@@ -1,7 +1,8 @@
 /**
  * The `.specwright/project.yaml` loader. Spec #11 gave it `source`, `base` and `paths.specs`;
  * #21 adds what a build needs (`pr`, `github.repo`, `sandbox`, `build.*`, `agents.<role>`) and #32
- * the knowledge paths its prompts name (`paths.adr`, `paths.glossary`), each
+ * the knowledge paths its prompts name (`paths.adr`, `paths.glossary`), #71 the Library's
+ * knowledge folders (`paths.knowledge`), each
  * defaulting to the brief's value (docs/brief.md §8). Every other key is ignored, so later specs
  * can add theirs.
  */
@@ -16,6 +17,8 @@ export const CONFIG_FILE = join(PROJECT_DIR, "project.yaml")
 export const DEFAULT_SPECS = "specs/"
 export const DEFAULT_ADR = "docs/adr/"
 export const DEFAULT_GLOSSARY = "GLOSSARY.md"
+/** The folders whose `.md` files are the project's docs in the Library's Knowledge (#71). */
+export const DEFAULT_KNOWLEDGE: readonly string[] = ["docs/"]
 export const DEFAULT_MAX_PARALLEL = 4
 
 const PACKAGE_FILE = "package.json"
@@ -45,7 +48,13 @@ export type AgentRole = "implementer" | "reviewer" | "fixer"
 export interface ProjectConfig {
   readonly source: "local" | "github"
   readonly base: string
-  readonly paths: { readonly specs: string; readonly adr: string; readonly glossary: string }
+  readonly paths: {
+    readonly specs: string
+    readonly adr: string
+    readonly glossary: string
+    /** The folders, relative to the root, whose `.md` files are knowledge docs (#71). */
+    readonly knowledge: ReadonlyArray<string>
+  }
   /** Where a lane goes when its run ends: a draft PR on `github.repo`, or `pr-body.md` in the run's logs. */
   readonly pr: "github" | "none"
   /** Present whenever `pr` is `github`. */
@@ -82,7 +91,8 @@ const ProjectYaml = Schema.Struct({
     Schema.Struct({
       specs: Schema.optionalKey(Schema.NonEmptyString),
       adr: Schema.optionalKey(Schema.NonEmptyString),
-      glossary: Schema.optionalKey(Schema.NonEmptyString)
+      glossary: Schema.optionalKey(Schema.NonEmptyString),
+      knowledge: Schema.optionalKey(Schema.Array(Schema.NonEmptyString))
     })
   ),
   pr: Schema.optionalKey(Schema.Literals(["github", "none"])),
@@ -158,7 +168,8 @@ export async function loadProjectConfig(root: string): Promise<ProjectConfig> {
     paths: {
       specs: resolve(root, paths?.specs ?? DEFAULT_SPECS),
       adr: paths?.adr ?? DEFAULT_ADR,
-      glossary: paths?.glossary ?? DEFAULT_GLOSSARY
+      glossary: paths?.glossary ?? DEFAULT_GLOSSARY,
+      knowledge: paths?.knowledge ?? DEFAULT_KNOWLEDGE
     },
     pr,
     ...(repo === undefined ? {} : { github: { repo } }),

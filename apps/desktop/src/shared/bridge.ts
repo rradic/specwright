@@ -488,6 +488,46 @@ export interface ProjectFile {
   readonly content: string
 }
 
+/** Whose a Library item is: the project's (shared with the team) or the user's, across projects (#71). */
+export type LibraryScope = "project" | "global"
+
+/** A knowledge document in the Library (the engine's `KnowledgeItem`, #71). */
+export interface KnowledgeItem {
+  readonly scope: LibraryScope
+  readonly kind: "adr" | "glossary" | "doc"
+  /** Relative to the project root, or to the global knowledge folder for a global item. */
+  readonly path: string
+  readonly title: string
+}
+
+/** The Library's knowledge and where the engine looked for it (the engine's `KnowledgeList`, #71). */
+export interface KnowledgeList {
+  readonly items: readonly KnowledgeItem[]
+  readonly looked: {
+    readonly adr: { readonly path: string; readonly found: boolean }
+    readonly glossary: { readonly path: string; readonly found: boolean }
+    readonly knowledge: { readonly paths: readonly string[]; readonly found: boolean }
+    readonly global: string
+  }
+}
+
+/** A spec or ticket citing an ADR (core's `Citation`). */
+export interface Citation {
+  readonly number: number
+  readonly kind: "spec" | "ticket"
+  readonly title: string
+}
+
+/** A knowledge document's text, and an ADR's status (only when stated), Cited by and glossary terms (the engine's `KnowledgeDocument`, #71). */
+export interface KnowledgeDocument {
+  readonly content: string
+  readonly adr?: {
+    readonly status?: string
+    readonly citedBy: { readonly ok: true; readonly items: readonly Citation[] } | { readonly ok: false; readonly reason: string }
+    readonly terms: readonly string[]
+  }
+}
+
 /** A spec or ticket as the artifact panel edits it, with the hash to save against (the engine's `ItemView`). */
 export interface ItemView {
   readonly number: number
@@ -752,6 +792,10 @@ export const channels = {
   problems: channel<string, readonly Problem[]>(),
   /** A project file for the artifact panel, `path` relative to the root (#67). */
   projectFile: channel<{ readonly project: string; readonly path: string }, ProjectFile>(),
+  /** The Library's knowledge: the project's ADRs, glossary and docs and the user's global knowledge (#71). */
+  knowledge: channel<string, KnowledgeList>(),
+  /** A knowledge document with an ADR's metadata, for the Library's Preview (#71). */
+  knowledgeDocument: channel<{ readonly project: string; readonly scope: LibraryScope; readonly path: string }, KnowledgeDocument>(),
   /** A spec or ticket for the artifact panel. */
   item: channel<{ readonly project: string; readonly number: number }, ItemView>(),
   /** Saves the artifact panel's edit of a spec or ticket, refused with theirs when it changed since `hash`. */

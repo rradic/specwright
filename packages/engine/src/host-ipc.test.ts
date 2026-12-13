@@ -165,6 +165,22 @@ function scriptedEngine() {
       calls.push(["projectFile", path])
       return { path, content: "" }
     },
+    async knowledge() {
+      calls.push(["knowledge"])
+      return {
+        items: [],
+        looked: {
+          adr: { path: "docs/adr/", found: false },
+          glossary: { path: "GLOSSARY.md", found: false },
+          knowledge: { paths: ["docs/"], found: false },
+          global: "/home/u/.specwright/knowledge"
+        }
+      }
+    },
+    async knowledgeDocument(scope, path) {
+      calls.push(["knowledgeDocument", scope, path])
+      return { content: "" }
+    },
     async trackerTool(name, input) {
       calls.push(["trackerTool", name, input])
       return { text: "#1 Spec: Login (open, 0 tickets)", isError: false }

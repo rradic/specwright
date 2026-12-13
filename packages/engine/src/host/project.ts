@@ -88,6 +88,8 @@ function unavailableEngine(error: unknown): Engine {
     saveItem: fail,
     problems: fail,
     projectFile: fail,
+    knowledge: fail,
+    knowledgeDocument: fail,
     trackerTool: fail,
     publishProposal: fail,
     refresh: fail,

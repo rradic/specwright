@@ -128,6 +128,16 @@ export {
 } from "./host/ipc.js"
 export { openProjectEngine, type ProjectHostOptions, serveProject } from "./host/project.js"
 export { loginShellPath } from "./host/shell-path.js"
+export {
+  GLOBAL_KNOWLEDGE,
+  type KnowledgeDocument,
+  type KnowledgeItem,
+  type KnowledgeKind,
+  type KnowledgeList,
+  type LibraryScope,
+  listKnowledge,
+  readKnowledge
+} from "./library/library.js"
 export { type LocalTrackerOptions, localTracker } from "./local/tracker.js"
 export {
   collectProblems,
