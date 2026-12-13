@@ -107,6 +107,7 @@
   "credential.field.save": "Save credential",
   "credential.refusal.empty": "Paste a token or key to save it.",
   "credential.refusal.spaces": "A token or API key has no spaces; paste only the credential.",
+  "credential.refusal.storage": "The credential could not be saved to the app database.",
   "credential.refusal.keychain": "The OS keychain is not available to store the credential.",
   "credential.field.failed": "The credential could not be saved: {reason}",
   "settings.title": "Settings",

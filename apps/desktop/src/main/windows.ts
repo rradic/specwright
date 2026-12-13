@@ -39,7 +39,7 @@ export interface ProjectWindowsDeps {
   /** Each open project's engine lives while its window is open (spec #35, ticket #38). */
   readonly engines: ProjectEngineHost
   /** A project's setup-token terminal ends with its window (ticket #43). */
-  readonly terminals?: { stop(path: string): void }
+  readonly terminals: { stop(path: string): void }
 }
 
 export interface ProjectWindows {
@@ -72,7 +72,7 @@ export function createProjectWindows({ appState, describeProject, factory, engin
         closed: () => {
           open.delete(project.path)
           engines.stop(project.path)
-          terminals?.stop(project.path)
+          terminals.stop(project.path)
           appState.windowClosed(project.path)
         }
       })

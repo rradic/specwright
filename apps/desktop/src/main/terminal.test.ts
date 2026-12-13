@@ -35,9 +35,6 @@ function fakePtys() {
         onExit = l
       },
       write: (d) => pty.written.push(d),
-      resize: (cols, rows) => {
-        pty.size = { cols, rows }
-      },
       kill: () => {
         pty.killed = true
       }
@@ -70,10 +67,10 @@ describe("the setup-token terminal (#43)", () => {
     await Promise.resolve()
 
     expect(stored).toEqual([token])
-    expect(sent.filter((s) => s.channel === eventChannel("terminalOutput"))).toEqual([
-      { project: "/a", channel: eventChannel("terminalOutput"), payload: prompt },
-      { project: "/a", channel: eventChannel("terminalOutput"), payload: success }
-    ])
+    // The secret never crosses to the window: everything shown has the token masked.
+    expect(JSON.stringify(sent)).not.toContain(token.slice(10))
+    const shown = sent.filter((s) => s.channel === eventChannel("terminalOutput")).map((s) => s.payload)
+    expect(shown.join("")).toContain("Store this token securely.")
     expect(sent.at(-1)).toEqual({
       project: "/a",
       channel: eventChannel("claudeCaptured"),
@@ -94,11 +91,10 @@ describe("the setup-token terminal (#43)", () => {
     const { ptys, terminals } = setup()
     terminals.start("/a", { cols: 80, rows: 24 })
     terminals.input("/a", "code#123\r")
-    terminals.resize("/a", { cols: 120, rows: 30 })
     terminals.start("/a", { cols: 80, rows: 24 })
     terminals.stop("/a")
     expect(ptys.made.map((p) => ({ written: p.written, size: p.size, killed: p.killed }))).toEqual([
-      { written: ["code#123\r"], size: { cols: 120, rows: 30 }, killed: true },
+      { written: ["code#123\r"], size: { cols: 80, rows: 24 }, killed: true },
       { written: [], size: { cols: 80, rows: 24 }, killed: true }
     ])
   })

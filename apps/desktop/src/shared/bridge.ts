@@ -140,7 +140,7 @@ export interface CredentialSummary {
 }
 
 /** Why a pasted credential was not stored; the renderer words it from its locale file. */
-export type CredentialRefusal = "empty" | "spaces" | "keychain"
+export type CredentialRefusal = "empty" | "spaces" | "keychain" | "storage"
 
 export type SaveCredentialResult =
   | { readonly ok: true; readonly summary: CredentialSummary }
@@ -200,7 +200,6 @@ export const channels = {
   setupTokenStart: channel<{ readonly project: string; readonly size: TerminalSize }, undefined>(),
   /** Keys typed in the terminal. */
   terminalInput: channel<{ readonly project: string; readonly data: string }, undefined>(),
-  terminalResize: channel<{ readonly project: string; readonly size: TerminalSize }, undefined>(),
   /** Whether the agents Specwright drives are installed. */
   agents: channel<undefined, AgentAvailability>(),
   /** Starts a run on the spec; main hands the project's engine the credentials, decrypted only then. */

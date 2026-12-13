@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { captureSetupToken, watchSetupToken } from "./setup-token.js"
+import { captureSetupToken, maskSetupTokenOutput, watchSetupToken } from "./setup-token.js"
 import { prompt, success, token, wrapped } from "./setup-token.sample.js"
 
 describe("captureSetupToken", () => {
@@ -48,5 +48,33 @@ describe("watchSetupToken", () => {
     watch.write(prompt)
     watch.end()
     expect(found).toEqual([])
+  })
+})
+
+describe("masking the token in what is shown (#43)", () => {
+  const dots = (s: string) => s.replace(/[A-Za-z0-9_-]/g, "•")
+
+  it("holds the token's line back until released, then shows it masked", () => {
+    const mask = maskSetupTokenOutput()
+    const shown = mask.write(prompt) + mask.write(success)
+    expect(shown).not.toContain("sk-ant-oat")
+    const rest = mask.release()
+    expect(rest).not.toContain(token.slice(10))
+    expect(rest).toContain(dots(token))
+    expect(rest).toContain("Store")
+  })
+
+  it("masks a token wrapped across lines and one cut between chunks", () => {
+    const mask = maskSetupTokenOutput()
+    let shown = mask.write(wrapped.slice(0, 40))
+    shown += mask.write(wrapped.slice(40, 200))
+    shown += mask.write(wrapped.slice(200))
+    shown += mask.release()
+    for (let i = 0; i + 12 <= token.length; i += 6) expect(shown).not.toContain(token.slice(i, i + 12))
+  })
+
+  it("passes output without a token through unchanged", () => {
+    const mask = maskSetupTokenOutput()
+    expect(mask.write(prompt) + mask.release()).toBe(prompt)
   })
 })

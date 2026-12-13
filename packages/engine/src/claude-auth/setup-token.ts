@@ -77,3 +77,57 @@ export function watchSetupToken(onToken: (token: string) => void): { write(chunk
     end: () => check(true)
   }
 }
+
+const MARKER = "sk-ant-oat"
+/** A token, and the lines after it that hold nothing but more of it (Ink's wrapping). */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: terminal escape sequences
+const SHOWN_TOKEN = /sk-ant-oat\d{2}-[A-Za-z0-9_-]*(?:\r*\n(?:\x1b\[[0-9;]*[CG]|[ \t])*[A-Za-z0-9_-]+(?=[ \t]*\r*\n))*/g
+
+/** `output` with every token in it replaced by dots. */
+export function maskSetupToken(output: string): string {
+  return output.replace(SHOWN_TOKEN, (found) => found.replace(/[A-Za-z0-9_-]/g, "•"))
+}
+
+/**
+ * Keeps the token out of what is shown: output from the line where a token starts is held back, and
+ * given out masked once `release` is called (the capture has run, or the command ended). Output
+ * after that is masked as it comes.
+ */
+export function maskSetupTokenOutput(): { write(chunk: string): string; release(): string } {
+  let held = ""
+  let holding = false
+  let released = false
+  return {
+    write(chunk) {
+      if (holding) {
+        held += chunk
+        return ""
+      }
+      const text = held + chunk
+      held = ""
+      if (released) return maskSetupToken(text)
+      const at = text.indexOf(MARKER)
+      if (at >= 0) {
+        const lineStart = text.lastIndexOf("\n", at) + 1
+        held = text.slice(lineStart)
+        holding = true
+        return text.slice(0, lineStart)
+      }
+      // The marker may be cut by the end of the chunk: wait for the rest of it.
+      for (let n = Math.min(MARKER.length - 1, text.length); n > 0; n--) {
+        if (text.endsWith(MARKER.slice(0, n))) {
+          held = text.slice(-n)
+          return text.slice(0, -n)
+        }
+      }
+      return text
+    },
+    release() {
+      const text = maskSetupToken(held)
+      held = ""
+      holding = false
+      released = true
+      return text
+    }
+  }
+}

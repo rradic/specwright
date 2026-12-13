@@ -73,7 +73,6 @@ function spawnSetupToken(size: { cols: number; rows: number }): Pty {
     onData: (listener) => void pty.onData(listener),
     onExit: (listener) => void pty.onExit(listener),
     write: (data) => pty.write(data),
-    resize: (cols, rows) => pty.resize(cols, rows),
     kill: () => pty.kill()
   }
 }

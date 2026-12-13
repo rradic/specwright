@@ -26,7 +26,7 @@ export class KeychainUnavailableError extends Error {
 }
 
 /** Why a pasted credential was not stored: data the renderer words from its locale file. */
-export type CredentialRefusal = "empty" | "spaces" | "keychain"
+export type CredentialRefusal = "empty" | "spaces" | "keychain" | "storage"
 
 export type StoreResult =
   | { readonly ok: true; readonly summary: CredentialSummary }
@@ -45,7 +45,11 @@ export async function storeClaudeCredential(state: AppState, cipher: Cipher, pas
     if (e instanceof KeychainUnavailableError) return { ok: false, refusal: "keychain" }
     throw e
   }
-  state.saveCredential({ ...summary, blob })
+  try {
+    state.saveCredential({ ...summary, blob })
+  } catch {
+    return { ok: false, refusal: "storage" }
+  }
   return { ok: true, summary }
 }
 

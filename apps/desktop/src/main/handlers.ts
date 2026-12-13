@@ -54,7 +54,6 @@ export interface HandlerDeps {
   readonly terminals: {
     start(project: string, size: TerminalSize): void
     input(project: string, data: string): void
-    resize(project: string, size: TerminalSize): void
   }
   /** Whether `claude` is on the PATH (the engine's `onPath`). */
   readonly agents: () => Promise<AgentAvailability>
@@ -106,10 +105,6 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     },
     terminalInput: ({ project, data }) => {
       deps.terminals.input(project, data)
-      return undefined
-    },
-    terminalResize: ({ project, size }) => {
-      deps.terminals.resize(project, size)
       return undefined
     },
     agents: () => deps.agents(),

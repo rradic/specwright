@@ -78,7 +78,7 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
     remove: () => {},
     read: async () => ({})
   },
-  terminals: { start: () => {}, input: () => {}, resize: () => {} },
+  terminals: { start: () => {}, input: () => {} },
   agents: async () => ({ claude: true }),
   ...overrides
 })
@@ -110,7 +110,6 @@ describe("the typed bridge", () => {
       "specwright:removeCredential",
       "specwright:setupTokenStart",
       "specwright:terminalInput",
-      "specwright:terminalResize",
       "specwright:agents",
       "specwright:start"
     ])
@@ -209,8 +208,7 @@ describe("the typed bridge", () => {
         deps({
           terminals: {
             start: (project, size) => calls.push(["start", project, size]),
-            input: (project, data) => calls.push(["input", project, data]),
-            resize: (project, size) => calls.push(["resize", project, size])
+            input: (project, data) => calls.push(["input", project, data])
           },
           agents: async () => ({ claude: false })
         })
@@ -218,12 +216,10 @@ describe("the typed bridge", () => {
     )
     await bridge.setupTokenStart({ project: "/repos/app", size: { cols: 80, rows: 20 } })
     await bridge.terminalInput({ project: "/repos/app", data: "abc\r" })
-    await bridge.terminalResize({ project: "/repos/app", size: { cols: 100, rows: 30 } })
 
     expect(calls).toEqual([
       ["start", "/repos/app", { cols: 80, rows: 20 }],
-      ["input", "/repos/app", "abc\r"],
-      ["resize", "/repos/app", { cols: 100, rows: 30 }]
+      ["input", "/repos/app", "abc\r"]
     ])
     expect(await bridge.agents()).toEqual({ claude: false })
   })
