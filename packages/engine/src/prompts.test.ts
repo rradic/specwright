@@ -178,4 +178,35 @@ describe("renderPrompt with a project's files", () => {
     expect(prompt.text).toContain("<ticket>\n\nMention {{RULES}} and {{ETA}} literally.\n\n</ticket>")
     expect(prompt.unknown).toEqual([])
   })
+
+  describe("{{KNOWLEDGE}} (#76, ADR 0008)", () => {
+    const ui = { title: "How we build UI", path: ".specwright/agent-rules/ui.md", content: "# How we build UI\n\nUse the design tokens.\n" }
+
+    it("fills each default prompt with each item's title, path and content", async () => {
+      const config = await pythonProject()
+      for (const run of [implementer, reviewer, fixer]) {
+        const prompt = await renderPrompt(root, config, { ...run, knowledge: [ui] })
+        expect(prompt.text).toContain('<knowledge title="How we build UI" path=".specwright/agent-rules/ui.md">')
+        expect(prompt.text).toContain("Use the design tokens.")
+        expect(prompt.unknown).toEqual([])
+      }
+    })
+
+    it("fills it with an empty string when nothing applies, never leaving it visible", async () => {
+      const config = await pythonProject()
+      for (const run of [implementer, reviewer, fixer]) {
+        const prompt = await renderPrompt(root, config, run)
+        expect(prompt.text).not.toContain("{{KNOWLEDGE}}")
+        expect(prompt.text).not.toContain("# KNOWLEDGE")
+        expect(prompt.unknown).toEqual([])
+      }
+    })
+
+    it("gives a customized prompt without the placeholder nothing, and still reports its unknown ones", async () => {
+      await write(".specwright/prompts/reviewer.md", "Review {{BASE}} by {{DEADLINE}}.")
+      const prompt = await renderPrompt(root, await pythonProject(), { ...reviewer, knowledge: [ui] })
+      expect(prompt.text).toBe("Review spec-3-invoicing by {{DEADLINE}}.")
+      expect(prompt.unknown.map((u) => u.name)).toEqual(["DEADLINE"])
+    })
+  })
 })

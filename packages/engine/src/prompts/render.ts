@@ -3,7 +3,8 @@
  * with the engine in `defaults/`; a project's `.specwright/prompts/<role>.md` or
  * `.specwright/rules.md` replaces its default. A prompt's `{{NAME}}` placeholders are filled from
  * `project.yaml` (gates, ADR and glossary paths, the rules) and the run (spec, issue, branches,
- * commits, decisions, findings). An unknown placeholder is left as written and reported.
+ * commits, decisions, findings). `{{KNOWLEDGE}}` holds the Library's items the role gets for the
+ * ticket (ADR 0008), empty when none apply. An unknown placeholder is left as written and reported.
  */
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -18,7 +19,19 @@ export const DEFAULT_PROMPTS = fileURLToPath(new URL("./defaults/", import.meta.
  * What the run gives a role's prompt. Each value is inserted as written, never scanned for placeholders.
  * `gateBase` is the lane commit before the merge, which a gate's `{base}` stands for; it defaults to `base`.
  */
-export type PromptRun =
+export type PromptRun = RoleRun & {
+  /** The knowledge documents and agent rules the role gets for the ticket (ADR 0008); none when absent. */
+  readonly knowledge?: ReadonlyArray<KnowledgeEntry>
+}
+
+/** One item `{{KNOWLEDGE}}` gives the role: its title, path and text. */
+export interface KnowledgeEntry {
+  readonly title: string
+  readonly path: string
+  readonly content: string
+}
+
+type RoleRun =
   | {
       readonly role: "implementer"
       readonly issue: string
@@ -112,7 +125,7 @@ function configValues(config: ProjectConfig, base: string): Record<string, strin
 }
 
 function runValues(run: PromptRun): Record<string, string> {
-  const shared = { ISSUE: run.issue, SPEC: run.spec, BASE: run.base }
+  const shared = { ISSUE: run.issue, SPEC: run.spec, BASE: run.base, KNOWLEDGE: renderKnowledge(run.knowledge ?? []) }
   switch (run.role) {
     case "implementer":
       return { ...shared, BRANCH: run.branch, COMMITS: run.commits }
@@ -121,6 +134,21 @@ function runValues(run: PromptRun): Record<string, string> {
     case "fixer":
       return { ...shared, BRANCH: run.branch, COMMITS: run.commits, FINDINGS: run.findings }
   }
+}
+
+/** `{{KNOWLEDGE}}`'s text: a short heading and each item in its own block; empty when there are none. */
+function renderKnowledge(items: ReadonlyArray<KnowledgeEntry>): string {
+  if (items.length === 0) return ""
+  const blocks = items.map(
+    (i) => `<knowledge title="${i.title.replaceAll('"', "'")}" path="${i.path}">\n\n${i.content.trim()}\n\n</knowledge>`
+  )
+  return [
+    "# KNOWLEDGE",
+    "",
+    "The project gives your role these documents and rules from its Library. Follow the rules, and use the documents where the ticket touches them.",
+    "",
+    blocks.join("\n\n")
+  ].join("\n")
 }
 
 /** `<root>/.specwright/<path>` when it exists, else the engine's default of the same name. */

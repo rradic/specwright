@@ -118,7 +118,7 @@ interface Host {
 async function host(
   root: string,
   agents: Parameters<typeof fakeSandbox>[0] = {},
-  options: { at?: Date; remote?: string; githubApi?: string; images?: FakeImages; real?: Sandbox } = {}
+  options: { at?: Date; remote?: string; githubApi?: string; images?: FakeImages; real?: Sandbox; home?: string } = {}
 ): Promise<Host> {
   const config = await loadProjectConfig(root)
   const tracker = localTracker({ root, specsDir: "specs", base: config.base })
@@ -135,7 +135,8 @@ async function host(
       images,
       clock: () => at,
       ...(options.remote === undefined ? {} : { remote: options.remote }),
-      ...(options.githubApi === undefined ? {} : { githubApi: options.githubApi })
+      ...(options.githubApi === undefined ? {} : { githubApi: options.githubApi }),
+      ...(options.home === undefined ? {} : { home: options.home })
     }),
     sandbox
   )
@@ -1839,5 +1840,100 @@ describe("the project's overview (#38)", () => {
     } finally {
       off()
     }
+  })
+})
+
+describe("knowledge in build prompts (#76, ADR 0008)", () => {
+  const UI_RULE = "# How we build UI\n\nUse the design tokens.\n"
+  const ADR = "# Use SQLite\n\nWe store runs in SQLite.\n"
+  /** A reviewer with a hard finding, so the fixer runs too. */
+  const finds = async () =>
+    `<review>\n${JSON.stringify({ findings: [{ severity: "hard", where: "hello.txt", finding: "No test.", source: "ticket" }] })}\n</review>\n${COMPLETE}`
+  const fixes: FakeAgent = async () => COMPLETE
+
+  /** A project with a UI rule and an ADR, `knowledge` appended to its project.yaml, and an empty home folder. */
+  async function knowing(knowledge: string, files: Record<string, string> = {}) {
+    const root = await project(
+      { ".specwright/agent-rules/ui.md": UI_RULE, "docs/adr/0014-use-sqlite.md": ADR, ...files },
+      knowledge === "" ? GATES : `${GATES}knowledge:\n${knowledge}`
+    )
+    const home = await mkdtemp(join(tmpdir(), "specwright-home-"))
+    return { root, home }
+  }
+  const promptOf = (h: Host, role: string) => h.sandbox.calls.find((c) => c.role === role)?.prompt ?? ""
+
+  test("an always rule for the implementer reaches the implementer's prompt and not the reviewer's or fixer's", async () => {
+    const { root, home } = await knowing("  .specwright/agent-rules/ui.md: { include: always, roles: [implementer] }\n")
+    const h = await host(root, { reviewer: finds, fixer: fixes }, { home })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    await h.finished
+
+    expect(promptOf(h, "implementer")).toContain("How we build UI")
+    expect(promptOf(h, "implementer")).toContain(".specwright/agent-rules/ui.md")
+    expect(promptOf(h, "implementer")).toContain("Use the design tokens.")
+    expect(promptOf(h, "reviewer")).not.toContain("Use the design tokens.")
+    expect(promptOf(h, "fixer")).not.toContain("Use the design tokens.")
+    for (const role of ["implementer", "reviewer", "fixer"]) expect(promptOf(h, role)).not.toContain("{{KNOWLEDGE}}")
+  })
+
+  test("a mentioned ADR reaches a prompt only when the ticket or spec names it", async () => {
+    const unnamed = await knowing("  docs/adr/0014-use-sqlite.md: { include: mentioned, roles: [implementer, reviewer] }\n")
+    const h1 = await host(unnamed.root, {}, { home: unnamed.home })
+    await h1.engine.start(1, { credentials: CREDENTIALS })
+    await h1.finished
+    expect(promptOf(h1, "implementer")).not.toContain("We store runs in SQLite.")
+
+    const named = await knowing("  docs/adr/0014-use-sqlite.md: { include: mentioned, roles: [implementer, reviewer] }\n", {
+      "specs/0001-ticket-graph/spec.md": SPEC.replace("Nothing reads the graph.", "Nothing reads the graph (see ADR-0014).")
+    })
+    const h2 = await host(named.root, {}, { home: named.home })
+    await h2.engine.start(1, { credentials: CREDENTIALS })
+    await h2.finished
+    expect(promptOf(h2, "implementer")).toContain("We store runs in SQLite.")
+    expect(promptOf(h2, "reviewer")).toContain("We store runs in SQLite.")
+  })
+
+  test("a global item from local.yaml arrives", async () => {
+    const { root, home } = await knowing("")
+    await mkdir(join(home, ".specwright/knowledge"), { recursive: true })
+    await writeFile(join(home, ".specwright/knowledge/billing.md"), "# Billing domain\n\nInvoices are immutable.\n")
+    await writeFile(join(root, ".specwright/local.yaml"), "knowledge:\n  knowledge/billing.md: { include: always, roles: [reviewer] }\n")
+    const h = await host(root, {}, { home })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    await h.finished
+
+    expect(promptOf(h, "reviewer")).toContain("Invoices are immutable.")
+    expect(promptOf(h, "reviewer")).toContain("Billing domain")
+    expect(promptOf(h, "implementer")).not.toContain("Invoices are immutable.")
+  })
+
+  test("an inclusion changed in the working tree but not committed applies to the next step", async () => {
+    const { root, home } = await knowing("")
+    /** While the implementer works, the developer sets the UI rule to Always for the reviewer in the Library. */
+    const changes: FakeAgent = async (turn) => {
+      const yaml = await readFile(join(root, ".specwright/project.yaml"), "utf8")
+      await writeFile(
+        join(root, ".specwright/project.yaml"),
+        `${yaml}knowledge:\n  .specwright/agent-rules/ui.md: { include: always, roles: [reviewer] }\n`
+      )
+      return implementer(turn)
+    }
+    const h = await host(root, { implementer: changes }, { home })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    await h.finished
+
+    expect(promptOf(h, "implementer")).not.toContain("Use the design tokens.")
+    expect(promptOf(h, "reviewer")).toContain("Use the design tokens.")
+  })
+
+  test("an item matched twice, Always and mentioned, appears once", async () => {
+    const { root, home } = await knowing("  docs/adr/0014-use-sqlite.md: { include: always, roles: [implementer] }\n", {
+      "specs/0001-ticket-graph/spec.md": SPEC.replace("Nothing reads the graph.", "Per ADR 0014, nothing reads the graph.")
+    })
+    const h = await host(root, {}, { home })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    await h.finished
+
+    expect(promptOf(h, "implementer").split("We store runs in SQLite.")).toHaveLength(2)
   })
 })
