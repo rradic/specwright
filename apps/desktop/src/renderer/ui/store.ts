@@ -1,5 +1,5 @@
 import { create } from "zustand"
-import type { ProjectTabs, Tab } from "../../shared/bridge"
+import type { ProjectTabs, SessionToOpen, Tab } from "../../shared/bridge"
 import type { ScreenId } from "../screens/registry"
 
 export type ActiveScreen = ScreenId | "settings"
@@ -30,6 +30,12 @@ export interface UiState {
   openGateOutput(focus: BuildFocus): void
   /** The Build screen took the focus. */
   clearBuildFocus(): void
+  /** The block a session's transcript scrolls to as it shows it: a search hit's, opened from the Sessions screen (#82). */
+  readonly revealedBlock: Required<SessionToOpen> | undefined
+  /** Asks the session's transcript to scroll to its block `seq`; a session without one clears any earlier ask. */
+  revealBlock(to: SessionToOpen): void
+  /** The transcript scrolled to the block. */
+  clearRevealedBlock(): void
   /** Closes `tab`; closing the active one activates its neighbour, or none once the last is closed. */
   closeTab(tab: Tab): void
   /** Set by the first change the user makes: a restore that arrives later must not overwrite their tabs. */
@@ -50,7 +56,8 @@ export const initialUiState = {
   activeTab: undefined,
   screens: {},
   tabsChanged: false,
-  buildFocus: undefined
+  buildFocus: undefined,
+  revealedBlock: undefined
 } satisfies Partial<UiState>
 
 /** The tabs as `saveTabs` stores them. */
@@ -71,6 +78,8 @@ export const useUiStore = create<UiState>()((set) => ({
     useUiStore.getState().openBuild(focus.spec)
   },
   clearBuildFocus: () => set({ buildFocus: undefined }),
+  revealBlock: ({ session, seq }) => set({ revealedBlock: seq === undefined ? undefined : { session, seq } }),
+  clearRevealedBlock: () => set({ revealedBlock: undefined }),
   closeTab: (tab) =>
     set((s) => {
       const at = s.tabs.findIndex((t) => sameTab(t, tab))

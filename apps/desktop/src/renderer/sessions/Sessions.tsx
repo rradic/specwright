@@ -5,7 +5,8 @@ import {
   type SessionFacetChoice,
   type SessionHistory,
   type SessionScope,
-  type SessionSummary
+  type SessionSummary,
+  type SnippetPart
 } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 import { primaryButton } from "../chat/Chat"
@@ -41,8 +42,8 @@ const facetName = (label: string, count: number) =>
 /**
  * The Sessions screen (spec #70, ticket #81): every session as a history, grouped by date, under the
  * filters All projects / This project / No project / Skills and facets by project, spec, agent (and
- * skill under Skills). A session of this project opens in its tab; one of another project, or of
- * none, opens in its own window. Workers are not sessions: their output stays on the Build screen.
+ * skill under Skills), searched by what was said (#82). A session of this project opens in its tab;
+ * one of another project, or of none, opens in its own window; a search hit opens at its block. Workers are not sessions: their output stays on the Build screen.
  */
 export function Sessions() {
   const bridge = useBridge()
@@ -51,8 +52,15 @@ export function Sessions() {
   const start = useNewSession()
   const [scope, setScope] = useState<SessionScope>("all")
   const [facets, setFacets] = useState<SessionFacetChoice>({})
+  const [search, setSearch] = useState("")
   const [notice, setNotice] = useState<string>()
-  const { data, error } = useSessionHistory(Object.keys(facets).length === 0 ? { scope, project } : { scope, project, facets })
+  const words = search.trim()
+  const { data, error } = useSessionHistory({
+    scope,
+    project,
+    ...(Object.keys(facets).length === 0 ? {} : { facets }),
+    ...(words === "" ? {} : { search: words })
+  })
 
   const choose = (next: SessionScope) => {
     setScope(next)
@@ -61,20 +69,25 @@ export function Sessions() {
   /** Chooses a facet's value, or clears it when it is the one chosen. */
   const toggle = <K extends keyof SessionFacetChoice>(facet: K, value: SessionFacetChoice[K], chosen: boolean) =>
     setFacets(({ [facet]: _, ...rest }) => (chosen ? rest : { ...rest, [facet]: value }))
+  /** Opens the session, at its search hit's block when it has one (#82). */
   const open = (summary: SessionSummary) => {
     setNotice(undefined)
     const { id, project: owner } = summary.session
+    const seq = summary.hit?.seq
+    const to = seq === undefined ? { session: id } : { session: id, seq }
     if (owner === project)
-      void changeTabs(bridge, project, (ui) => ui.openTab({ kind: "session", ref: id })).then((e) =>
-        setNotice(e === undefined ? undefined : t("shell.tabs.notSaved", { reason: reasonOf(e) }))
-      )
-    else bridge.openSession(id).catch((e: unknown) => setNotice(t("sessions.notOpened", { reason: reasonOf(e) })))
+      void changeTabs(bridge, project, (ui) => {
+        ui.revealBlock(to)
+        ui.openTab({ kind: "session", ref: id })
+      }).then((e) => setNotice(e === undefined ? undefined : t("shell.tabs.notSaved", { reason: reasonOf(e) })))
+    else bridge.openSession(to).catch((e: unknown) => setNotice(t("sessions.notOpened", { reason: reasonOf(e) })))
   }
 
   let list: ReactNode
   if (error) list = <p style={note}>{t("sessions.notRead", { reason: reasonOf(error) })}</p>
   else if (data === undefined) list = <p style={note}>{t("sessions.loading")}</p>
-  else if (data.sessions.length === 0) list = <p style={note}>{t("sessions.empty")}</p>
+  else if (data.sessions.length === 0)
+    list = <p style={note}>{words === "" ? t("sessions.empty") : t("sessions.noHits", { search: words })}</p>
   else
     list = groupByDate(data.sessions, (s) => new Date(s.session.updated), new Date()).map(({ label, items }) => (
       <section key={label} aria-label={label} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -101,6 +114,14 @@ export function Sessions() {
             {t("sessions.new")}
           </button>
         </header>
+        <input
+          type="search"
+          aria-label={t("sessions.search")}
+          placeholder={t("sessions.search.placeholder")}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          style={searchBox}
+        />
         <fieldset aria-label={t("sessions.filters")} style={{ display: "flex", gap: 6, border: "none", margin: 0, padding: 0 }}>
           {SCOPES.map(({ scope: s, label }) => (
             <button key={s} type="button" aria-pressed={scope === s} onClick={() => choose(s)} style={toggleButton(scope === s)}>
@@ -131,7 +152,7 @@ export function Sessions() {
 }
 
 function SessionCard({
-  summary: { session, agent, spec, lastLine },
+  summary: { session, agent, spec, lastLine, hit },
   recents,
   onOpen
 }: {
@@ -160,8 +181,27 @@ function SessionCard({
         <span>{agentName(agent)}</span>
         <time dateTime={session.updated}>{time.format(new Date(session.updated))}</time>
       </p>
-      {lastLine === "" ? null : <p style={{ ...note, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{lastLine}</p>}
+      {hit !== undefined ? <Snippet parts={hit.snippet} /> : lastLine === "" ? null : <p style={oneLine}>{lastLine}</p>}
     </article>
+  )
+}
+
+/** Where a search found the session, the words found marked (#82). */
+function Snippet({ parts }: { parts: readonly SnippetPart[] }) {
+  return (
+    <p style={oneLine}>
+      {parts.map((part, i) =>
+        part.match ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: a snippet's parts never move; their place is their identity
+          <mark key={i} style={found}>
+            {part.text}
+          </mark>
+        ) : (
+          // biome-ignore lint/suspicious/noArrayIndexKey: a snippet's parts never move; their place is their identity
+          <span key={i}>{part.text}</span>
+        )
+      )}
+    </p>
   )
 }
 
@@ -260,6 +300,18 @@ function Facet({
 }
 
 const note: CSSProperties = { margin: 0, fontSize: 12.5, color: colors.textMuted }
+const oneLine: CSSProperties = { ...note, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }
+const found: CSSProperties = { background: "transparent", color: colors.text, fontWeight: 600 }
+const searchBox: CSSProperties = {
+  minHeight: target,
+  padding: "0 10px",
+  borderRadius: radius.control,
+  border: `1px solid ${colors.border}`,
+  background: colors.surface,
+  color: colors.text,
+  font: "inherit",
+  fontSize: 13
+}
 const groupHeading: CSSProperties = { margin: 0, fontSize: 12, fontWeight: 600, color: colors.textMuted }
 const plainList: CSSProperties = { listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 6 }
 const card: CSSProperties = {

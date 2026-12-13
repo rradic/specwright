@@ -16,7 +16,7 @@ describe("a project window asked to open a session (#81)", () => {
   it("opens the session it was opened for beside its saved tabs, and saves them", async () => {
     const saved: ProjectTabs[] = []
     const bridge = createFakeBridge({
-      takeSessionToOpen: async (window) => (window === PROJECT ? "s-1" : null),
+      takeSessionToOpen: async (window) => (window === PROJECT ? { session: "s-1", seq: 3 } : null),
       tabs: async () => ({ tabs: [{ kind: "spec", ref: "7" }], active: { kind: "spec", ref: "7" } }),
       saveTabs: async ({ tabs }) => {
         saved.push(tabs)
@@ -38,6 +38,7 @@ describe("a project window asked to open a session (#81)", () => {
     }
     await waitFor(() => expect(saved).toEqual([expected]))
     expect(useUiStore.getState().activeTab).toEqual({ kind: "session", ref: "s-1" })
+    expect(useUiStore.getState().revealedBlock).toEqual({ session: "s-1", seq: 3 })
   })
 
   it("opens a session another window sent while it is open", async () => {
@@ -47,7 +48,7 @@ describe("a project window asked to open a session (#81)", () => {
         <OpenSessionRequests project={PROJECT} />
       </BridgeProvider>
     )
-    act(() => bridge.emit("openSession", "s-2"))
+    act(() => bridge.emit("openSession", { session: "s-2" }))
     await waitFor(() => expect(useUiStore.getState().activeTab).toEqual({ kind: "session", ref: "s-2" }))
   })
 })

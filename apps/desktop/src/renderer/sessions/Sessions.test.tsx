@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { SessionHistory, SessionHistoryQuery, SessionRecord, SessionSummary } from "../../shared/bridge"
+import type { SessionHistory, SessionHistoryQuery, SessionRecord, SessionSummary, SessionToOpen } from "../../shared/bridge"
 import { BridgeProvider } from "../bridge/BridgeProvider"
 import { createFakeBridge, type FakeBridgeImpl } from "../bridge/fakeBridge"
 import { ProjectData } from "../data/ProjectData"
@@ -28,14 +28,14 @@ const noFacets: SessionHistory["facets"] = { projects: [], specs: [], agents: []
 
 function renderSessions(history: (query: SessionHistoryQuery) => SessionHistory, overrides: FakeBridgeImpl = {}) {
   const queries: SessionHistoryQuery[] = []
-  const opened: string[] = []
+  const opened: SessionToOpen[] = []
   const bridge = createFakeBridge({
     sessionHistory: async (query) => {
       queries.push(query)
       return history(query)
     },
-    openSession: async (id) => {
-      opened.push(id)
+    openSession: async (to) => {
+      opened.push(to)
       return undefined
     },
     recentProjects: async () => [
@@ -187,7 +187,7 @@ describe("the Sessions screen (#81)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Elsewhere" }))
     fireEvent.click(screen.getByRole("button", { name: "Nowhere" }))
-    await waitFor(() => expect(opened).toEqual(["s-b", "s-n"]))
+    await waitFor(() => expect(opened).toEqual([{ session: "s-b" }, { session: "s-n" }]))
     expect(useUiStore.getState().tabs).toEqual([{ kind: "session", ref: "s-a" }])
   })
 
@@ -213,5 +213,82 @@ describe("the Sessions screen (#81)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "New session" }))
     await waitFor(() => expect(useUiStore.getState().activeTab).toEqual({ kind: "session", ref: "s-new" }))
     expect(created).toEqual([{ project: PROJECT, model: "claude-opus-5-5" }])
+  })
+})
+
+describe("searching the Sessions screen (#82)", () => {
+  const today = () => new Date().toISOString()
+  const hits = (query: SessionHistoryQuery): SessionHistory =>
+    query.search === undefined
+      ? { sessions: [summary(record("s-a", PROJECT, "Menus", today()), { lastLine: "Done." })], facets: noFacets }
+      : query.search === "cirilic"
+        ? {
+            sessions: [
+              summary(record("s-a", PROJECT, "Menus", today()), {
+                lastLine: "Done.",
+                hit: {
+                  seq: 4,
+                  snippet: [
+                    { text: "labels now in ", match: false },
+                    { text: "ćirilica", match: true },
+                    { text: ", as asked", match: false }
+                  ]
+                }
+              }),
+              summary(record("s-b", OTHER, "Blog alphabet", today()), {
+                hit: {
+                  snippet: [
+                    { text: "Blog ", match: false },
+                    { text: "ćirilica", match: true }
+                  ]
+                }
+              })
+            ],
+            facets: noFacets
+          }
+        : { sessions: [], facets: noFacets }
+
+  it("shows each hit with its snippet, the words found marked, in place of the last line", async () => {
+    const { queries } = renderSessions(hits)
+    await screen.findByText("Done.")
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search sessions" }), { target: { value: "cirilic" } })
+
+    const card = await screen.findByRole("article", { name: "Menus" })
+    expect(await within(card).findByText("ćirilica")).toBeTruthy()
+    const mark = within(card).getByText("ćirilica")
+    expect(mark.tagName).toBe("MARK")
+    expect(mark.parentElement?.textContent).toBe("labels now in ćirilica, as asked")
+    expect(within(card).queryByText("Done.")).toBeNull()
+    expect(queries.at(-1)).toEqual({ scope: "all", project: PROJECT, search: "cirilic" })
+  })
+
+  it("searches within the filter and facets chosen", async () => {
+    const { queries } = renderSessions(hits)
+    await screen.findByText("Done.")
+    fireEvent.click(screen.getByRole("button", { name: "This project" }))
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search sessions" }), { target: { value: "cirilic" } })
+    await screen.findByRole("article", { name: "Blog alphabet" })
+    expect(queries.at(-1)).toEqual({ scope: "project", project: PROJECT, search: "cirilic" })
+  })
+
+  it("says when nothing was found", async () => {
+    renderSessions(hits)
+    await screen.findByText("Done.")
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search sessions" }), { target: { value: "zzz" } })
+    expect(await screen.findByText("No session says “zzz”")).toBeTruthy()
+  })
+
+  it("opens a hit at its block: this project's in its tab, another's in its window", async () => {
+    const { opened } = renderSessions(hits, { saveTabs: async () => undefined })
+    await screen.findByText("Done.")
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search sessions" }), { target: { value: "cirilic" } })
+
+    await screen.findByRole("article", { name: "Blog alphabet" })
+    fireEvent.click(screen.getByRole("button", { name: "Menus" }))
+    await waitFor(() => expect(useUiStore.getState().activeTab).toEqual({ kind: "session", ref: "s-a" }))
+    expect(useUiStore.getState().revealedBlock).toEqual({ session: "s-a", seq: 4 })
+
+    fireEvent.click(screen.getByRole("button", { name: "Blog alphabet" }))
+    await waitFor(() => expect(opened).toEqual([{ session: "s-b" }]))
   })
 })

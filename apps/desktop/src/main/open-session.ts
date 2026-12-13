@@ -1,3 +1,5 @@
+import type { SessionToOpen } from "../shared/bridge"
+
 /** A window: a project's by its folder, or `null` for the window without a project (Welcome). */
 export type SessionWindow = string | null
 
@@ -8,14 +10,14 @@ export interface SessionOpenerDeps {
   /** Opens the window, or focuses it when it is open. */
   open(window: SessionWindow): Promise<void>
   /** Tells an open window to open the session. */
-  send(window: SessionWindow, session: string): void
+  send(window: SessionWindow, session: SessionToOpen): void
 }
 
 export interface SessionOpener {
-  /** Opens or focuses the session's window, which opens the session (#81). */
-  open(session: string): Promise<void>
+  /** Opens or focuses the session's window, which opens the session (#81), at its block `seq` when set (#82). */
+  open(session: SessionToOpen): Promise<void>
   /** The session an `open` left for the window as it loads, taken once. */
-  take(window: SessionWindow): string | null
+  take(window: SessionWindow): SessionToOpen | null
 }
 
 /**
@@ -24,11 +26,11 @@ export interface SessionOpener {
  * as it loads, as a clicked run notification's Build tab does (#56).
  */
 export function createSessionOpener(deps: SessionOpenerDeps): SessionOpener {
-  const pending = new Map<SessionWindow, string>()
+  const pending = new Map<SessionWindow, SessionToOpen>()
   return {
     async open(session) {
-      const window = deps.project(session)
-      if (window === undefined) throw new Error(`No session ${session}`)
+      const window = deps.project(session.session)
+      if (window === undefined) throw new Error(`No session ${session.session}`)
       const open = deps.isOpen(window)
       if (!open) pending.set(window, session)
       await deps.open(window)

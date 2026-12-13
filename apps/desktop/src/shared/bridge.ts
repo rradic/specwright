@@ -626,6 +626,26 @@ export interface SessionHistoryQuery {
   readonly scope: SessionScope
   readonly project: string | null
   readonly facets?: SessionFacetChoice
+  /** Words to find in what was said or in titles (#82); blank finds every session. */
+  readonly search?: string
+}
+
+/** A piece of a search hit's snippet (the engine's `SnippetPart`); `match` for the words found. */
+export interface SnippetPart {
+  readonly text: string
+  readonly match: boolean
+}
+
+/** Where a search found a session (the engine's `SearchHit`): its block's `seq`, none for its title. */
+export interface SearchHit {
+  readonly seq?: number
+  readonly snippet: readonly SnippetPart[]
+}
+
+/** A session to open in its window, at its block `seq` when a search hit names one (#82). */
+export interface SessionToOpen {
+  readonly session: string
+  readonly seq?: number
 }
 
 /** A session as the Sessions screen's card shows it (the engine's `SessionSummary`). */
@@ -637,6 +657,8 @@ export interface SessionSummary {
   readonly spec?: number
   /** The last line of its last message; empty when it has none. */
   readonly lastLine: string
+  /** Where the search found it, when the query searched. */
+  readonly hit?: SearchHit
 }
 
 /** The Sessions screen's list, newest first, and each facet's counts (the engine's `SessionHistory`). */
@@ -813,9 +835,9 @@ export const channels = {
    * Opens a session in its own window (#81): its project's, opened or focused, or the window without
    * a project; the window opens it in a `session` tab (or its pane) as `openSession` or as it loads.
    */
-  openSession: channel<string, undefined>(),
+  openSession: channel<SessionToOpen, undefined>(),
   /** The session an `openSession` left for this window (its project's folder, `null` without one) as it opens, taken once. */
-  takeSessionToOpen: channel<string | null, string | null>(),
+  takeSessionToOpen: channel<string | null, SessionToOpen | null>(),
   /** A session with its stored blocks and status; fails for an unknown id. */
   chatSession: channel<string, SessionView>(),
   /** Starts a new session in the project, untitled until its first message, on `model` or else the agent picker's (#59). */
@@ -977,7 +999,7 @@ export const events = {
   /** An OS notification of the window's project was clicked: open the lane's Build tab (#56). */
   openBuild: event<number>(),
   /** Open this session of the window's project in its tab, or in the window without a project its pane (#81). */
-  openSession: event<string>()
+  openSession: event<SessionToOpen>()
 }
 
 export type Events = typeof events
