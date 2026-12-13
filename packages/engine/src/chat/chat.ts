@@ -131,7 +131,9 @@ interface Live {
   /** Files snapshotted before an edit whose card is not made yet, by absolute path. */
   snapshots: Map<string, string | null>
   /** The approval cards waiting for the human, by tool call id: each answers the agent. */
-  pending: Map<string, (answer: "allow" | "deny") => void>
+  pending: Map<string, { reply: (answer: "allow" | "deny") => void; rule: string }>
+  /** The rules allowed for this session, read from its stored blocks on first use. */
+  rules?: Set<string>
 }
 
 const readOrNull = async (path: string): Promise<string | null> => {
@@ -217,19 +219,23 @@ export function createChat({
   }
   /** Closes an open card with `answer` and tells the agent. */
   const answer = (id: string, l: Live, call: string, given: ApprovalAnswer | "cancelled") => {
-    const resolve = l.pending.get(call)
-    if (resolve === undefined) return false
+    const open = l.pending.get(call)
+    if (open === undefined) return false
     l.pending.delete(call)
     append(id, { kind: "approval", id: call, answer: given })
-    resolve(given === "once" || given === "session" ? "allow" : "deny")
+    if (given === "session") l.rules?.add(open.rule)
+    open.reply(given === "once" || given === "session" ? "allow" : "deny")
     return true
   }
   const ask = (id: string, l: Live, call: ToolUse, signal: AbortSignal): Promise<"allow" | "deny"> => {
-    if (allowedRules(id).has(sessionRule(call.name, call.input))) return Promise.resolve("allow")
+    l.rules ??= allowedRules(id)
+    const rule = sessionRule(call.name, call.input)
+    if (l.rules.has(rule)) return Promise.resolve("allow")
     append(id, { kind: "approval-request", id: call.id, name: call.name, input: JSON.stringify(call.input ?? {}) })
-    return new Promise((resolve) => {
-      l.pending.set(call.id, resolve)
-      signal.addEventListener("abort", () => answer(id, l, call.id, "cancelled"), { once: true })
+    return new Promise((reply) => {
+      l.pending.set(call.id, { reply, rule })
+      if (signal.aborted) answer(id, l, call.id, "cancelled")
+      else signal.addEventListener("abort", () => answer(id, l, call.id, "cancelled"), { once: true })
     })
   }
 
