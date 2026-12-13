@@ -81,6 +81,8 @@ function unavailableEngine(error: unknown): Engine {
     overview: fail,
     chipChoices: fail,
     attachments: fail,
+    item: fail,
+    saveItem: fail,
     refresh: fail,
     pause: fail,
     resume: fail,

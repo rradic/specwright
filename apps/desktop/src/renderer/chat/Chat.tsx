@@ -1,6 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { type CSSProperties, useId, useState } from "react"
-import type { Chip, ChipChoices, SessionBlock, SessionEvent, SessionRecord, SessionView } from "../../shared/bridge"
+import type { ArtifactDecision, Chip, ChipChoices, SessionBlock, SessionEvent, SessionRecord, SessionView } from "../../shared/bridge"
+import { ArtifactCard } from "../artifacts/ArtifactCard"
+import { ArtifactPanel } from "../artifacts/ArtifactPanel"
+import { useArtifactPanel } from "../artifacts/store"
 import { useBridge } from "../bridge/BridgeProvider"
 import { chatSessionKey, useChatSession } from "../data/chat"
 import { useProject } from "../data/ProjectData"
@@ -16,13 +19,22 @@ type ToolResult = SessionBlock & { kind: "tool-result" }
 
 /**
  * The Chat screen (spec #50, ticket #57): the active session at full height, and a right column
- * with the artifact panel above the terminal panel (#65), which never covers the session. Every block comes from the
- * session's stored events, so a reopened session shows what it showed.
+ * with the artifact panel (#61) above the terminal panel (#65), which never covers the session. Every
+ * block comes from the session's stored events, so a reopened session shows what it showed.
+ * Fullscreen, the artifact panel fills the screen.
  */
 export function Chat() {
   const activeTab = useUiStore((s) => s.activeTab)
+  const fullscreen = useArtifactPanel((s) => s.fullscreen)
   const session = activeTab?.kind === "session" ? activeTab.ref : undefined
   const [terminal, setTerminal] = useState<TerminalLayout>("normal")
+  if (fullscreen) {
+    return (
+      <section aria-label={t("chat.artifacts.label")} style={{ ...slot, height: "100%", display: "flex", flexDirection: "column" }}>
+        <ArtifactPanel />
+      </section>
+    )
+  }
   return (
     <div style={{ height: "100%", display: "flex", minHeight: 0 }}>
       <section aria-label={t("chat.label")} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
@@ -33,8 +45,8 @@ export function Chat() {
         style={{ width: 360, flex: "0 0 auto", display: "flex", flexDirection: "column", borderLeft: `1px solid ${colors.border}` }}
       >
         {terminal === "maximized" ? null : (
-          <section aria-label={t("chat.artifacts.label")} style={slot}>
-            <p style={note}>{t("chat.artifacts.empty")}</p>
+          <section aria-label={t("chat.artifacts.label")} style={{ ...slot, display: "flex", flexDirection: "column" }}>
+            <ArtifactPanel />
           </section>
         )}
         <TerminalPanel layout={terminal} onLayout={setTerminal} />
@@ -80,7 +92,7 @@ function SessionPane({ id }: { id: string }) {
   return (
     <>
       <Header view={data} />
-      <Transcript events={data.events} queued={data.status.queued} />
+      <Transcript session={id} project={data.session.project} events={data.events} queued={data.status.queued} />
       <Composer id={id} working={data.status.working} project={data.session.project} />
     </>
   )
@@ -179,14 +191,35 @@ function Header({ view }: { view: SessionView }) {
 }
 
 /** The blocks in order, each tool call folded with its result into one pill, then the queued messages. */
-function Transcript({ events, queued }: { events: readonly SessionEvent[]; queued: readonly string[] }) {
+function Transcript({
+  session,
+  project,
+  events,
+  queued
+}: {
+  session: string
+  project: string | null
+  events: readonly SessionEvent[]
+  queued: readonly string[]
+}) {
   const results = new Map<string, ToolResult>()
-  for (const { block } of events) if (block.kind === "tool-result") results.set(block.id, block)
+  const decisions = new Map<string, ArtifactDecision>()
+  const carded = new Set<string>()
+  for (const { block } of events) {
+    if (block.kind === "artifact") carded.add(block.id)
+    if (block.kind === "tool-result") results.set(block.id, block)
+    else if (block.kind === "artifact-decision") decisions.set(block.id, block.decision)
+  }
   return (
     <div style={{ flex: 1, minHeight: 0, overflow: "auto", padding: "16px 20px", display: "flex", flexDirection: "column", gap: 10 }}>
-      {events.map(({ seq, block }) => (
-        <Block key={seq} block={block} result={block.kind === "tool-call" ? results.get(block.id) : undefined} />
-      ))}
+      {events.map(({ seq, block }) => {
+        if (block.kind === "artifact")
+          return <ArtifactCard key={seq} session={session} project={project} block={block} decision={decisions.get(block.id)} />
+        const result = block.kind === "tool-call" ? results.get(block.id) : undefined
+        // A file edit that made its card (the card's id is the call's id) gives way to it; any other call stays a pill.
+        if (block.kind === "tool-call" && carded.has(block.id)) return null
+        return <Block key={seq} block={block} result={result} />
+      })}
       {queued.length > 0 ? (
         <ul
           aria-label={t("chat.queued.label")}
@@ -220,6 +253,8 @@ function Block({ block, result }: { block: SessionBlock; result: ToolResult | un
       return <ToolPill call={block} result={result} />
     }
     case "tool-result":
+    case "artifact":
+    case "artifact-decision":
       return null
     case "turn-end":
       if (block.reason === "done") return null

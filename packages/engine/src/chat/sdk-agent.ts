@@ -10,10 +10,14 @@
  * `resume` and `settingSources`; `session_id` on its messages; `assistant` messages whose
  * `message.content` holds `text` and `tool_use` blocks; `user` messages whose content holds
  * `tool_result` blocks; and one `result` message per turn (`subtype` `success` or an `error_…`
- * with `errors`).
+ * with `errors`). For file artifacts (#61): `hooks` with `PreToolUse` and `PostToolUse` matchers
+ * (a `matcher` of tool names joined by `|`), whose callbacks get `tool_name`, `tool_input` and
+ * `tool_use_id`, are awaited before the tool runs (Pre) or after it succeeded (Post), and answer
+ * `{ continue: true }` to go on.
  */
-import { type Options, query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
-import type { AgentEvent, ChatAgent } from "./agent.js"
+import { type HookCallbackMatcher, type Options, query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
+import type { AgentEvent, ChatAgent, ToolHooks } from "./agent.js"
+import { FILE_TOOLS } from "./chat.js"
 
 /** What `sdkChatAgent` needs of the SDK's `query`; a test hands in its own. */
 export type QueryFn = (params: { prompt: AsyncIterable<SDKUserMessage>; options?: Options }) => AsyncIterable<SDKMessage> & {
@@ -83,6 +87,26 @@ export function agentEvents(message: SDKMessage, interrupted: boolean): AgentEve
   }
 }
 
+/** The tools whose file the chat snapshots (the chat's `FILE_TOOLS`), as a hook matcher. */
+const FILE_TOOL_MATCHER = [...FILE_TOOLS].join("|")
+
+/** The SDK hooks that call the chat's tool hooks before and after a file tool. */
+function toolHooks(tools: ToolHooks): Options["hooks"] {
+  const matcher = (call: (use: { id: string; name: string; input: unknown }) => Promise<void>): HookCallbackMatcher[] => [
+    {
+      matcher: FILE_TOOL_MATCHER,
+      hooks: [
+        async (input) => {
+          const i = input as { tool_name?: unknown; tool_input?: unknown; tool_use_id?: unknown }
+          await call({ id: String(i.tool_use_id), name: String(i.tool_name), input: i.tool_input })
+          return { continue: true }
+        }
+      ]
+    }
+  ]
+  return { PreToolUse: matcher(tools.before), PostToolUse: matcher(tools.after) }
+}
+
 /** A prompt stream the chat pushes messages into, ending when the session closes. */
 function promptStream() {
   const pending: SDKUserMessage[] = []
@@ -126,7 +150,8 @@ export function sdkChatAgent(run: QueryFn = query): ChatAgent {
           permissionMode: options.permissionMode,
           settingSources: [...options.settingSources],
           ...(options.model === undefined ? {} : { model: options.model }),
-          ...(options.resume === undefined ? {} : { resume: options.resume })
+          ...(options.resume === undefined ? {} : { resume: options.resume }),
+          ...(options.tools === undefined ? {} : { hooks: toolHooks(options.tools) })
         }
       })
       let interrupted = false

@@ -54,6 +54,7 @@ import {
 } from "@specwright/core"
 import type { Chip } from "../chat/blocks.js"
 import { type Attachment, type ChipChoices, chipChoices, readAttachments } from "../chat/context.js"
+import { type ItemView, readItem, type SaveItemResult, saveItem } from "../chat/items.js"
 import { NO_GATES, type ProjectConfig } from "../config.js"
 import { githubPulls, type PullRequests } from "../github/pulls.js"
 import { findLane, lanesOf } from "../local/lane.js"
@@ -162,6 +163,10 @@ export interface Engine {
   chipChoices(): Promise<ChipChoices>
   /** Each chip's content read now from the tracker or the project's files, for a chat message being sent (#60). */
   attachments(chips: readonly Chip[]): Promise<Attachment[]>
+  /** A spec or ticket for the artifact panel, with the hash its source took (#61). */
+  item(number: number): Promise<ItemView>
+  /** Saves the panel's edit of a spec or ticket through the tracker, refused as a value when it changed since `hash` (#61). */
+  saveItem(number: number, body: string, hash: string): Promise<SaveItemResult>
   /**
    * Watches the tracker while anyone is subscribed: each change it reports (a file edited, an issue
    * updated on GitHub) reaches subscribers as the overview read again, in the order they were read.
@@ -1205,6 +1210,8 @@ export function createEngine(options: EngineOptions): Engine {
     overview: readOverview,
     chipChoices: () => chipChoices({ tracker, root }),
     attachments: (chips) => readAttachments(chips, { tracker, root }),
+    item: (number) => readItem(tracker, number),
+    saveItem: (number, body, hash) => saveItem(tracker, number, body, hash),
     subscribeOverview(onUpdate) {
       overviewListeners.add(onUpdate)
       if (!watching) {

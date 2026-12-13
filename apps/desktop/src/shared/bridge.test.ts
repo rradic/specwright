@@ -12,6 +12,7 @@ import {
   type RunHistory,
   type RunSummary,
   registerHandlers,
+  type SaveItemResult,
   type SessionEvent,
   type SessionRecord,
   type SettingsResult,
@@ -79,7 +80,9 @@ function fakeEngine(calls: string[] = []) {
     attachments: async () => [],
     stopRun: async () => {},
     stopWorker: async () => {},
-    instruct: async () => {}
+    instruct: async () => {},
+    item: async (number: number) => ({ number, title: "Login", body: "Body\n", hash: "h1" }),
+    saveItem: async (): Promise<SaveItemResult> => ({ ok: true, hash: "h2" })
   }
 }
 
@@ -181,6 +184,10 @@ function stubChat(): ChatSessions & { sent: string[] } {
       sessions.set(id, session)
       return session
     },
+    artifact: async (_session, id) => ({ id, path: "/repos/app/a.ts", before: "one\n", after: "two\n" }),
+    accept: async () => {},
+    discard: async () => {},
+    saveFile: async () => {},
     subscribe: (l) => {
       listeners.add(l)
       return () => listeners.delete(l)
@@ -250,6 +257,12 @@ describe("the typed bridge", () => {
       "specwright:chipChoices",
       "specwright:chatInterrupt",
       "specwright:chatRename",
+      "specwright:chatArtifact",
+      "specwright:chatAccept",
+      "specwright:chatDiscard",
+      "specwright:chatSaveFile",
+      "specwright:item",
+      "specwright:saveItem",
       "specwright:buildPlan",
       "specwright:runs",
       "specwright:runHistory",

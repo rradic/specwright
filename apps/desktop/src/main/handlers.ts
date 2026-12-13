@@ -1,6 +1,7 @@
 import { isPullRequestUrl } from "@specwright/core"
 import {
   type AgentAvailability,
+  type ArtifactView,
   type BridgeHandlers,
   type ChatUpdate,
   type Chip,
@@ -11,6 +12,7 @@ import {
   type DeviceCodeResult,
   type GitHubClientId,
   type ImageBuilt,
+  type ItemView,
   type LiveRun,
   type OnboardingAnswers,
   type OnboardingView,
@@ -25,6 +27,7 @@ import {
   type SandboxRuntime,
   type SandboxStatus,
   type SaveCredentialResult,
+  type SaveItemResult,
   type SessionBlock,
   type SessionEvent,
   type SessionRecord,
@@ -59,6 +62,8 @@ export interface ProjectEngine {
   chipChoices(): Promise<ChipChoices>
   /** Each chip's content read now (the engine's `attachments`). */
   attachments(chips: readonly Chip[]): Promise<readonly SessionBlockOf<"attachment">[]>
+  item(number: number): Promise<ItemView>
+  saveItem(number: number, body: string, hash: string): Promise<SaveItemResult>
 }
 
 type SessionBlockOf<K extends SessionBlock["kind"]> = Omit<SessionBlock & { kind: K }, "kind">
@@ -74,6 +79,10 @@ export interface ChatSessions {
   commands(session: string): Promise<readonly SlashCommand[]>
   interrupt(session: string): Promise<void>
   rename(session: string, title: string): SessionRecord
+  artifact(session: string, id: string): Promise<ArtifactView>
+  accept(session: string, id: string): Promise<void>
+  discard(session: string, id: string): Promise<void>
+  saveFile(session: string, id: string, content: string): Promise<void>
   subscribe(listener: (update: ChatUpdate) => void): () => void
 }
 
@@ -339,6 +348,21 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     },
     chatCommands: (session) => deps.chat.commands(session),
     chipChoices: (project) => deps.engines.get(project).chipChoices(),
-    chatRename: ({ session, title }) => deps.chat.rename(session, title)
+    chatRename: ({ session, title }) => deps.chat.rename(session, title),
+    chatArtifact: ({ session, id }) => deps.chat.artifact(session, id),
+    chatAccept: async ({ session, id }) => {
+      await deps.chat.accept(session, id)
+      return undefined
+    },
+    chatDiscard: async ({ session, id }) => {
+      await deps.chat.discard(session, id)
+      return undefined
+    },
+    chatSaveFile: async ({ session, id, content }) => {
+      await deps.chat.saveFile(session, id, content)
+      return undefined
+    },
+    item: ({ project, number }) => deps.engines.get(project).item(number),
+    saveItem: ({ project, number, body, hash }) => deps.engines.get(project).saveItem(number, body, hash)
   }
 }

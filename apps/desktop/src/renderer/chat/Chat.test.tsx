@@ -1,12 +1,20 @@
 import { QueryClient } from "@tanstack/react-query"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
-import { beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { SessionEvent, SessionView } from "../../shared/bridge"
+import { initialArtifactPanel, useArtifactPanel } from "../artifacts/store"
 import { BridgeProvider } from "../bridge/BridgeProvider"
 import { createFakeBridge, type FakeBridgeImpl } from "../bridge/fakeBridge"
 import { ProjectData } from "../data/ProjectData"
 import { initialUiState, useUiStore } from "../ui/store"
 import { Chat } from "./Chat"
+
+// Monaco needs a real browser; a textarea stands in for it with the same props.
+vi.mock("../artifacts/Editor", () => ({
+  CodeEditor: (p: { value: string; readOnly: boolean; label: string }) => (
+    <textarea aria-label={p.label} value={p.value} readOnly={p.readOnly} />
+  )
+}))
 
 const PROJECT = "/work/shop"
 const session = { id: "s-1", project: PROJECT, title: "Fix login", permissionMode: "default", created: "t", updated: "t" } as const
@@ -46,6 +54,7 @@ function renderChat(view: SessionView | undefined, overrides: FakeBridgeImpl = {
 }
 
 beforeEach(() => {
+  useArtifactPanel.setState(initialArtifactPanel)
   useUiStore.setState({ ...initialUiState, tabs: [{ kind: "session", ref: "s-1" }], activeTab: { kind: "session", ref: "s-1" } })
 })
 
@@ -248,5 +257,93 @@ describe("slash commands and chips (#60)", () => {
     fireEvent.click(chip)
     expect(screen.getByText(/\*\*Lane\*\*: a branch/)).toBeTruthy()
     expect(screen.getByText("Is lane right?")).toBeTruthy()
+  })
+})
+
+describe("artifact cards (#61)", () => {
+  const edited = [
+    event(1, { kind: "user", text: "Fix it" }),
+    event(2, { kind: "tool-call", id: "t1", name: "Edit", input: `{"file_path":"${PROJECT}/src/login.ts"}` }),
+    event(3, { kind: "artifact", id: "t1", path: `${PROJECT}/src/login.ts`, before: "const a = 1\nexport {}\n" }),
+    event(4, { kind: "tool-result", id: "t1", output: "ok", isError: false }),
+    event(5, { kind: "tool-call", id: "t2", name: "Write", input: `{"file_path":"${PROJECT}/NOTES.md"}` }),
+    event(6, { kind: "artifact", id: "t2", path: `${PROJECT}/NOTES.md`, before: null }),
+    event(7, { kind: "tool-result", id: "t2", output: "ok", isError: false }),
+    event(8, { kind: "tool-call", id: "t3", name: "Read", input: `{"file_path":"${PROJECT}/README.md"}` }),
+    event(9, { kind: "tool-result", id: "t3", output: "# Shop", isError: false })
+  ]
+  const files: Record<string, { path: string; before: string | null; after: string | null }> = {
+    t1: { path: `${PROJECT}/src/login.ts`, before: "const a = 1\nexport {}\n", after: "const a = 2\nexport {}\n" },
+    t2: { path: `${PROJECT}/NOTES.md`, before: null, after: "# Notes\n" }
+  }
+
+  it("shows a card per file with its diff against the snapshot and Accept / Discard, while Read stays a pill", async () => {
+    const decided: unknown[] = []
+    renderChat(
+      { session, status: { working: false, queued: [] }, events: edited },
+      {
+        chatArtifact: async ({ id }) => ({ id, ...(files[id] as (typeof files)["t1"]) }),
+        chatAccept: async (payload) => {
+          decided.push(["accept", payload])
+          return undefined
+        },
+        chatDiscard: async (payload) => {
+          decided.push(["discard", payload])
+          return undefined
+        }
+      }
+    )
+
+    const login = await screen.findByRole("article", { name: "src/login.ts, Edited, Undecided" })
+    expect(await within(login).findByText("+1 −1")).toBeTruthy()
+    expect(within(login).getByText("const a = 1")).toBeTruthy()
+    expect(within(login).getByText("const a = 2")).toBeTruthy()
+    const notes = screen.getByRole("article", { name: "NOTES.md, Created, Undecided" })
+    expect(screen.getByRole("button", { name: /^Read .*README\.md/ })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: /^Edit / })).toBeNull()
+    expect(screen.queryByRole("button", { name: /^Write / })).toBeNull()
+
+    fireEvent.click(within(login).getByRole("button", { name: "Discard" }))
+    fireEvent.click(within(notes).getByRole("button", { name: "Accept" }))
+    await waitFor(() =>
+      expect(decided).toEqual([
+        ["discard", { session: "s-1", id: "t1" }],
+        ["accept", { session: "s-1", id: "t2" }]
+      ])
+    )
+  })
+
+  it("shows a decided card as kept or discarded, without its buttons", async () => {
+    renderChat(
+      {
+        session,
+        status: { working: false, queued: [] },
+        events: [
+          ...edited,
+          event(10, { kind: "artifact-decision", id: "t1", decision: "discarded" }),
+          event(11, { kind: "artifact-decision", id: "t2", decision: "accepted" })
+        ]
+      },
+      { chatArtifact: async ({ id }) => ({ id, ...(files[id] as (typeof files)["t1"]) }) }
+    )
+
+    const login = await screen.findByRole("article", { name: "src/login.ts, Edited, Discarded" })
+    const notes = screen.getByRole("article", { name: "NOTES.md, Created, Kept" })
+    expect(within(login).queryByRole("button", { name: "Discard" })).toBeNull()
+    expect(within(notes).queryByRole("button", { name: "Accept" })).toBeNull()
+  })
+
+  it("opens a card's file in the artifact panel", async () => {
+    renderChat(
+      { session, status: { working: false, queued: [] }, events: edited },
+      { chatArtifact: async ({ id }) => ({ id, ...(files[id] as (typeof files)["t1"]) }) }
+    )
+
+    const notes = await screen.findByRole("article", { name: "NOTES.md, Created, Undecided" })
+    fireEvent.click(within(notes).getByRole("button", { name: "Open" }))
+
+    const panel = screen.getByRole("region", { name: "Artifacts" })
+    expect(within(panel).getByRole("tab", { name: "NOTES.md" })).toBeTruthy()
+    expect(await within(panel).findByRole("heading", { name: "Notes" })).toBeTruthy()
   })
 })

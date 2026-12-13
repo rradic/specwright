@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { existsSync } from "node:fs"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -216,5 +217,94 @@ describe("slash commands and chips (#60)", () => {
 
     expect((await chat.commands(inProject.id)).map((c) => c.name)).toEqual(["release", "to-spec"])
     expect((await chat.commands(scratch.id)).map((c) => c.name)).toEqual(["to-spec"])
+  })
+})
+
+describe("file artifacts (#61)", () => {
+  /** A project session in a temp folder whose agent plays Write, Edit and MultiEdit through the connection's tool hooks, then ends turns. */
+  const project = async () => {
+    const root = join(dir, "repo")
+    await mkdir(root, { recursive: true })
+    const { agent, chat, updates } = setUp()
+    const session = chat.create({ project: root })
+    chat.send(session.id, "Go")
+    const connection = agent.last()
+    const tool = async (id: string, name: string, file: string, write: () => Promise<void>) => {
+      const call = { id, name, input: { file_path: join(root, file) } }
+      await connection.options.tools?.before(call)
+      await write()
+      await connection.options.tools?.after(call)
+    }
+    const artifacts = () =>
+      state
+        .sessionEvents(session.id)
+        .map((e) => e.block)
+        .filter((b) => b.kind === "artifact")
+    return { root, chat, session, connection, tool, artifacts, updates }
+  }
+
+  it("snapshots a file before its first edit in a turn and keeps one card per file per turn, updated by later edits", async () => {
+    const { root, chat, session, connection, tool, artifacts, updates } = await project()
+    await writeFile(join(root, "a.ts"), "one\n")
+
+    await tool("t1", "Edit", "a.ts", () => writeFile(join(root, "a.ts"), "two\n"))
+    await tool("t2", "MultiEdit", "a.ts", () => writeFile(join(root, "a.ts"), "three\n"))
+    await tool("t3", "Write", "b.md", () => writeFile(join(root, "b.md"), "# New\n"))
+    await tool("t4", "Read", "a.ts", async () => undefined)
+
+    expect(artifacts()).toEqual([
+      { kind: "artifact", id: "t1", path: join(root, "a.ts"), before: "one\n" },
+      { kind: "artifact", id: "t3", path: join(root, "b.md"), before: null }
+    ])
+    expect(await chat.artifact(session.id, "t1")).toEqual({ id: "t1", path: join(root, "a.ts"), before: "one\n", after: "three\n" })
+    expect(updates).toContainEqual({ kind: "artifact", session: session.id, id: "t1", path: join(root, "a.ts") })
+
+    // A later turn's edit of the same file makes a new card, against the file as that turn found it.
+    connection.emit({ kind: "turn-end", reason: "done" })
+    chat.send(session.id, "Again")
+    await tool("t5", "Edit", "a.ts", () => writeFile(join(root, "a.ts"), "four\n"))
+    expect(artifacts().at(-1)).toEqual({ kind: "artifact", id: "t5", path: join(root, "a.ts"), before: "three\n" })
+  })
+
+  it("Discard restores an edited file and deletes one the turn created; Accept leaves the disk as it is", async () => {
+    const { root, chat, session, tool } = await project()
+    await writeFile(join(root, "a.ts"), "one\n")
+    await writeFile(join(root, "c.ts"), "keep\n")
+    await tool("t1", "Edit", "a.ts", () => writeFile(join(root, "a.ts"), "two\n"))
+    await tool("t2", "Write", "b.md", () => writeFile(join(root, "b.md"), "# New\n"))
+    await tool("t3", "Write", "c.ts", () => writeFile(join(root, "c.ts"), "kept\n"))
+
+    await chat.discard(session.id, "t1")
+    await chat.discard(session.id, "t2")
+    await chat.accept(session.id, "t3")
+
+    expect(await readFile(join(root, "a.ts"), "utf8")).toBe("one\n")
+    expect(existsSync(join(root, "b.md"))).toBe(false)
+    expect(await readFile(join(root, "c.ts"), "utf8")).toBe("kept\n")
+    expect(await chat.artifact(session.id, "t1")).toMatchObject({ decision: "discarded", after: "one\n" })
+    expect(await chat.artifact(session.id, "t2")).toMatchObject({ decision: "discarded", after: null })
+    expect(await chat.artifact(session.id, "t3")).toMatchObject({ decision: "accepted", after: "kept\n" })
+    await expect(chat.accept(session.id, "t1")).rejects.toThrow(/already/)
+  })
+
+  it("a file edited again after its card was decided mid-turn gets a new undecided card", async () => {
+    const { root, chat, session, tool, artifacts } = await project()
+    await writeFile(join(root, "a.ts"), "one\n")
+    await tool("t1", "Edit", "a.ts", () => writeFile(join(root, "a.ts"), "two\n"))
+    await chat.discard(session.id, "t1")
+    await tool("t2", "Edit", "a.ts", () => writeFile(join(root, "a.ts"), "three\n"))
+
+    expect(artifacts().at(-1)).toEqual({ kind: "artifact", id: "t2", path: join(root, "a.ts"), before: "one\n" })
+    expect(await chat.artifact(session.id, "t2")).not.toHaveProperty("decision")
+  })
+
+  it("saves a card's file from the artifact panel", async () => {
+    const { root, chat, session, tool } = await project()
+    await tool("t1", "Write", "b.md", () => writeFile(join(root, "b.md"), "# New\n"))
+
+    await chat.saveFile(session.id, "t1", "# Mine\n")
+
+    expect(await readFile(join(root, "b.md"), "utf8")).toBe("# Mine\n")
+    await expect(chat.saveFile(session.id, "nope", "x")).rejects.toThrow(/No artifact/)
   })
 })
