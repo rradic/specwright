@@ -1,5 +1,5 @@
 import { laneRunToShow, nextLiveRuns } from "@specwright/core"
-import { type QueryClient, useQuery } from "@tanstack/react-query"
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
 import type { LiveRun, OutputBlock, RunEvent } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
@@ -27,13 +27,45 @@ export function applyRunEvent(client: QueryClient, project: string, event: RunEv
  * either list loads and `null` when the lane has never run.
  */
 export function useLaneRun(project: string, spec: number): { run: string | null | undefined; live: boolean; error?: unknown } {
-  const bridge = useBridge()
   const live = useLiveRuns(project)
-  const runs = useQuery({ queryKey: runsKey(project, spec), queryFn: () => bridge.runs({ project, spec }) })
+  const runs = useLaneRuns(project, spec)
   const error = live.error ?? runs.error
   if (error) return { run: undefined, live: false, error }
   if (live.data === undefined || runs.data === undefined) return { run: undefined, live: false }
   return laneRunToShow(live.data, runs.data, spec)
+}
+
+/** The lane's runs, newest first, as their log folders tell them. */
+export function useLaneRuns(project: string, spec: number) {
+  const bridge = useBridge()
+  return useQuery({ queryKey: runsKey(project, spec), queryFn: () => bridge.runs({ project, spec }) })
+}
+
+/** A finished run's events and blocks, read once: a past run doesn't change (#55). */
+export function usePastRun(project: string, spec: number, run: string) {
+  const bridge = useBridge()
+  return useQuery({
+    queryKey: ["runHistory", project, spec, run],
+    queryFn: () => bridge.runHistory({ project, spec, run }),
+    staleTime: Infinity
+  })
+}
+
+/**
+ * Starts a run on the lane ("Build again", #55): a refusal comes back as its reason. A started run
+ * shows once its `run.start` arrives; the lane's runs and live runs are read again meanwhile.
+ */
+export function useStartRun(project: string, spec: number) {
+  const bridge = useBridge()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => bridge.start({ project, spec }),
+    onSuccess: (started) => {
+      if (!started.ok) return
+      void client.invalidateQueries({ queryKey: runsKey(project, spec) })
+      void client.invalidateQueries({ queryKey: liveRunsKey(project) })
+    }
+  })
 }
 
 /** The lane's next round plan (the dry-run), for a lane with no run to show. */
