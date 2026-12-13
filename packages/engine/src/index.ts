@@ -11,8 +11,10 @@ export {
   openAppState,
   type ProjectSource,
   type ProjectSummary,
+  type ProjectTabs,
   type RecentProject,
   type StoredCredential,
+  type Tab,
   type WindowRecord
 } from "./app-state/app-state.js"
 export {
@@ -35,6 +37,7 @@ export {
   type ImageBuilt,
   type Overview,
   type OverviewUpdate,
+  type OverviewSpec,
   type Started,
   type WorkerOutput
 } from "./build/engine.js"

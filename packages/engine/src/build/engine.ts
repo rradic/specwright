@@ -52,7 +52,7 @@ import {
 } from "@specwright/core"
 import { type AgentRole, NO_GATES, type ProjectConfig } from "../config.js"
 import { githubPulls, type PullRequests } from "../github/pulls.js"
-import { findLane } from "../local/lane.js"
+import { findLane, lanesOf } from "../local/lane.js"
 import { renderPrompt } from "../prompts/render.js"
 import { Invalid, NotFound, type SpecSummary, type Tracker } from "../tracker.js"
 import { readDecisions, updateDecisions } from "./decisions.js"
@@ -98,7 +98,12 @@ export type Started = { readonly ok: true; readonly run: string } | { readonly o
 export interface Overview {
   readonly source: ProjectConfig["source"]
   readonly base: string
-  readonly specs: readonly SpecSummary[]
+  readonly specs: readonly OverviewSpec[]
+}
+
+/** A spec as the Overview and a spec tab show it (#47): with the lane its run takes, absent while two branches claim it. */
+export interface OverviewSpec extends SpecSummary {
+  readonly lane?: string
 }
 
 /** A fresh overview after the tracker reported a change, or the reason it couldn't be read, with the error's tag (e.g. `Unauthorized`). */
@@ -207,7 +212,20 @@ export function createEngine(options: EngineOptions): Engine {
 
   async function readOverview(): Promise<Overview> {
     const { value: specs } = await tracker.specs()
-    return { source: config.source, base: config.base, specs }
+    const titles = new Map(specs.map((s) => [s.number, s.title]))
+    const lanes = await lanesOf(
+      root,
+      specs.map((s) => s.number),
+      (n) => laneName(n, titles.get(n) ?? "")
+    )
+    return {
+      source: config.source,
+      base: config.base,
+      specs: specs.map((s) => {
+        const lane = lanes.get(s.number)
+        return lane === undefined ? s : { ...s, lane }
+      })
+    }
   }
 
   function pushOverview(read: () => Promise<Overview>): void {

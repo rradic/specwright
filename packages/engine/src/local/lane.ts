@@ -33,6 +33,22 @@ async function laneBranches(root: string, spec: number, merged?: string): Promis
     .sort()
 }
 
+/**
+ * The lane each spec's run would take (ADR 0002), from one listing of the `spec-*` branches: its
+ * branch when exactly one matches, `fresh(spec)` (the name a first run creates) when none does, and
+ * `undefined` when two do, as `findLane` refuses them.
+ */
+export async function lanesOf(root: string, specs: readonly number[], fresh: (spec: number) => string): Promise<Map<number, string | undefined>> {
+  const out = await git("list the lanes", () => simpleGit(root).raw(["for-each-ref", "--format=%(refname:short)", "refs/heads/spec-*"]))
+  const branches = out.split("\n").filter((b) => b !== "")
+  return new Map(
+    specs.map((spec) => {
+      const found = branches.filter((b) => b.startsWith(`spec-${spec}-`))
+      return [spec, found.length === 0 ? fresh(spec) : found.length === 1 ? found[0] : undefined]
+    })
+  )
+}
+
 /** The spec's lane, `undefined` when there is none; `Invalid` naming both when two branches match. */
 export async function findLane(root: string, spec: number): Promise<string | undefined> {
   const found = await laneBranches(root, spec)

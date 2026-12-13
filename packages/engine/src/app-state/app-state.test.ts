@@ -18,7 +18,7 @@ afterEach(async () => {
 describe("appState", () => {
   it("migrates an empty database to the latest schema version", () => {
     const state = openAppState(dbFile())
-    expect(state.schemaVersion()).toBe(3)
+    expect(state.schemaVersion()).toBe(4)
     expect(state.recentProjects()).toEqual([])
     expect(state.windowsOpenAtQuit()).toEqual([])
     state.close()
@@ -26,7 +26,7 @@ describe("appState", () => {
     const raw = new DatabaseSync(dbFile())
     const versions = raw.prepare("SELECT version FROM schema_version ORDER BY version").all()
     raw.close()
-    expect(versions).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }])
+    expect(versions).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }])
   })
 
   it("reopens an existing database without migrating again or losing rows", () => {
@@ -35,14 +35,14 @@ describe("appState", () => {
     first.close()
 
     const second = openAppState(dbFile())
-    expect(second.schemaVersion()).toBe(3)
+    expect(second.schemaVersion()).toBe(4)
     expect(second.recentProjects().map((p) => p.path)).toEqual(["/repos/app"])
     second.close()
 
     const raw = new DatabaseSync(dbFile())
     const versions = raw.prepare("SELECT version FROM schema_version").all()
     raw.close()
-    expect(versions).toHaveLength(3)
+    expect(versions).toHaveLength(4)
   })
 
   it("lists recent projects by last opened, newest first, one row per path", () => {
@@ -132,7 +132,7 @@ describe("appState credentials", () => {
     raw.close()
 
     const state = openAppState(join(dir, "v1.db"))
-    expect(state.schemaVersion()).toBe(3)
+    expect(state.schemaVersion()).toBe(4)
     expect(state.recentProjects().map((p) => p.path)).toEqual(["/repos/a"])
     expect(state.credentials()).toEqual([])
     state.close()
@@ -171,7 +171,7 @@ describe("appState credentials", () => {
     raw.close()
 
     const state = openAppState(join(dir, "v2.db"))
-    expect(state.schemaVersion()).toBe(3)
+    expect(state.schemaVersion()).toBe(4)
     expect(state.credentials()).toEqual([{ kind: "claude", label: "apiKey", lastFour: "c3d4" }])
     state.close()
   })
@@ -189,6 +189,59 @@ describe("appState settings", () => {
     reopened.saveSetting("githubClientId", undefined)
     expect(reopened.setting("githubClientId")).toBeUndefined()
     reopened.close()
+  })
+})
+
+describe("appState tabs (#47)", () => {
+  it("round-trips each project's tabs in order with the active one, across a reopen", () => {
+    const state = openAppState(dbFile())
+    state.saveTabs("/repos/a", {
+      tabs: [
+        { kind: "spec", ref: "35" },
+        { kind: "run", ref: "run-1" },
+        { kind: "spec", ref: "12" }
+      ],
+      active: { kind: "run", ref: "run-1" }
+    })
+    state.saveTabs("/repos/b", { tabs: [{ kind: "onboarding", ref: "" }], active: { kind: "onboarding", ref: "" } })
+    state.close()
+
+    const reopened = openAppState(dbFile())
+    expect(reopened.tabs("/repos/a")).toEqual({
+      tabs: [
+        { kind: "spec", ref: "35" },
+        { kind: "run", ref: "run-1" },
+        { kind: "spec", ref: "12" }
+      ],
+      active: { kind: "run", ref: "run-1" }
+    })
+    expect(reopened.tabs("/repos/b")).toEqual({ tabs: [{ kind: "onboarding", ref: "" }], active: { kind: "onboarding", ref: "" } })
+    expect(reopened.tabs("/repos/none")).toEqual({ tabs: [] })
+    reopened.close()
+  })
+
+  it("replaces a project's tabs on save, closing those left out, and keeps no active tab when none is", () => {
+    const state = openAppState(dbFile())
+    state.saveTabs("/repos/a", { tabs: [{ kind: "spec", ref: "35" }, { kind: "spec", ref: "12" }], active: { kind: "spec", ref: "35" } })
+    state.saveTabs("/repos/a", { tabs: [{ kind: "spec", ref: "12" }] })
+
+    expect(state.tabs("/repos/a")).toEqual({ tabs: [{ kind: "spec", ref: "12" }] })
+    state.close()
+  })
+
+  it("migrates a version 3 database, keeping its rows, with no tabs", () => {
+    const first = openAppState(dbFile())
+    first.recordOpened({ path: "/repos/a", name: "a", source: "local" }, new Date("2026-12-01T10:00:00Z"))
+    first.close()
+    const raw = new DatabaseSync(dbFile())
+    raw.exec("DROP TABLE tabs; DELETE FROM schema_version WHERE version = 4")
+    raw.close()
+
+    const state = openAppState(dbFile())
+    expect(state.schemaVersion()).toBe(4)
+    expect(state.recentProjects().map((p) => p.path)).toEqual(["/repos/a"])
+    expect(state.tabs("/repos/a")).toEqual({ tabs: [] })
+    state.close()
   })
 })
 

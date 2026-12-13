@@ -61,6 +61,18 @@ export interface StoredCredential extends CredentialSummary {
   readonly blob: Uint8Array
 }
 
+/** What a tab shows within its project (#47): a spec by its number, a run by its id, or onboarding (`ref` empty). */
+export interface Tab {
+  readonly kind: "spec" | "run" | "onboarding"
+  readonly ref: string
+}
+
+/** A project's open tabs, in the order the tab bar shows them, and the active one if any. */
+export interface ProjectTabs {
+  readonly tabs: readonly Tab[]
+  readonly active?: Tab
+}
+
 export interface AppState {
   /** The highest migration applied. */
   schemaVersion(): number
@@ -93,6 +105,10 @@ export interface AppState {
   setting(key: string): string | undefined
   /** Stores a setting; `undefined` puts back its default. */
   saveSetting(key: string, value: string | undefined): void
+  /** `project`'s open tabs as last saved; none for a project never saved. */
+  tabs(project: string): ProjectTabs
+  /** Replaces `project`'s tabs; an `active` tab not among `tabs` is dropped. */
+  saveTabs(project: string, tabs: ProjectTabs): void
   close(): void
 }
 
@@ -123,6 +139,15 @@ const MIGRATIONS: readonly string[] = [
    CREATE TABLE settings (
      key TEXT PRIMARY KEY,
      value TEXT NOT NULL
+   );`,
+  `CREATE TABLE tabs (
+     project TEXT NOT NULL,
+     position INTEGER NOT NULL,
+     kind TEXT NOT NULL CHECK (kind IN ('spec', 'run', 'onboarding')),
+     ref TEXT NOT NULL,
+     active INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY (project, position),
+     UNIQUE (project, kind, ref)
    );`
 ]
 
@@ -230,6 +255,26 @@ export function openAppState(file: string = APP_DB): AppState {
       if (value === undefined) db.prepare("DELETE FROM settings WHERE key = ?").run(key)
       else
         db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(key, value)
+    },
+    tabs: (project) => {
+      const rows = db.prepare("SELECT kind, ref, active FROM tabs WHERE project = ? ORDER BY position").all(project)
+      const tabs = rows.map((r) => ({ kind: r.kind as Tab["kind"], ref: String(r.ref) }))
+      const active = tabs[rows.findIndex((r) => Number(r.active) === 1)]
+      return active === undefined ? { tabs } : { tabs, active }
+    },
+    saveTabs: (project, { tabs, active }) => {
+      const insert = db.prepare("INSERT INTO tabs (project, position, kind, ref, active) VALUES (?, ?, ?, ?, ?)")
+      db.exec("BEGIN")
+      try {
+        db.prepare("DELETE FROM tabs WHERE project = ?").run(project)
+        tabs.forEach((tab, i) => {
+          insert.run(project, i, tab.kind, tab.ref, active?.kind === tab.kind && active.ref === tab.ref ? 1 : 0)
+        })
+        db.exec("COMMIT")
+      } catch (e) {
+        db.exec("ROLLBACK")
+        throw e
+      }
     },
     close: () => db.close()
   }
