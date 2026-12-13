@@ -38,6 +38,16 @@ function specWithTicket(blockers: { repo: string; number: number }[] = []): void
 }
 
 describe("GitHub tracker", () => {
+  test("create that fails adding a blocker closes the new issue as not planned (#62)", async () => {
+    specWithTicket()
+    fake.failWhen = (method, path) => (method === "POST" && path.includes("/dependencies/blocked_by") ? 500 : undefined)
+    expect(await tagOf(tracker().create({ title: "Zoom", body: "Zoom.\n", labels: ["ticket"], parent: 1, blockedBy: [2] }))).toBe(
+      "Unavailable"
+    )
+    const created = fake.issue(3)
+    expect([created.title, created.state, created.stateReason]).toEqual(["Zoom", "closed", "not_planned"])
+  })
+
   test("the assignee is the owner, and every request carries the token", async () => {
     specWithTicket()
     fake.issue(2).assignees = ["ada"]

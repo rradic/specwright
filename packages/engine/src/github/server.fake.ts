@@ -10,7 +10,10 @@
  * (https://docs.github.com/en/rest/git/refs#list-matching-references), compare
  * (https://docs.github.com/en/rest/commits/commits#compare-two-commits), the repo's issue list with
  * `since` (https://docs.github.com/en/rest/issues/issues#list-repository-issues), and the writes: comments
- * (https://docs.github.com/en/rest/issues/comments#create-an-issue-comment), labels
+ * (https://docs.github.com/en/rest/issues/comments#create-an-issue-comment), creating an issue
+ * (https://docs.github.com/en/rest/issues/issues#create-an-issue), adding a sub-issue by its `id`
+ * (https://docs.github.com/en/rest/issues/sub-issues#add-sub-issue), adding a blocker by its `id`
+ * (https://docs.github.com/en/rest/issues/issue-dependencies#add-a-dependency-an-issue-is-blocked-by), labels
  * (https://docs.github.com/en/rest/issues/labels#set-labels-for-an-issue), updating an issue
  * (https://docs.github.com/en/rest/issues/issues#update-an-issue), assignees
  * (https://docs.github.com/en/rest/issues/assignees), the token's user
@@ -33,6 +36,8 @@ export interface FakeIssue {
   readonly number: number
   title: string
   state: "open" | "closed"
+  /** Why a closed issue was closed: `completed` or `not_planned`. */
+  stateReason?: string
   labels: string[]
   /** Every assignee; the first is the issue's `assignee`. */
   assignees: string[]
@@ -92,6 +97,8 @@ export interface FakeGitHub {
   readonly requests: FakeRequest[]
   /** While set, every request is answered with this status and no body. */
   failWith: number | undefined
+  /** While set, a request it gives a status for is answered with that status and no body. */
+  failWhen: ((method: string, path: string) => number | undefined) | undefined
   /** Answers given, in order, to the next requests instead of the real ones (a rate limit, say). */
   readonly queued: FakeAnswer[]
   issue(number: number, repo?: string): FakeIssue
@@ -134,12 +141,16 @@ export async function fakeGitHub(repo = "acme/widgets"): Promise<FakeGitHub> {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 
+  /** An issue's `id`, which GitHub keeps apart from its number: the sub-issue and blocked-by writes name issues by it. */
+  const idOf = (i: Pick<FakeIssue, "repo" | "number">) => (i.repo === repo ? 1_000_000 : 2_000_000) + i.number
   const json = (i: FakeIssue) => ({
+    id: idOf(i),
     url: `${url}/repos/${i.repo}/issues/${i.number}`,
     repository_url: `${url}/repos/${i.repo}`,
     number: i.number,
     title: i.title,
     state: i.state,
+    state_reason: i.state === "closed" ? (i.stateReason ?? "completed") : null,
     labels: i.labels.map((name) => ({ name })),
     assignee: i.assignees[0] === undefined ? null : { login: i.assignees[0] },
     assignees: i.assignees.map((login) => ({ login })),
@@ -150,6 +161,8 @@ export async function fakeGitHub(repo = "acme/widgets"): Promise<FakeGitHub> {
 
   function answer(req: IncomingMessage, res: ServerResponse, body: Record<string, unknown> | undefined): number {
     if (fake.failWith !== undefined) return send(res, fake.failWith, undefined)
+    const failed = fake.failWhen?.(req.method ?? "GET", req.url ?? "")
+    if (failed !== undefined) return send(res, failed, undefined)
     const canned = fake.queued.shift()
     if (canned) {
       for (const [name, value] of Object.entries(canned.headers ?? {})) res.setHeader(name, value)
@@ -291,10 +304,32 @@ export async function fakeGitHub(repo = "acme/widgets"): Promise<FakeGitHub> {
       if (typeof body.body === "string") pull.body = body.body
       return send(res, 200, JSON.stringify({ number: pullNumber(pull), body: pull.body }))
     }
+    const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [])
+    if (method === "POST" && rest === "issues") {
+      if (typeof body.title !== "string" || body.title === "") return send(res, 422, JSON.stringify({ message: "Validation Failed" }))
+      const number = Math.max(0, ...[...issues.values()].filter((i) => i.repo === repo).map((i) => i.number), ...pulls.map((p) => p.number ?? 0)) + 1
+      const created = fake.add({ number, title: body.title, body: typeof body.body === "string" ? body.body : null, labels: strings(body.labels) })
+      return send(res, 201, JSON.stringify(json(created)))
+    }
+    const link = /^issues\/(\d+)\/(sub_issues|dependencies\/blocked_by)$/.exec(rest)
+    if (method === "POST" && link) {
+      const target = issues.get(key(repo, Number(link[1])))
+      const id = link[2] === "sub_issues" ? body.sub_issue_id : body.issue_id
+      const other = [...issues.values()].find((i) => idOf(i) === id)
+      if (!target || !other) return notFound(res)
+      if (link[2] === "sub_issues") {
+        if (other.parent !== undefined) return send(res, 422, JSON.stringify({ message: "The issue already has a parent." }))
+        other.parent = target.number
+        other.updatedAt = stamp()
+      } else {
+        target.blockedBy.push({ repo: other.repo, number: other.number })
+        target.updatedAt = stamp()
+      }
+      return send(res, 201, JSON.stringify(json(target)))
+    }
     const m = /^issues\/(\d+)(?:\/(comments|labels|assignees))?$/.exec(rest)
     const found = m ? issues.get(key(repo, Number(m[1]))) : undefined
     if (!m || !found) return notFound(res)
-    const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [])
     const route = `${method} ${m[2] ?? ""}`
     if (route === "POST comments" && typeof body.body === "string") {
       found.comments.push(body.body)
@@ -308,6 +343,7 @@ export async function fakeGitHub(repo = "acme/widgets"): Promise<FakeGitHub> {
     }
     if (route === "PATCH ") {
       if (body.state === "open" || body.state === "closed") found.state = body.state
+      if (typeof body.state_reason === "string") found.stateReason = body.state_reason
       if (typeof body.body === "string") found.body = body.body
       found.updatedAt = stamp()
       return send(res, 200, JSON.stringify(json(found)))
@@ -366,6 +402,7 @@ export async function fakeGitHub(repo = "acme/widgets"): Promise<FakeGitHub> {
     login: "ada",
     requests,
     failWith: undefined,
+    failWhen: undefined,
     queued: [],
     issue(number, r = repo) {
       const found = issues.get(key(r, number))
@@ -393,6 +430,7 @@ export async function fakeGitHub(repo = "acme/widgets"): Promise<FakeGitHub> {
       branches.clear()
       pulls.length = 0
       fake.queued.length = 0
+      fake.failWhen = undefined
       for (const item of items) {
         fake.add({
           number: item.number,

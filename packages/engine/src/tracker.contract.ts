@@ -364,5 +364,56 @@ export function trackerContract(source: string, seed: SeedTracker, { numbering, 
         expect(await tagOf(tracker.editBody(99, "", ""))).toBe("NotFound")
       })
     })
+
+    describe("create and withdraw (#62)", () => {
+      test("create makes a ticket under its spec with its blockers, and reads it back", async () => {
+        const tracker = await seed(ALL)
+        const number = await tracker.create({
+          title: "Zoom the DAG",
+          body: "## What to build\n\nZoom.\n\n## Touches\n\n- `desktop:graph`\n",
+          labels: ["ticket"],
+          parent: 1,
+          blockedBy: [2, 3]
+        })
+        expect(number).toBeGreaterThan(5)
+        const created = (await tracker.tickets(1)).value.find((t) => t.number === number)
+        expect(created).toEqual({
+          number,
+          title: "Zoom the DAG",
+          spec: 1,
+          open: true,
+          labels: ["ticket"],
+          blockedBy: [2, 3],
+          owner: undefined,
+          touches: new Set(["desktop:graph"])
+        })
+        expect((await tracker.item(number)).value.body).toContain("Zoom.")
+      })
+
+      test("create makes a spec the specs list counts", async () => {
+        const tracker = await seed(ALL)
+        const number = await tracker.create({ title: "Spec: Search", body: "## Problem\n\nNo search.\n", labels: ["spec"] })
+        expect((await tracker.specs()).value.find((s) => s.number === number)).toEqual({
+          number,
+          title: "Spec: Search",
+          open: true,
+          tickets: 0
+        })
+        expect((await tracker.spec(number)).value.body).toContain("No search.")
+      })
+
+      test("a ticket under a number that is no spec is NotFound", async () => {
+        const tracker = await seed(ALL)
+        expect(await tagOf(tracker.create({ title: "Lost", body: "", labels: ["ticket"], parent: 99 }))).toBe("NotFound")
+      })
+
+      test("withdraw takes a created ticket out of its spec's open tickets", async () => {
+        const tracker = await seed(ALL)
+        const number = await tracker.create({ title: "Zoom", body: "Zoom.\n", labels: ["ticket"], parent: 1 })
+        await tracker.withdraw(number)
+        expect((await openness(tracker, 1)).filter(([, open]) => open)).toEqual([[2, true]])
+        expect(await tagOf(tracker.withdraw(99))).toBe("NotFound")
+      })
+    })
   })
 }

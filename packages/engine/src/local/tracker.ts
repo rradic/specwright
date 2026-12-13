@@ -4,12 +4,12 @@
  * the files becomes a `Diagnostic` instead of a failed read.
  */
 import { createHash } from "node:crypto"
-import { readdir, readFile, rename, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises"
 import { join, posix } from "node:path"
 import { blockerCycles, laneDone, parseTouches, type Ticket } from "@specwright/core"
 import { simpleGit } from "simple-git"
 import { type Document, isSeq, type Scalar } from "yaml"
-import type { Diagnostic, Item, Read, Tracker, WriteTarget } from "../tracker.js"
+import type { Diagnostic, Item, NewItem, Read, Tracker, WriteTarget } from "../tracker.js"
 import { Conflict, Invalid, NotFound, Unavailable } from "../tracker.js"
 import { branchNumbers, leadingNumber, withNumber } from "./branches.js"
 import { appendLog, closeItem, type ItemFile, parseItemFile, replaceBody, rewriteFrontmatter, setItemLabels } from "./format.js"
@@ -279,6 +279,32 @@ const specOf = (scan: Scan, found: Found): number | undefined => {
 
 const withOpen = (item: Item, open: boolean): Item => (item.ticket.open === open ? item : { ...item, ticket: { ...item.ticket, open } })
 
+/** A file or folder name's slug from a title: lower case, words joined by `-`, without a spec's `Spec:`. */
+const slugOf = (title: string): string =>
+  title
+    .replace(/^Spec:\s*/i, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 60)
+    .replace(/-$/, "") || "item"
+
+const pad = (n: number) => String(n).padStart(4, "0")
+
+/** A new item's file (brief §3): its frontmatter, then its body. */
+function newItemFile(number: number, item: NewItem): string {
+  const front = [
+    `id: ${number}`,
+    `title: ${JSON.stringify(item.title)}`,
+    ...(item.parent === undefined ? [] : [`parent: ${item.parent}`]),
+    "status: open",
+    `labels: [${item.labels.map((l) => JSON.stringify(l)).join(", ")}]`,
+    `blocked_by: [${(item.blockedBy ?? []).join(", ")}]`
+  ]
+  const body = item.body.trim()
+  return `---\n${front.join("\n")}\n---\n\n${body ? `${body}\n` : ""}`
+}
+
 /** The engine's author name in `## Log`; a person's is their git `user.name`. */
 const ENGINE = "engine"
 
@@ -403,6 +429,35 @@ export function localTracker(options: LocalTrackerOptions): Tracker {
       const ours = replaceBody(item.text, body)
       if (item.hash !== hash) throw new Conflict(`#${number} changed since it was read.`, ours, item.text)
       await save(options.root, item.path, ours)
+    },
+    async create(item) {
+      const scanned = await scan(options)
+      let specFolder: string | undefined
+      if (item.parent !== undefined) {
+        const spec = scanned.items.get(item.parent)
+        if (!spec?.isSpec) throw new NotFound(`No spec #${item.parent}.`)
+        specFolder = spec.folder
+      }
+      const number = Math.max(0, ...scanned.numbers, ...(await branchNumbers(root, specsDir))) + 1
+      const name = `${pad(number)}-${slugOf(item.title)}`
+      const path = specFolder === undefined ? posix.join(specsDir, name, "spec.md") : posix.join(specFolder, "tickets", `${name}.md`)
+      try {
+        await mkdir(join(root, posix.dirname(path)), { recursive: true })
+      } catch (e) {
+        throw new Unavailable(`Can't make the folder of ${path}: ${why(e)}`)
+      }
+      await save(root, path, newItemFile(number, item))
+      return number
+    },
+    async withdraw(number) {
+      const { found: item } = await found(number, false)
+      try {
+        await rm(join(root, item.path))
+        // A spec's folder goes too once nothing is left in it.
+        if (item.isSpec) await rmdir(join(root, item.folder)).catch(() => undefined)
+      } catch (e) {
+        throw new Unavailable(`Can't delete ${item.path}: ${why(e)}`)
+      }
     },
     // The local source has no owner: every item is unowned, so there is nothing to claim.
     me: async () => undefined,

@@ -6,7 +6,8 @@
  *
  * Writes (ticket #23) go to the issue itself: a comment, the labels set, the state closed, the body
  * edited only while `updated_at` is still the one read with it. `claim` and `release` assign and
- * unassign the token's user.
+ * unassign the token's user. `create` (#62) opens an issue, adds it to its spec as a sub-issue and
+ * adds its blockers, all three by the REST API; `withdraw` closes an issue as not planned.
  *
  * GitHub's rate limits are waited out (see `http.ts`), each wait reported to `onWait`.
  * `subscribe` polls the issues updated since the last poll (ticket #24).
@@ -209,6 +210,18 @@ export function githubTracker(options: GitHubTrackerOptions): GitHubTracker {
     return got
   }
 
+  /** An issue's `id`, which the sub-issue and blocked-by writes name it by (not its number). */
+  async function idOf(number: number): Promise<number> {
+    const id = record(await api.get(`${path}/issues/${number}`)).id
+    if (typeof id !== "number") throw noIssue(number)
+    return id
+  }
+
+  /** Closes an issue as not planned (https://docs.github.com/en/rest/issues/issues#update-an-issue). */
+  async function withdraw(number: number): Promise<void> {
+    await written(number, api.send("PATCH", `${path}/issues/${number}`, { state: "closed", state_reason: "not_planned" }))
+  }
+
   /** The token's user's login, asked once per tracker (https://docs.github.com/en/rest/users/users#get-the-authenticated-user). */
   let me: Promise<string> | undefined
   function login(): Promise<string> {
@@ -349,6 +362,30 @@ export function githubTracker(options: GitHubTrackerOptions): GitHubTracker {
       )
       return { value, diagnostics: [] }
     },
+    /**
+     * Creates the issue (https://docs.github.com/en/rest/issues/issues#create-an-issue), then adds it
+     * to its spec (https://docs.github.com/en/rest/issues/sub-issues#add-sub-issue) and each blocker
+     * (https://docs.github.com/en/rest/issues/issue-dependencies#add-a-dependency-an-issue-is-blocked-by).
+     * A later step failing closes the new issue as not planned.
+     */
+    async create(item) {
+      if (item.parent !== undefined) await specIssue(item.parent)
+      const raw = record(await api.send("POST", `${path}/issues`, { title: item.title, body: item.body, labels: [...item.labels] }))
+      const { number, id } = raw
+      if (typeof number !== "number" || typeof id !== "number") throw new Unavailable("GitHub sent no number for the new issue.")
+      try {
+        if (item.parent !== undefined) await written(item.parent, api.send("POST", `${path}/issues/${item.parent}/sub_issues`, { sub_issue_id: id }))
+        for (const blocker of item.blockedBy ?? []) {
+          const blockerId = await idOf(blocker)
+          await written(number, api.send("POST", `${path}/issues/${number}/dependencies/blocked_by`, { issue_id: blockerId }))
+        }
+      } catch (e) {
+        await withdraw(number).catch(() => undefined)
+        throw e
+      }
+      return number
+    },
+    withdraw,
     me: login,
     async claim(number) {
       const user = await login()
