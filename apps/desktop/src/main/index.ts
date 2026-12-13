@@ -8,6 +8,7 @@ import {
   type Cipher,
   type CommandRunner,
   connectEngine,
+  createChat,
   createGitHubAuth,
   createInitialCommit,
   describeProject,
@@ -27,6 +28,7 @@ import {
   readCredentials,
   SANDBOX_DOWNLOAD,
   saveProjectSettings,
+  sdkChatAgent,
   setGitIdentity,
   startSandbox,
   storeClaudeCredential
@@ -36,7 +38,7 @@ import { spawn as spawnPty } from "node-pty"
 import { toEngineArgs, toEngineEnv } from "../engine/args"
 import { eventChannel, registerHandlers } from "../shared/bridge"
 import { createProjectEngines, type EngineProcess } from "./engines"
-import { createHandlers } from "./handlers"
+import { createHandlers, forwardChatUpdates } from "./handlers"
 import { createQuitGuard, quitDialog } from "./quit"
 import { createSetupTokenTerminals, type Pty } from "./terminal"
 import { trayMenu } from "./tray"
@@ -253,6 +255,12 @@ void app.whenReady().then(async () => {
     }
   })
 
+  // Chat runs here, not in a project's engine, because a session can exist without a project (spec #50).
+  const chat = createChat({ agent: sdkChatAgent(), state: appState })
+  forwardChatUpdates(chat, (project, update) =>
+    project === null ? windows.broadcast(eventChannel("chatUpdated"), update) : windows.send(project, eventChannel("chatUpdated"), update)
+  )
+
   registerHandlers(
     createHandlers({
       version: app.getVersion(),
@@ -308,6 +316,7 @@ void app.whenReady().then(async () => {
           buildProjectImage(project, answers, (chunk) => windows.send(project, eventChannel("imageOutput"), chunk))
       },
       agents: async () => ({ claude: await onPath("claude") }),
+      chat,
       windows: {
         open: (path) => windows.open(path),
         openFolder: async () => {
@@ -337,7 +346,10 @@ void app.whenReady().then(async () => {
     if (quitGuard.mayQuit()) windows.quitting()
     else event.preventDefault()
   })
-  app.on("will-quit", () => appState.close())
+  app.on("will-quit", () => {
+    chat.close()
+    appState.close()
+  })
   app.on("activate", () => {
     if (!windows.any()) windows.welcome()
   })

@@ -8,11 +8,14 @@ export {
   type CredentialKind,
   type CredentialSummary,
   describeProject,
+  type NewSession,
   openAppState,
   type ProjectSource,
   type ProjectSummary,
   type ProjectTabs,
   type RecentProject,
+  type SessionChange,
+  type SessionRecord,
   type StoredCredential,
   type Tab,
   type WindowRecord
@@ -46,6 +49,20 @@ export {
 export { containerImages, DEFAULT_DOCKERFILE, effectiveImage, type Image, type Images } from "./build/image.js"
 export type { AgentOutput, AgentRequest, AgentResult, ExecResult, OpenSandbox, Sandbox, SandboxSession } from "./build/sandbox.js"
 export { type SandcastleRun, type SandcastleSandboxOptions, sandcastleSandbox } from "./build/sandcastle.js"
+export type { AgentConnection, AgentEvent, AgentOptions, ChatAgent, SettingSource } from "./chat/agent.js"
+export type { PermissionMode, SessionBlock, SessionEvent, TurnEnd } from "./chat/blocks.js"
+export {
+  type Chat,
+  type ChatOptions,
+  type ChatUpdate,
+  createChat,
+  type NewSessionRequest,
+  SCRATCH,
+  type SessionStatus,
+  TITLE_LENGTH,
+  titleFrom
+} from "./chat/chat.js"
+export { agentEvents, type QueryFn, sdkChatAgent } from "./chat/sdk-agent.js"
 export { captureSetupToken, maskSetupToken, maskSetupTokenOutput, watchSetupToken } from "./claude-auth/setup-token.js"
 export {
   type AgentConfig,

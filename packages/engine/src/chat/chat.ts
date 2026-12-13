@@ -1,0 +1,213 @@
+/**
+ * Chat sessions with the agent (spec #50, ticket #57), run in the main process because a session
+ * can exist without a project. Every block shown is stored in `session_events` before it is
+ * published, so the screen draws from the store and a restart loses nothing; a session goes on
+ * after a restart through the agent's `resume` with the stored id.
+ */
+import { mkdirSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import type { AppState, SessionRecord } from "../app-state/app-state.js"
+import type { AgentConnection, AgentEvent, ChatAgent } from "./agent.js"
+import type { PermissionMode, SessionBlock, SessionEvent } from "./blocks.js"
+
+/** Where sessions without a project run, one folder each. */
+export const SCRATCH = join(homedir(), ".specwright", "scratch")
+
+/** How long a title taken from the first message may be. */
+export const TITLE_LENGTH = 60
+
+/** A session's title from its first message: one line, cut to 60 characters. */
+export const titleFrom = (message: string): string => message.trim().replace(/\s+/g, " ").slice(0, TITLE_LENGTH).trimEnd()
+
+/** Whether a session is in a turn, and the messages waiting for the turn to end, oldest first. */
+export interface SessionStatus {
+  readonly working: boolean
+  readonly queued: readonly string[]
+}
+
+export type ChatUpdate =
+  | { readonly kind: "event"; readonly event: SessionEvent }
+  | { readonly kind: "status"; readonly session: string; readonly status: SessionStatus }
+  | { readonly kind: "session"; readonly session: SessionRecord }
+
+export interface NewSessionRequest {
+  readonly project: string | null
+  readonly model?: string
+  readonly permissionMode?: PermissionMode
+}
+
+export interface Chat {
+  create(request: NewSessionRequest): SessionRecord
+  session(id: string): SessionRecord | undefined
+  /** A project's sessions (`null`: those without one), most recently updated first. */
+  sessions(project: string | null): readonly SessionRecord[]
+  events(session: string): readonly SessionEvent[]
+  status(session: string): SessionStatus
+  /** Sends `text`, or queues it while a turn is on; it is sent when the turn ends. */
+  send(session: string, text: string): void
+  /** Stops the session's turn, if one is on. */
+  interrupt(session: string): Promise<void>
+  rename(session: string, title: string): SessionRecord
+  subscribe(listener: (update: ChatUpdate) => void): () => void
+  /** Closes every connection. */
+  close(): void
+}
+
+export interface ChatOptions {
+  readonly agent: ChatAgent
+  readonly state: Pick<AppState, "createSession" | "session" | "sessions" | "updateSession" | "appendSessionEvent" | "sessionEvents">
+  /** Where sessions without a project get their folder; `~/.specwright/scratch` by default. */
+  readonly scratch?: string
+  readonly now?: () => Date
+  readonly newId?: () => string
+}
+
+interface Live {
+  connection?: AgentConnection
+  working: boolean
+  queued: string[]
+}
+
+export function createChat({
+  agent,
+  state,
+  scratch = SCRATCH,
+  now = () => new Date(),
+  newId = () => crypto.randomUUID()
+}: ChatOptions): Chat {
+  const live = new Map<string, Live>()
+  const listeners = new Set<(update: ChatUpdate) => void>()
+  const publish = (update: ChatUpdate) => {
+    for (const l of listeners) l(update)
+  }
+  const stamp = () => now().toISOString()
+  const liveOf = (id: string): Live => {
+    let l = live.get(id)
+    if (l === undefined) {
+      l = { working: false, queued: [] }
+      live.set(id, l)
+    }
+    return l
+  }
+  const statusOf = (id: string): SessionStatus => {
+    const l = live.get(id)
+    return { working: l?.working ?? false, queued: [...(l?.queued ?? [])] }
+  }
+  const publishStatus = (id: string) => publish({ kind: "status", session: id, status: statusOf(id) })
+  const record = (id: string): SessionRecord => {
+    const session = state.session(id)
+    if (session === undefined) throw new Error(`No session ${id}`)
+    return session
+  }
+  const append = (id: string, block: SessionBlock) => {
+    publish({ kind: "event", event: state.appendSessionEvent(id, block, stamp()) })
+  }
+  const update = (id: string, change: Omit<Parameters<typeof state.updateSession>[1], "updated">) => {
+    const session = state.updateSession(id, { ...change, updated: stamp() })
+    publish({ kind: "session", session })
+    return session
+  }
+
+  const connect = (session: SessionRecord, l: Live): AgentConnection => {
+    if (l.connection) return l.connection
+    let cwd = session.project
+    if (cwd === null) {
+      cwd = join(scratch, session.id)
+      mkdirSync(cwd, { recursive: true })
+    }
+    const connection = agent.open(
+      {
+        cwd,
+        permissionMode: session.permissionMode,
+        settingSources: session.project === null ? ["user"] : ["project", "user"],
+        ...(session.model === undefined ? {} : { model: session.model }),
+        ...(session.sdkSessionId === undefined ? {} : { resume: session.sdkSessionId })
+      },
+      (event) => onAgent(session.id, event)
+    )
+    l.connection = connection
+    return connection
+  }
+
+  const startTurn = (id: string, text: string) => {
+    const session = record(id)
+    const l = liveOf(id)
+    append(id, { kind: "user", text })
+    if (session.title === "") update(id, { title: titleFrom(text) })
+    l.working = true
+    publishStatus(id)
+    connect(session, l).send(text)
+  }
+
+  function onAgent(id: string, event: AgentEvent): void {
+    const l = liveOf(id)
+    switch (event.kind) {
+      case "session":
+        if (state.session(id)?.sdkSessionId !== event.id) update(id, { sdkSessionId: event.id })
+        return
+      case "block":
+        append(id, event.block)
+        return
+      case "turn-end": {
+        if (event.reason !== "done") {
+          append(
+            id,
+            event.message === undefined
+              ? { kind: "turn-end", reason: event.reason }
+              : { kind: "turn-end", reason: event.reason, message: event.message }
+          )
+        }
+        // A failed connection is dropped; the next message opens a new one, resuming.
+        if (event.reason === "error") {
+          l.connection?.close()
+          delete l.connection
+        }
+        l.working = false
+        const next = l.queued.shift()
+        if (next === undefined) publishStatus(id)
+        else startTurn(id, next)
+        return
+      }
+    }
+  }
+
+  return {
+    create: ({ project, model, permissionMode = "default" }) => {
+      const session = state.createSession({
+        id: newId(),
+        project,
+        title: "",
+        permissionMode,
+        created: stamp(),
+        ...(model === undefined ? {} : { model })
+      })
+      publish({ kind: "session", session })
+      return session
+    },
+    session: (id) => state.session(id),
+    sessions: (project) => state.sessions(project),
+    events: (id) => state.sessionEvents(id),
+    status: statusOf,
+    send: (id, text) => {
+      const l = liveOf(id)
+      if (l.working) {
+        l.queued.push(text)
+        publishStatus(id)
+      } else startTurn(id, text)
+    },
+    interrupt: async (id) => {
+      const l = live.get(id)
+      if (l?.working && l.connection) await l.connection.interrupt()
+    },
+    rename: (id, title) => update(id, { title: title.trim() }),
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    close: () => {
+      for (const l of live.values()) l.connection?.close()
+      live.clear()
+    }
+  }
+}

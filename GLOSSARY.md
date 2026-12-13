@@ -123,7 +123,7 @@ A chat with an agent, belonging to a project (or to no project). A worker is not
 _Avoid_: conversation, thread, chat (as a noun for the record)
 
 **Tab**:
-One open context in a project's window: a spec, a run, or onboarding. Its dot shows that context's state by shape and text label, never a chosen colour; the activity bar chooses which screen of it shows, and a project's tabs come back when it reopens.
+One open context in a project's window: a spec, a run, a session, or onboarding. Its dot shows that context's state by shape and text label, never a chosen colour; the activity bar chooses which screen of it shows, and a project's tabs come back when it reopens.
 _Avoid_: document, editor (for the open context)
 
 **Artifact**:

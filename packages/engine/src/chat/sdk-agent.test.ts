@@ -1,0 +1,101 @@
+import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
+import { describe, expect, it } from "vitest"
+import type { AgentEvent } from "./agent.js"
+import { type QueryFn, sdkChatAgent } from "./sdk-agent.js"
+
+// Messages shaped as the SDK's `sdk.d.ts` types them, with only the fields the chat reads.
+const sdk = (message: Record<string, unknown>) => ({ uuid: "u", session_id: "sdk-1", ...message }) as unknown as SDKMessage
+
+/** A `query` stand-in: it answers each pushed prompt with `answer(text)`, and an interrupt with an error result. */
+function fakeQuery(answer: (text: string) => SDKMessage[]) {
+  const calls: { options: unknown }[] = []
+  const run: QueryFn = ({ prompt, options }) => {
+    calls.push({ options })
+    const out: SDKMessage[] = []
+    let wake: (() => void) | undefined
+    const deliver = (messages: SDKMessage[]) => {
+      out.push(...messages)
+      wake?.()
+    }
+    void (async () => {
+      for await (const m of prompt as AsyncIterable<SDKUserMessage>) deliver(answer(String(m.message.content)))
+    })()
+    return {
+      async *[Symbol.asyncIterator]() {
+        while (true) {
+          const next = out.shift()
+          if (next) yield next
+          else await new Promise<void>((r) => (wake = r))
+        }
+      },
+      interrupt: async () => deliver([sdk({ type: "result", subtype: "error_during_execution", is_error: true, errors: [] })]),
+      close: () => undefined
+    }
+  }
+  return { run, calls }
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 0))
+
+describe("sdkChatAgent (#57)", () => {
+  it("turns a turn's SDK messages into the session id, blocks and the turn's end, with the session's options", async () => {
+    const { run, calls } = fakeQuery(() => [
+      sdk({ type: "system", subtype: "init" }),
+      sdk({
+        type: "assistant",
+        parent_tool_use_id: null,
+        message: {
+          content: [
+            { type: "text", text: "Reading it." },
+            { type: "tool_use", id: "t1", name: "Read", input: { file_path: "a.ts" } }
+          ]
+        }
+      }),
+      sdk({ type: "assistant", parent_tool_use_id: "t9", message: { content: [{ type: "text", text: "a subagent" }] } }),
+      sdk({
+        type: "user",
+        parent_tool_use_id: null,
+        message: { content: [{ type: "tool_result", tool_use_id: "t1", content: [{ type: "text", text: "const a = 1" }] }] }
+      }),
+      sdk({ type: "result", subtype: "success", is_error: false, result: "ok" })
+    ])
+    const events: AgentEvent[] = []
+    const connection = sdkChatAgent(run).open(
+      { cwd: "/repos/app", permissionMode: "plan", resume: "sdk-0", settingSources: ["project", "user"] },
+      (e) => events.push(e)
+    )
+
+    connection.send("Read a.ts")
+    await settle()
+
+    expect(calls[0]?.options).toEqual({ cwd: "/repos/app", permissionMode: "plan", resume: "sdk-0", settingSources: ["project", "user"] })
+    expect(events).toEqual([
+      { kind: "session", id: "sdk-1" },
+      { kind: "block", block: { kind: "text", text: "Reading it." } },
+      { kind: "block", block: { kind: "tool-call", id: "t1", name: "Read", input: '{"file_path":"a.ts"}' } },
+      { kind: "block", block: { kind: "tool-result", id: "t1", output: "const a = 1", isError: false } },
+      { kind: "turn-end", reason: "done" }
+    ])
+    connection.close()
+  })
+
+  it("ends an interrupted turn as interrupted, and a failed one as an error with the SDK's reasons", async () => {
+    const { run } = fakeQuery((text) =>
+      text === "fail" ? [sdk({ type: "result", subtype: "error_max_turns", is_error: true, errors: ["Reached the turn limit"] })] : []
+    )
+    const events: AgentEvent[] = []
+    const connection = sdkChatAgent(run).open({ cwd: "/r", permissionMode: "default", settingSources: ["user"] }, (e) => events.push(e))
+
+    connection.send("long task")
+    await connection.interrupt()
+    await settle()
+    connection.send("fail")
+    await settle()
+
+    expect(events.filter((e) => e.kind === "turn-end")).toEqual([
+      { kind: "turn-end", reason: "interrupted" },
+      { kind: "turn-end", reason: "error", message: "Reached the turn limit" }
+    ])
+    connection.close()
+  })
+})
