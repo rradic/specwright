@@ -4,8 +4,7 @@
  * (`effectiveImage`'s tag). Every question goes to the runtime's CLI through a `CommandRunner`, a
  * fake one in the tests.
  */
-import type { ImageBuilt } from "../build/engine.js"
-import { containerImages, effectiveImage, type Images } from "../build/image.js"
+import { buildEffectiveImage, containerImages, effectiveImage, type ImageBuilt, type Images } from "../build/image.js"
 import type { ProjectConfig } from "../config.js"
 import type { CommandRunner } from "../github-auth/github-auth.js"
 import { projectSandbox } from "./apply.js"
@@ -42,8 +41,8 @@ export async function sandboxStatus(root: string, config: SandboxConfig, run: Co
   try {
     if ((await run(runtime, ["info"])).exitCode !== 0) return { runtime, state: "notRunning" }
   } catch (e) {
-    if (isMissing(e)) return { runtime, state: "notInstalled" }
-    throw e
+    // A runtime whose `info` cannot answer (killed at a timeout, a hung daemon) is not running, never an error.
+    return { runtime, state: isMissing(e) ? "notInstalled" : "notRunning" }
   }
   const { tag } = await effectiveImage(root, config)
   if ((await run(runtime, ["image", "inspect", tag])).exitCode === 0) return { runtime, state: "running", image: { tag, state: "built" } }
@@ -80,9 +79,7 @@ export async function buildProjectImage(
 ): Promise<ImageBuilt> {
   try {
     const config = await projectSandbox(root, answers)
-    const image = await effectiveImage(root, config)
-    await images(config.sandbox).build(image, onOutput)
-    return { ok: true, image: image.tag }
+    return await buildEffectiveImage(root, config, images(config.sandbox), onOutput)
   } catch (e) {
     return { ok: false, reason: e instanceof Error ? e.message : String(e) }
   }

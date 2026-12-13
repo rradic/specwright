@@ -50,6 +50,13 @@ describe.each(["docker", "podman"] as const)("sandboxStatus with %s", (runtime) 
     expect(await sandboxStatus(await repo(), config, run)).toEqual({ runtime, state: "notInstalled" })
   })
 
+  test("an info that times out is not running, not an error", async () => {
+    const run: CommandRunner = async () => {
+      throw new Error("Command failed: killed")
+    }
+    expect(await sandboxStatus(await repo(), config, run)).toEqual({ runtime, state: "notRunning" })
+  })
+
   test("installed but not running", async () => {
     const run = fakeRuntime(runtime, { installed: true, running: false, images: [CURRENT] })
     expect(await sandboxStatus(await repo(), config, run)).toEqual({ runtime, state: "notRunning" })
