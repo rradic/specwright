@@ -82,6 +82,7 @@ import {
   setInclusion
 } from "../library/inclusion.js"
 import { type KnowledgeDocument, type KnowledgeList, type LibraryScope, listKnowledge, readKnowledge } from "../library/library.js"
+import { addRolesImport, type RolesMapStatus, regenerateRolesMap, rolesMap } from "../library/roles-map.js"
 import {
   type BuildPrompt,
   listRules,
@@ -265,6 +266,12 @@ export interface Engine {
   inclusion(): Promise<InclusionView>
   /** Sets a listed document's or agent rule's inclusion (#75): `project.yaml` for the project's, `local.yaml` for a global one. */
   setInclusion(tab: InclusionTab, scope: LibraryScope, path: string, inclusion: Inclusion): Promise<void>
+  /** Whether `.specwright/roles.md` differs from what the settings render and whether `CLAUDE.md` imports it (#79). */
+  rolesMap(): Promise<RolesMapStatus>
+  /** "Regenerate" (#79): writes `.specwright/roles.md` from the working tree's settings. */
+  regenerateRolesMap(): Promise<void>
+  /** "Add to CLAUDE.md" (#79): appends `@.specwright/roles.md` to the project's `CLAUDE.md`, creating it when absent, once. */
+  addRolesImport(): Promise<void>
   /** Every document and agent rule with its inclusion and content (#77), from the working tree: what a chat session is given. */
   includedItems(): Promise<IncludedItem[]>
   /** Every listed skill's inclusion (#78), the default where `local.yaml` sets none. */
@@ -1434,6 +1441,9 @@ export function createEngine(options: EngineOptions): Engine {
     },
     inclusion: () => listInclusion({ root, home, paths: config.paths }),
     setInclusion: (tab, scope, path, inclusion) => setInclusion({ root, home, paths: config.paths }, tab, scope, path, inclusion),
+    rolesMap: () => rolesMap({ root, home, paths: config.paths }),
+    regenerateRolesMap: () => regenerateRolesMap({ root, home, paths: config.paths }),
+    addRolesImport: () => addRolesImport({ root }),
     includedItems: () => includedItems({ root, home, paths: config.paths }),
     skillInclusion: () => listSkillInclusion({ root, home }),
     setSkillInclusion: (scope, path, inclusion) => setSkillInclusion({ root, home }, scope, path, inclusion),

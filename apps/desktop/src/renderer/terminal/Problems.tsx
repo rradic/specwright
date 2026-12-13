@@ -1,8 +1,11 @@
 import type { CSSProperties } from "react"
 import type { Problem } from "../../shared/bridge"
 import { useArtifactPanel } from "../artifacts/store"
+import { useRegenerateRolesMap } from "../data/library"
 import { type MessageKey, t } from "../i18n/t"
 import { overMessage } from "../library/inclusion"
+import { reasonOf } from "../reasonOf"
+import { secondaryButton } from "../settings/buttons"
 import { colors, fonts, radius, target } from "../theme/tokens"
 import { useUiStore } from "../ui/store"
 
@@ -57,6 +60,8 @@ function message(problem: Problem): string {
           return t("terminal.problems.inclusion.missingGlobal", { name: `~/.specwright/${problem.name}` })
         case "invalid-yaml":
           return t("terminal.problems.inclusion.invalidYaml", { file: problem.target.kind === "file" ? problem.target.path : "" })
+        case "roles-drift":
+          return t("terminal.problems.inclusion.rolesDrift")
         case "tokens":
           return overMessage(problem.role, problem.tokens)
       }
@@ -83,7 +88,8 @@ function targetLabel(problem: Problem): string {
  * where it came from. A click opens the file or the ticket in the artifact panel, or the gate's
  * output on the lane's Build screen.
  */
-export function Problems({ problems }: { problems: readonly Problem[] }) {
+export function Problems({ project, problems }: { project: string; problems: readonly Problem[] }) {
+  const regenerate = useRegenerateRolesMap(project)
   const openPanel = useArtifactPanel((s) => s.open)
   const openGateOutput = useUiStore((s) => s.openGateOutput)
   const setActiveScreen = useUiStore((s) => s.setActiveScreen)
@@ -117,12 +123,27 @@ export function Problems({ problems }: { problems: readonly Problem[] }) {
               {mine.map((problem, i) => (
                 // Problems have no identity of their own; the list is read whole each time.
                 // biome-ignore lint/suspicious/noArrayIndexKey: the list is replaced whole, never reordered in place
-                <li key={i}>
+                <li key={i} style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <button type="button" onClick={() => open(problem)} style={row}>
                     <span style={level}>{t(problem.level === "error" ? "terminal.problems.error" : "terminal.problems.warning")}</span>
                     <span style={{ flex: 1, minWidth: 0 }}>{message(problem)}</span>
                     <span style={where}>{targetLabel(problem)}</span>
                   </button>
+                  {problem.source === "inclusion" && problem.kind === "roles-drift" ? (
+                    <button
+                      type="button"
+                      disabled={regenerate.isPending}
+                      onClick={() => regenerate.mutate()}
+                      style={{ ...secondaryButton(regenerate.isPending), flex: "0 0 auto" }}
+                    >
+                      {t("terminal.problems.inclusion.regenerate")}
+                    </button>
+                  ) : null}
+                  {problem.source === "inclusion" && problem.kind === "roles-drift" && regenerate.error ? (
+                    <span role="alert" style={where}>
+                      {reasonOf(regenerate.error)}
+                    </span>
+                  ) : null}
                 </li>
               ))}
             </ul>

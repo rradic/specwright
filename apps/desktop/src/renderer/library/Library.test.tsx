@@ -999,3 +999,35 @@ describe("Library: customizing build prompts (#74)", () => {
     expect(screen.queryByRole("note", { name: "The default changed since you customized" })).toBeNull()
   })
 })
+
+describe("Library: roles map (#79)", () => {
+  it("offers “Add to CLAUDE.md” on the Rules tab, adds the import only on the click, then hides it", async () => {
+    let imported = false
+    const added: string[] = []
+    renderLibrary({
+      rolesMap: async () => ({ drifted: false, imported }),
+      addRolesImport: async (project) => {
+        added.push(project)
+        imported = true
+        return undefined
+      }
+    })
+    fireEvent.click(await screen.findByRole("tab", { name: "Rules 9" }))
+
+    const add = await screen.findByRole("button", { name: "Add to CLAUDE.md" })
+    expect(screen.getByText("CLAUDE.md doesn’t import .specwright/roles.md, the map of what each build role reads.")).toBeTruthy()
+    expect(added).toEqual([])
+    fireEvent.click(add)
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Add to CLAUDE.md" })).toBeNull())
+    expect(added).toEqual([PROJECT])
+  })
+
+  it("hides “Add to CLAUDE.md” when CLAUDE.md already imports the map", async () => {
+    renderLibrary({ rolesMap: async () => ({ drifted: false, imported: true }) })
+    fireEvent.click(await screen.findByRole("tab", { name: "Rules 9" }))
+
+    await screen.findByRole("region", { name: "Agent rules" })
+    expect(screen.queryByRole("button", { name: "Add to CLAUDE.md" })).toBeNull()
+  })
+})

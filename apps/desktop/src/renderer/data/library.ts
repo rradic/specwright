@@ -91,6 +91,38 @@ export function useSetInclusion(project: string) {
     onSettled: () => {
       void client.invalidateQueries({ queryKey: key })
       void client.invalidateQueries({ queryKey: problemsKey(project) })
+      void client.invalidateQueries({ queryKey: rolesMapKey(project) })
+    }
+  })
+}
+
+export const rolesMapKey = (project: string) => ["rolesMap", project] as const
+
+/** Whether `.specwright/roles.md` drifted from the settings and whether `CLAUDE.md` imports it (#79). */
+export function useRolesMap(project: string) {
+  const bridge = useBridge()
+  return useQuery({ queryKey: rolesMapKey(project), queryFn: () => bridge.rolesMap(project) })
+}
+
+/** "Add to CLAUDE.md" (#79): appends the import line on the user's click, then reads the map's state again. */
+export function useAddRolesImport(project: string) {
+  const bridge = useBridge()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => bridge.addRolesImport(project),
+    onSettled: () => void client.invalidateQueries({ queryKey: rolesMapKey(project) })
+  })
+}
+
+/** "Regenerate" (#79): rewrites `.specwright/roles.md` from the settings, then reads the map's state and Problems again. */
+export function useRegenerateRolesMap(project: string) {
+  const bridge = useBridge()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => bridge.regenerateRolesMap(project),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: rolesMapKey(project) })
+      void client.invalidateQueries({ queryKey: problemsKey(project) })
     }
   })
 }
@@ -142,7 +174,8 @@ const LIBRARY_QUERIES = new Set([
   "skills",
   "skillDocument",
   "inclusion",
-  "skillInclusion"
+  "skillInclusion",
+  "rolesMap"
 ])
 
 /** Reads the project's Library again: its lists, the documents open and the inclusion estimate. */
