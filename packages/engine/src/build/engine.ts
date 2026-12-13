@@ -52,6 +52,8 @@ import {
   unverifiedNotes,
   withLoopPart
 } from "@specwright/core"
+import type { Chip } from "../chat/blocks.js"
+import { type Attachment, type ChipChoices, chipChoices, readAttachments } from "../chat/context.js"
 import { NO_GATES, type ProjectConfig } from "../config.js"
 import { githubPulls, type PullRequests } from "../github/pulls.js"
 import { findLane, lanesOf } from "../local/lane.js"
@@ -156,6 +158,10 @@ export interface Engine {
   exportRun(spec: number, run: string, path: string): Promise<void>
   /** The project's source, base and specs, read from the tracker now. */
   overview(): Promise<Overview>
+  /** The chips a chat message can carry: every spec with its tickets, the ADRs and the glossary (#60). */
+  chipChoices(): Promise<ChipChoices>
+  /** Each chip's content read now from the tracker or the project's files, for a chat message being sent (#60). */
+  attachments(chips: readonly Chip[]): Promise<Attachment[]>
   /**
    * Watches the tracker while anyone is subscribed: each change it reports (a file edited, an issue
    * updated on GitHub) reaches subscribers as the overview read again, in the order they were read.
@@ -1187,6 +1193,8 @@ export function createEngine(options: EngineOptions): Engine {
       return () => outputListeners.delete(onOutput)
     },
     overview: readOverview,
+    chipChoices: () => chipChoices({ tracker, root }),
+    attachments: (chips) => readAttachments(chips, { tracker, root }),
     subscribeOverview(onUpdate) {
       overviewListeners.add(onUpdate)
       if (!watching) {

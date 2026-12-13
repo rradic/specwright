@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -154,5 +154,67 @@ describe("chat over a fake ChatAgent (#57)", () => {
     chat.send(session.id, "An idea")
 
     expect(agent.last().options).toMatchObject({ cwd: join(dir, "scratch", session.id), settingSources: ["user"] })
+  })
+})
+
+describe("slash commands and chips (#60)", () => {
+  const withChips = () => {
+    const agent = fakeChatAgent()
+    let ids = 0
+    let adr = "Proposed."
+    const reads: unknown[] = []
+    const chat = createChat({
+      agent,
+      state,
+      scratch: join(dir, "scratch"),
+      home: join(dir, "home"),
+      now: () => at,
+      newId: () => `s-${++ids}`,
+      attach: async (project, chips) => {
+        reads.push({ project, chips })
+        return chips.map((chip) => ({ chip, label: "docs/adr/0007.md", content: `docs/adr/0007.md\n\n${adr}` }))
+      }
+    })
+    return { agent, chat, reads, setAdr: (text: string) => (adr = text) }
+  }
+
+  it("reads each chip when the message is sent, stores it as an attachment block above the message, and sends it with the text", async () => {
+    const { agent, chat, reads, setAdr } = withChips()
+    const session = chat.create({ project: "/repos/app" })
+    const chip = { kind: "adr", path: "docs/adr/0007.md" } as const
+    setAdr("Accepted.")
+
+    await chat.send(session.id, "Does this hold?", [chip])
+
+    expect(reads).toEqual([{ project: "/repos/app", chips: [chip] }])
+    expect(state.sessionEvents(session.id).map((e) => e.block)).toEqual([
+      { kind: "attachment", chip, label: "docs/adr/0007.md", content: "docs/adr/0007.md\n\nAccepted." },
+      { kind: "user", text: "Does this hold?" }
+    ])
+    const [sent] = agent.last().sent
+    expect(sent).toContain("docs/adr/0007.md\n\nAccepted.")
+    expect(sent?.endsWith("Does this hold?")).toBe(true)
+    expect(chat.session(session.id)?.title).toBe("Does this hold?")
+  })
+
+  it("refuses chips in a session without a project", async () => {
+    const { chat } = withChips()
+    const session = chat.create({ project: null })
+    await expect(chat.send(session.id, "Hi", [{ kind: "glossary" }])).rejects.toThrow(/without a project/)
+    expect(state.sessionEvents(session.id)).toEqual([])
+  })
+
+  it("lists the slash commands from the folders its setting sources load", async () => {
+    const { chat } = withChips()
+    await mkdir(join(dir, "app", ".claude", "commands"), { recursive: true })
+    await writeFile(join(dir, "app", ".claude", "commands", "release.md"), "---\ndescription: Cut a release\n---\n")
+    await mkdir(join(dir, "home", ".claude", "skills", "to-spec"), { recursive: true })
+    await writeFile(join(dir, "home", ".claude", "skills", "to-spec", "SKILL.md"), "---\ndescription: Write a spec\n---\n")
+
+    const inProject = chat.create({ project: join(dir, "app") })
+    const scratch = chat.create({ project: null })
+
+    expect((await chat.commands(inProject.id)).map((c) => c.name)).toEqual(["release", "to-spec"])
+    expect((await chat.commands(scratch.id)).map((c) => c.name)).toEqual(["to-spec"])
   })
 })

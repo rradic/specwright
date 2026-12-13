@@ -20,7 +20,7 @@ export interface AgentOptions {
 /** What the agent tells the chat: its session id, a block to show, or that the turn ended. */
 export type AgentEvent =
   | { readonly kind: "session"; readonly id: string }
-  | { readonly kind: "block"; readonly block: Exclude<SessionBlock, { kind: "user" | "turn-end" }> }
+  | { readonly kind: "block"; readonly block: Exclude<SessionBlock, { kind: "user" | "attachment" | "turn-end" }> }
   | { readonly kind: "turn-end"; readonly reason: TurnEnd; readonly message?: string }
 
 /** A live connection to the agent for one session. */

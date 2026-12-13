@@ -50,7 +50,8 @@ export { containerImages, DEFAULT_DOCKERFILE, effectiveImage, type Image, type I
 export type { AgentOutput, AgentRequest, AgentResult, ExecResult, OpenSandbox, Sandbox, SandboxSession } from "./build/sandbox.js"
 export { type SandcastleRun, type SandcastleSandboxOptions, sandcastleSandbox } from "./build/sandcastle.js"
 export type { AgentConnection, AgentEvent, AgentOptions, ChatAgent, SettingSource } from "./chat/agent.js"
-export type { PermissionMode, SessionBlock, SessionEvent, TurnEnd } from "./chat/blocks.js"
+export type { Chip, PermissionMode, SessionBlock, SessionEvent, TurnEnd } from "./chat/blocks.js"
+export { type Attachment, type ChipChoices, type ChipTracker, chipChoices, readAttachments, type SlashCommand, slashCommands } from "./chat/context.js"
 export {
   type Chat,
   type ChatOptions,

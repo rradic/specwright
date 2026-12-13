@@ -131,6 +131,14 @@ function scriptedEngine() {
       calls.push(["overview"])
       return OVERVIEW
     },
+    async chipChoices() {
+      calls.push(["chipChoices"])
+      return { specs: [], adrs: [] }
+    },
+    async attachments(chips) {
+      calls.push(["attachments", chips])
+      return chips.map((chip) => ({ chip, label: "GLOSSARY.md", content: "GLOSSARY.md\n\n# Glossary\n" }))
+    },
     subscribeOverview(onUpdate) {
       overviews.add(onUpdate)
       return () => overviews.delete(onUpdate)
