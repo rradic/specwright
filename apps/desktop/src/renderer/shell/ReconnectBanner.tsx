@@ -1,7 +1,7 @@
 import { useGitHubAccount } from "../data/credentials"
 import { t } from "../i18n/t"
 import { secondaryButton } from "../settings/buttons"
-import { colors, statusColors } from "../theme/tokens"
+import { colors } from "../theme/tokens"
 import { useUiStore } from "../ui/store"
 
 /** "Reconnect needed" on a project window once GitHub answered 401 to the account's token; it opens Settings → Accounts. */
@@ -19,7 +19,7 @@ export function ReconnectBanner() {
         padding: "6px 12px",
         background: colors.surface,
         borderBottom: `1px solid ${colors.border}`,
-        borderLeft: `3px solid ${statusColors.failed}`,
+        borderLeft: `3px solid ${colors.textMuted}`,
         fontSize: 13
       }}
     >

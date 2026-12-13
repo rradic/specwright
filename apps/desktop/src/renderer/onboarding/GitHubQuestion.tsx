@@ -15,7 +15,7 @@ export function GitHubQuestion({ question, onConnected }: { question: Question; 
       {question.answer === undefined ? (
         <>
           <span style={{ color: colors.textMuted, fontSize: 12 }}>{reasonText(question.reason)}</span>
-          <GitHubConnect onConnected={onConnected} />
+          <GitHubConnect onConnected={onConnected} ghAvailable={question.options.some((o) => o.value === "gh")} />
         </>
       ) : (
         <>

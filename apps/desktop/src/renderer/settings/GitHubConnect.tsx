@@ -42,9 +42,14 @@ type Step =
   | { readonly step: "refused"; readonly method: Method; readonly refusal: GitHubRefusal }
 
 /** Whether `gh` is installed, asked once per window. */
-function useGhAvailable() {
+function useGhAvailable(known: boolean | undefined) {
   const bridge = useBridge()
-  return useQuery({ queryKey: ["githubGhAvailable"], queryFn: () => bridge.githubGhAvailable(), staleTime: Number.POSITIVE_INFINITY })
+  return useQuery({
+    queryKey: ["githubGhAvailable"],
+    queryFn: () => bridge.githubGhAvailable(),
+    staleTime: Number.POSITIVE_INFINITY,
+    enabled: known === undefined
+  })
 }
 
 /**
@@ -52,19 +57,23 @@ function useGhAvailable() {
  * Accounts: the device flow's code shown large with "Copy code & open github.com" and a waiting
  * state, or "Use existing gh login" when `gh` is installed. A refusal shows its reason and "Try again".
  */
-export function GitHubConnect({ onConnected }: { onConnected?: () => void }) {
+export function GitHubConnect({ onConnected, ghAvailable }: { onConnected?: () => void; ghAvailable?: boolean }) {
   const bridge = useBridge()
   const client = useQueryClient()
-  const gh = useGhAvailable()
+  const gh = useGhAvailable(ghAvailable)
+  const hasGh = ghAvailable ?? gh.data === true
   const [state, setState] = useState<Step>({ step: "idle" })
   // Each attempt's number: the answer of one cancelled or replaced is ignored.
   const attempt = useRef(0)
 
-  // A flow left waiting when this unmounts stops polling.
+  // Whether this component started a device flow: main holds one pending flow for the whole app, so only the starter cancels it.
+  const startedFlow = useRef(false)
+
+  // A flow this started and left waiting stops polling when this unmounts.
   useEffect(
     () => () => {
       attempt.current++
-      bridge.githubDeviceCancel().catch(() => {})
+      if (startedFlow.current) bridge.githubDeviceCancel().catch(() => {})
     },
     [bridge]
   )
@@ -85,6 +94,7 @@ export function GitHubConnect({ onConnected }: { onConnected?: () => void }) {
   const deviceFlow = async () => {
     const mine = ++attempt.current
     setState({ step: "requesting" })
+    startedFlow.current = true
     try {
       const requested = await bridge.githubDeviceCode()
       if (mine !== attempt.current) return
@@ -108,6 +118,7 @@ export function GitHubConnect({ onConnected }: { onConnected?: () => void }) {
 
   const cancel = () => {
     attempt.current++
+    startedFlow.current = false
     setState({ step: "idle" })
     bridge.githubDeviceCancel().catch(() => {})
   }
@@ -170,7 +181,7 @@ export function GitHubConnect({ onConnected }: { onConnected?: () => void }) {
         <button type="button" onClick={() => void deviceFlow()} style={secondaryButton()}>
           {t("github.connect.deviceFlow")}
         </button>
-        {gh.data === true ? (
+        {hasGh ? (
           <button type="button" onClick={() => void importGh()} style={secondaryButton()}>
             {t("github.connect.gh")}
           </button>
