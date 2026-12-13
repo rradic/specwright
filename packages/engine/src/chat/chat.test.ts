@@ -2,11 +2,12 @@ import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { type AppState, openAppState } from "../app-state/app-state.js"
 import { type FakeConnection, fakeChatAgent } from "./agent.fake.js"
 import type { SessionBlock } from "./blocks.js"
 import { type ChatTracker, type ChatUpdate, createChat } from "./chat.js"
+import type { Attachment } from "./context.js"
 import type { PublishResult } from "./tracker-tools.js"
 
 let dir: string
@@ -969,5 +970,121 @@ describe("deleting and exporting a session (#83)", () => {
         ""
       ].join("\n")
     )
+  })
+})
+
+describe("knowledge in chat sessions (#77)", () => {
+  const ALL = ["chat", "implementer", "reviewer", "fixer"] as const
+  const ADR = {
+    scope: "project",
+    kind: "adr",
+    path: "docs/adr/0014-use-sqlite.md",
+    title: "Use SQLite",
+    inclusion: { include: "mentioned", roles: ALL },
+    content: "# Use SQLite\n\nWe store sessions in SQLite."
+  } as const
+  const UI = {
+    scope: "project",
+    kind: "rule",
+    path: ".specwright/agent-rules/ui.md",
+    title: "How we build UI",
+    inclusion: { include: "always", roles: ["chat", "reviewer"] },
+    content: "Buttons say what they do."
+  } as const
+  const SOLID = {
+    scope: "global",
+    kind: "rule",
+    path: ".specwright/agent-rules/solid.md",
+    title: "SOLID",
+    inclusion: { include: "always", roles: ["implementer"] },
+    content: "Follow SOLID."
+  } as const
+  const BILLING = {
+    scope: "global",
+    kind: "doc",
+    path: "billing.md",
+    title: "Billing domain",
+    inclusion: { include: "mentioned", roles: ["chat"] },
+    content: "Invoices are monthly."
+  } as const
+  const items = [ADR, UI, SOLID, BILLING]
+  const withKnowledge = (attached: readonly Attachment[] = []) => {
+    const agent = fakeChatAgent()
+    let ids = 0
+    const chat = createChat({
+      agent,
+      state,
+      scratch: join(dir, "scratch"),
+      now: () => at,
+      newId: () => `s-${++ids}`,
+      knowledge: async () => items,
+      attach: async () => [...attached]
+    })
+    return { agent, chat }
+  }
+
+  it("appends the chat role's Always items to a project session's system prompt, and not an implementer-only one", async () => {
+    const { agent, chat } = withKnowledge()
+    const session = chat.create({ project: "/repos/app" })
+
+    await chat.send(session.id, "Hello")
+
+    const prompt = agent.last().options.appendSystemPrompt ?? ""
+    expect(prompt).toContain("How we build UI")
+    expect(prompt).toContain(".specwright/agent-rules/ui.md")
+    expect(prompt).toContain("Buttons say what they do.")
+    expect(prompt).not.toContain("Follow SOLID.")
+    expect(agent.last().sent).toEqual(["Hello"])
+  })
+
+  it("gives a take-over session the implementer's Always items as well as chat's", async () => {
+    const { agent, chat } = withKnowledge()
+    chat.startTakeOver({ project: "/repos/app", ticket: 7, label: "Take-over of #7", context: "…", text: "Go on." })
+
+    await vi.waitFor(() => expect(agent.connections).toHaveLength(1))
+
+    const prompt = agent.last().options.appendSystemPrompt ?? ""
+    expect(prompt).toContain("Buttons say what they do.")
+    expect(prompt).toContain("Follow SOLID.")
+    expect(prompt).toContain("~/.specwright/agent-rules/solid.md")
+  })
+
+  it("attaches a mentioned item as an auto chip above the message that names it, also when a chip's content names it", async () => {
+    const terminal = {
+      chip: { kind: "terminal", label: "Output", text: "billing.md failed" },
+      label: "Output",
+      content: "billing.md failed"
+    } as const
+    const { agent, chat } = withKnowledge([terminal])
+    const session = chat.create({ project: "/repos/app" })
+
+    await chat.send(session.id, "Does ADR 0014 still hold?", [terminal.chip])
+
+    expect(state.sessionEvents(session.id).map((e) => e.block)).toEqual([
+      { kind: "attachment", ...terminal },
+      { kind: "attachment", chip: { kind: "adr", path: ADR.path }, label: "Use SQLite", content: ADR.content, auto: true },
+      {
+        kind: "attachment",
+        chip: { kind: "knowledge", scope: "global", path: "billing.md" },
+        label: "Billing domain",
+        content: BILLING.content,
+        auto: true
+      },
+      { kind: "user", text: "Does ADR 0014 still hold?" }
+    ])
+    expect(agent.last().sent[0]).toContain(`<attachment label="Use SQLite">\n${ADR.content}\n</attachment>`)
+  })
+
+  it("adds no auto chip for an item attached by hand", async () => {
+    const hand = { chip: { kind: "adr", path: ADR.path }, label: "0014-use-sqlite.md", content: ADR.content } as const
+    const { chat } = withKnowledge([hand])
+    const session = chat.create({ project: "/repos/app" })
+
+    await chat.send(session.id, "Does ADR 0014 still hold?", [hand.chip])
+
+    expect(state.sessionEvents(session.id).map((e) => e.block)).toEqual([
+      { kind: "attachment", ...hand },
+      { kind: "user", text: "Does ADR 0014 still hold?" }
+    ])
   })
 })

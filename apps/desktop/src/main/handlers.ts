@@ -13,6 +13,7 @@ import {
   type DeviceCodeResult,
   type GitHubClientId,
   type ImageBuilt,
+  type IncludedItem,
   type Inclusion,
   type InclusionTab,
   type InclusionView,
@@ -99,6 +100,8 @@ export interface ProjectEngine {
   skillDocument(scope: SkillScope, path: string): Promise<{ readonly content: string }>
   inclusion(): Promise<InclusionView>
   setInclusion(tab: InclusionTab, scope: LibraryScope, path: string, inclusion: Inclusion): Promise<void>
+  /** Every document and agent rule with its inclusion and content (the engine's `includedItems`), for chat sessions (#77). */
+  includedItems(): Promise<readonly IncludedItem[]>
   projectFile(path: string): Promise<ProjectFile>
   saveItem(number: number, body: string, hash: string): Promise<SaveItemResult>
   markReady(ticket: number): Promise<void>

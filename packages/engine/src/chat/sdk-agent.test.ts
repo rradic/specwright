@@ -85,6 +85,21 @@ describe("sdkChatAgent (#57)", () => {
     connection.close()
   })
 
+  it("appends the chat's system prompt to Claude Code's own (#77)", async () => {
+    const { run, calls } = fakeQuery(() => [sdk({ type: "result", subtype: "success", is_error: false, result: "ok" })])
+    const connection = sdkChatAgent(run).open(
+      { cwd: "/r", permissionMode: "default", settingSources: ["project"], appendSystemPrompt: "Buttons say what they do." },
+      () => {}
+    )
+
+    connection.send("Hi")
+    await settle()
+
+    expect(calls[0]?.options).toMatchObject({
+      systemPrompt: { type: "preset", preset: "claude_code", append: "Buttons say what they do." }
+    })
+  })
+
   it("ends an interrupted turn as interrupted, and a failed one as an error with the SDK's reasons", async () => {
     const { run } = fakeQuery((text) =>
       text === "fail" ? [sdk({ type: "result", subtype: "error_max_turns", is_error: true, errors: ["Reached the turn limit"] })] : []

@@ -407,6 +407,8 @@
   "chat.chips.removeMark": "×",
   "chat.chip.attached": "Attached {label}",
   "chat.chip.mark": "@",
+  "chat.chip.auto": "auto",
+  "chat.chip.attachedAuto": "Attached automatically: {label}",
   "shell.tab.state.working": "Working",
   "shell.tab.state.idle": "Idle",
   "build.noLane": "Open a spec, then Build, to see its lane's run.",

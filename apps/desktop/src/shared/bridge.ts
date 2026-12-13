@@ -16,6 +16,7 @@ import type {
   FinishReason,
   Gate,
   Inclusion,
+  InclusionItem,
   InclusionRole,
   LiveRun,
   OutputBlock,
@@ -352,12 +353,16 @@ export interface SessionRecord {
   readonly takeoverTicket?: number
 }
 
-/** What a context chip points at (the engine's `Chip`): a spec or ticket, an ADR by its path, or the glossary. */
+/**
+ * What a context chip points at (the engine's `Chip`): a spec or ticket, an ADR by its path, the
+ * glossary, terminal output, or a Library item inclusion attached (#77).
+ */
 export type Chip =
   | { readonly kind: "spec"; readonly number: number }
   | { readonly kind: "ticket"; readonly number: number }
   | { readonly kind: "adr"; readonly path: string }
   | { readonly kind: "glossary" }
+  | { readonly kind: "knowledge"; readonly scope: "project" | "global"; readonly path: string }
   | {
       readonly kind: "terminal"
       readonly label: string
@@ -387,7 +392,8 @@ export interface SlashCommand {
 
 /** One block a session shows (the engine's `SessionBlock`). */
 export type SessionBlock =
-  | { readonly kind: "attachment"; readonly chip: Chip; readonly label: string; readonly content: string }
+  /** `auto`: inclusion attached it because the message or its chips mention it (#77). */
+  | { readonly kind: "attachment"; readonly chip: Chip; readonly label: string; readonly content: string; readonly auto?: true }
   | { readonly kind: "user"; readonly text: string }
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "tool-call"; readonly id: string; readonly name: string; readonly input: string }
@@ -587,6 +593,11 @@ export interface InclusionEntry {
   readonly scope: LibraryScope
   readonly path: string
   readonly inclusion: Inclusion
+}
+
+/** A document or agent rule with its inclusion and content (the engine's `IncludedItem`), what chat sessions are given (#77). */
+export interface IncludedItem extends InclusionItem {
+  readonly content: string
 }
 
 /** Every document's and agent rule's inclusion and each role's Always tokens (the engine's `InclusionView`, #75). */

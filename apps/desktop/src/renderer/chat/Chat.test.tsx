@@ -335,6 +335,28 @@ describe("slash commands and chips (#60)", () => {
     expect(screen.getByText(/\*\*Lane\*\*: a branch/)).toBeTruthy()
     expect(screen.getByText("Is lane right?")).toBeTruthy()
   })
+
+  it("marks a chip inclusion attached as auto, beside its label (#77)", async () => {
+    renderChat({
+      ...idle,
+      events: [
+        event(1, { kind: "attachment", chip: { kind: "glossary" }, label: "GLOSSARY.md", content: "**Lane**" }),
+        event(2, {
+          kind: "attachment",
+          chip: { kind: "adr", path: "docs/adr/0014-use-sqlite.md" },
+          label: "Use SQLite",
+          content: "# Use SQLite",
+          auto: true
+        }),
+        event(3, { kind: "user", text: "Does ADR 0014 still hold?" })
+      ]
+    })
+
+    const auto = await screen.findByRole("button", { name: "Attached automatically: Use SQLite" })
+    expect(auto.textContent).toContain("Use SQLite")
+    expect(auto.textContent).toContain("auto")
+    expect(screen.getByRole("button", { name: "Attached GLOSSARY.md" }).textContent).not.toContain("auto")
+  })
 })
 
 describe("artifact cards (#61)", () => {

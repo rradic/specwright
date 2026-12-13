@@ -200,6 +200,9 @@ function scriptedEngine() {
       return { items: [], estimate: {} as Awaited<ReturnType<Engine["inclusion"]>>["estimate"] }
     },
     async setInclusion() {},
+    async includedItems() {
+      return []
+    },
     async trackerTool(name, input) {
       calls.push(["trackerTool", name, input])
       return { text: "#1 Spec: Login (open, 0 tickets)", isError: false }

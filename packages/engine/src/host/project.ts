@@ -97,6 +97,7 @@ function unavailableEngine(error: unknown): Engine {
     skillDocument: fail,
     inclusion: fail,
     setInclusion: fail,
+    includedItems: fail,
     trackerTool: fail,
     publishProposal: fail,
     refresh: fail,

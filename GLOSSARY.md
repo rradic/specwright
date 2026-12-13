@@ -131,7 +131,7 @@ A file, spec or ticket an agent wrote or proposed in a session, shown as a card 
 _Avoid_: attachment, output, document
 
 **Chip**:
-A spec, ticket, ADR or the glossary attached to a chat message from the composer. Its content is read when the message is sent, not when the chip is added, and goes above the message; the transcript shows it as a chip. Terminal output ⌘I attaches (the selection, else the last command's output, else a shell's last 200 lines) is a chip too, but carries the text it took.
+A spec, ticket, ADR or the glossary attached to a chat message from the composer. Its content is read when the message is sent, not when the chip is added, and goes above the message; the transcript shows it as a chip. Terminal output ⌘I attaches (the selection, else the last command's output, else a shell's last 200 lines) is a chip too, but carries the text it took. A When mentioned knowledge document or rule that a message or its chips name is attached by inclusion as an auto chip, marked "auto", unless it is already attached by hand or given Always.
 _Avoid_: context file, mention
 
 **Command block**:

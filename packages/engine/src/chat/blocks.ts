@@ -20,13 +20,15 @@ export type TurnEnd = "done" | "interrupted" | "error"
 /**
  * What a context chip points at (#60): a spec or ticket by number, an ADR by its path in the
  * project, or the glossary; or terminal output ⌘I took (#66), which it carries itself: the
- * selection or a command's output, with the command and its exit status when it has them.
+ * selection or a command's output, with the command and its exit status when it has them; or
+ * a Library doc or agent rule that inclusion attached (#77), by its scope and path as the Library lists it.
  */
 export type Chip =
   | { readonly kind: "spec"; readonly number: number }
   | { readonly kind: "ticket"; readonly number: number }
   | { readonly kind: "adr"; readonly path: string }
   | { readonly kind: "glossary" }
+  | { readonly kind: "knowledge"; readonly scope: "project" | "global"; readonly path: string }
   | {
       readonly kind: "terminal"
       readonly label: string
@@ -38,9 +40,17 @@ export type Chip =
 export type SessionBlock =
   /**
    * A chip's content as read when the message below it was sent; `label` is what its chip shows,
-   * `spec` a ticket chip's spec when it has one (#81).
+   * `spec` a ticket chip's spec when it has one (#81), `auto` when inclusion attached it because the
+   * message or its chips mention it (#77), not the human.
    */
-  | { readonly kind: "attachment"; readonly chip: Chip; readonly label: string; readonly content: string; readonly spec?: number }
+  | {
+      readonly kind: "attachment"
+      readonly chip: Chip
+      readonly label: string
+      readonly content: string
+      readonly spec?: number
+      readonly auto?: true
+    }
   /** What the user sent. */
   | { readonly kind: "user"; readonly text: string }
   /** What the agent said. */

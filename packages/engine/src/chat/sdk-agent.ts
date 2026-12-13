@@ -22,6 +22,8 @@
  * zodShape, handler)`, whose handler answers an MCP `CallToolResult` (`content` of `text` parts,
  * `isError`), passed in the top-level `mcpServers`; and `allowedTools`, which lets tools run without
  * `canUseTool`.
+ * For knowledge (#77): `systemPrompt: { type: "preset", preset: "claude_code", append }`, which keeps
+ * Claude Code's own prompt and adds `append` after it; recorded on the session's first request.
  */
 
 import { cp, mkdir, readdir, rm, stat } from "node:fs/promises"
@@ -250,6 +252,9 @@ export function sdkChatAgent(
           settingSources: [...options.settingSources],
           ...(options.model === undefined ? {} : { model: options.model }),
           ...(options.resume === undefined ? {} : { resume: options.resume }),
+          ...(options.appendSystemPrompt === undefined
+            ? {}
+            : { systemPrompt: { type: "preset", preset: "claude_code", append: options.appendSystemPrompt } }),
           ...(options.tools === undefined ? {} : { hooks: toolHooks(options.tools) }),
           ...(options.approve === undefined ? {} : { canUseTool: canUseTool(options.approve) }),
           ...(options.inProcessTools === undefined ? {} : inProcess(options.inProcessTools))
