@@ -1,5 +1,12 @@
 import { type CSSProperties, type ReactNode, useState } from "react"
-import type { RecentProject, SessionFacetChoice, SessionHistory, SessionScope, SessionSummary } from "../../shared/bridge"
+import {
+  CLAUDE_CODE_AGENT,
+  type RecentProject,
+  type SessionFacetChoice,
+  type SessionHistory,
+  type SessionScope,
+  type SessionSummary
+} from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 import { primaryButton } from "../chat/Chat"
 import { useNewSession } from "../chat/newSession"
@@ -26,7 +33,7 @@ const nameOf = (path: string, recents: readonly RecentProject[] | undefined) =>
   recents?.find((r) => r.path === path)?.name ?? path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
 
 /** An agent's name; an agent this build does not know shows its id. */
-const agentName = (agent: string) => (agent === "claude-code" ? t("sessions.agent.claude-code") : agent)
+const agentName = (agent: string) => (agent === CLAUDE_CODE_AGENT ? t("sessions.agent.claude-code") : agent)
 
 const facetName = (label: string, count: number) =>
   count === 1 ? t("sessions.facet.option.one", { label }) : t("sessions.facet.option", { label, count })

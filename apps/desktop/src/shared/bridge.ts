@@ -574,6 +574,9 @@ export interface SessionListItem {
   readonly status: SessionStatus
 }
 
+/** The id of the Claude Code agent, as the engine records it on a session (`CLAUDE_CODE`). */
+export const CLAUDE_CODE_AGENT = "claude-code"
+
 /** The Sessions screen's filters (the engine's `SessionScope`, #81): All projects, This project, No project, Skills. */
 export type SessionScope = "all" | "project" | "none" | "skills"
 

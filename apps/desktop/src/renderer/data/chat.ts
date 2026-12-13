@@ -44,7 +44,13 @@ export function useChatSessions(project: string | null) {
 export function useSessionHistory(query: SessionHistoryQuery) {
   const bridge = useBridge()
   // The list and facets stay while another filter's are read, so a facet clicked does not vanish.
-  return useQuery({ queryKey: sessionHistoryKey(query), queryFn: () => bridge.sessionHistory(query), placeholderData: keepPreviousData })
+  return useQuery({
+    queryKey: sessionHistoryKey(query),
+    queryFn: () => bridge.sessionHistory(query),
+    placeholderData: keepPreviousData,
+    // Another project's updates go to its own window only, so a list across projects is read again now and then.
+    refetchInterval: query.scope === "project" ? false : 5000
+  })
 }
 
 /** A session's stored blocks and status; the chat's pushed updates are patched in by `applyChatUpdate`. */
@@ -84,7 +90,8 @@ export function applyChatUpdate(client: QueryClient, project: string | null, upd
       }
     })
   }
-  if (update.kind === "session" || update.kind === "moved") void client.invalidateQueries({ queryKey: sessionHistoryKey() })
+  // A block adds refs and a new last line; a session or move changes the title or project.
+  if (update.kind !== "status") void client.invalidateQueries({ queryKey: sessionHistoryKey() })
   // A session without a project is told to every window; only this project's join its list.
   if (update.kind === "event" || (update.kind === "session" && update.session.project !== project)) return
   client.setQueryData<readonly SessionListItem[]>(chatSessionsKey(project), (list) => {
