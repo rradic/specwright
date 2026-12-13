@@ -184,6 +184,14 @@ function stubChat(): ChatSessions & { sent: string[] } {
       sessions.set(id, session)
       return session
     },
+    approve: async (session, id, answer) => {
+      sent.push(`${session} ${id} ${answer}`)
+    },
+    setMode: async (id, permissionMode) => {
+      const session = { ...(sessions.get(id) as SessionRecord), permissionMode }
+      sessions.set(id, session)
+      return session
+    },
     artifact: async (_session, id) => ({ id, path: "/repos/app/a.ts", before: "one\n", after: "two\n" }),
     accept: async () => {},
     discard: async () => {},
@@ -257,6 +265,8 @@ describe("the typed bridge", () => {
       "specwright:chipChoices",
       "specwright:chatInterrupt",
       "specwright:chatRename",
+      "specwright:chatApprove",
+      "specwright:chatSetMode",
       "specwright:chatArtifact",
       "specwright:chatAccept",
       "specwright:chatDiscard",
@@ -400,6 +410,17 @@ describe("the typed bridge", () => {
     expect(chat.sent).toEqual(['[{"kind":"glossary"}] Read this'])
     expect(await bridge.chatCommands(session.id)).toEqual([{ name: "to-spec", description: "Write a spec", source: "user" }])
     expect(await bridge.chipChoices("/repos/app")).toEqual({ specs: [], adrs: ["docs/adr/0001.md"] })
+  })
+
+  it("answers a session's approval card and changes its permission mode through the chat (#58)", async () => {
+    const chat = stubChat()
+    const { bridge } = wire(createHandlers(deps({ chat })))
+    const session = await bridge.chatCreate({ project: "/repos/app" })
+
+    await bridge.chatApprove({ session: session.id, id: "t1", answer: "session" })
+
+    expect(chat.sent).toEqual([`${session.id} t1 session`])
+    expect(await bridge.chatSetMode({ session: session.id, mode: "plan" })).toMatchObject({ permissionMode: "plan" })
   })
 
   it("reads and saves a project's tabs in app state, under that project (#47)", async () => {

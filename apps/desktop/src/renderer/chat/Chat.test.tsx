@@ -347,3 +347,98 @@ describe("artifact cards (#61)", () => {
     expect(await within(panel).findByRole("heading", { name: "Notes" })).toBeTruthy()
   })
 })
+
+describe("approval cards and the permission mode (#58)", () => {
+  it("shows a waiting request with the full command and Allow once / Allow for this session / Deny, each answering it", async () => {
+    const answered: unknown[] = []
+    renderChat(
+      {
+        session,
+        status: { working: true, queued: [] },
+        events: [
+          event(1, { kind: "user", text: "Run the tests" }),
+          event(2, { kind: "approval-request", id: "t1", name: "Bash", input: '{"command":"pnpm test --run","description":"Run tests"}' })
+        ]
+      },
+      {
+        chatApprove: async (payload) => {
+          answered.push(payload)
+          return undefined
+        }
+      }
+    )
+
+    const card = await screen.findByRole("article", { name: "Bash asks to run, waiting for you" })
+    expect(within(card).getByText("pnpm test --run")).toBeTruthy()
+    fireEvent.click(within(card).getByRole("button", { name: "Allow once" }))
+    await waitFor(() => expect(answered).toEqual([{ session: "s-1", id: "t1", answer: "once" }]))
+  })
+
+  it.each([
+    ["Allow for this session", "session"],
+    ["Deny", "deny"]
+  ])("answers %s", async (button, answer) => {
+    const answered: unknown[] = []
+    renderChat(
+      {
+        session,
+        status: { working: true, queued: [] },
+        events: [event(1, { kind: "approval-request", id: "t1", name: "Bash", input: '{"command":"make"}' })]
+      },
+      {
+        chatApprove: async (payload) => {
+          answered.push(payload)
+          return undefined
+        }
+      }
+    )
+    fireEvent.click(await screen.findByRole("button", { name: button }))
+    await waitFor(() => expect(answered).toEqual([{ session: "s-1", id: "t1", answer }]))
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull()
+  })
+
+  it("shows an edit's diff, and an answered request with its answer and no buttons", async () => {
+    renderChat({
+      session,
+      status: { working: false, queued: [] },
+      events: [
+        event(1, {
+          kind: "approval-request",
+          id: "t1",
+          name: "Edit",
+          input: JSON.stringify({ file_path: "/work/shop/src/a.ts", old_string: "const a = 1", new_string: "const a = 2" })
+        }),
+        event(2, { kind: "approval", id: "t1", answer: "session" }),
+        event(3, { kind: "approval-request", id: "t2", name: "Bash", input: '{"command":"git push"}' }),
+        event(4, { kind: "approval", id: "t2", answer: "deny" })
+      ]
+    })
+
+    const edit = await screen.findByRole("article", { name: "Edit asks to run, allowed for this session" })
+    expect(within(edit).getByText("src/a.ts")).toBeTruthy()
+    expect(within(edit).getByText("const a = 1")).toBeTruthy()
+    expect(within(edit).getByText("const a = 2")).toBeTruthy()
+    expect(screen.getByRole("article", { name: "Bash asks to run, denied" })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull()
+  })
+
+  it("offers the three permission modes beside the composer, the session's chosen, and stores a change", async () => {
+    const set: unknown[] = []
+    renderChat(
+      { session: { ...session, permissionMode: "acceptEdits" }, status: { working: false, queued: [] }, events: [] },
+      {
+        chatSetMode: async (payload) => {
+          set.push(payload)
+          return { ...session, permissionMode: payload.mode }
+        }
+      }
+    )
+
+    const picker = (await screen.findByRole("combobox", { name: "Permission mode" })) as HTMLSelectElement
+    expect([...picker.options].map((o) => o.text)).toEqual(["Default", "Accept edits", "Plan"])
+    expect(picker.value).toBe("acceptEdits")
+    fireEvent.change(picker, { target: { value: "plan" } })
+    await waitFor(() => expect(set).toEqual([{ session: "s-1", mode: "plan" }]))
+    expect(picker.value).toBe("plan")
+  })
+})

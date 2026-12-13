@@ -13,15 +13,26 @@
  * with `errors`). For file artifacts (#61): `hooks` with `PreToolUse` and `PostToolUse` matchers
  * (a `matcher` of tool names joined by `|`), whose callbacks get `tool_name`, `tool_input` and
  * `tool_use_id`, are awaited before the tool runs (Pre) or after it succeeded (Post), and answer
- * `{ continue: true }` to go on.
+ * `{ continue: true }` to go on. For approvals (#58): `canUseTool(toolName, input, { signal,
+ * toolUseID })` answered with a `PermissionResult`, `{ behavior: "allow" }` (no `updatedInput`
+ * runs the input as asked) or `{ behavior: "deny", message }`; and `Query.setPermissionMode(mode)`.
  */
-import { type HookCallbackMatcher, type Options, query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
-import type { AgentEvent, ChatAgent, ToolHooks } from "./agent.js"
+import {
+  type CanUseTool,
+  type HookCallbackMatcher,
+  type Options,
+  query,
+  type SDKMessage,
+  type SDKUserMessage
+} from "@anthropic-ai/claude-agent-sdk"
+import type { AgentEvent, AgentOptions, ChatAgent, ToolHooks } from "./agent.js"
+import type { PermissionMode } from "./blocks.js"
 import { FILE_TOOLS } from "./chat.js"
 
 /** What `sdkChatAgent` needs of the SDK's `query`; a test hands in its own. */
 export type QueryFn = (params: { prompt: AsyncIterable<SDKUserMessage>; options?: Options }) => AsyncIterable<SDKMessage> & {
   interrupt(): Promise<unknown>
+  setPermissionMode(mode: PermissionMode): Promise<unknown>
   close(): void
 }
 
@@ -107,6 +118,14 @@ function toolHooks(tools: ToolHooks): Options["hooks"] {
   return { PreToolUse: matcher(tools.before), PostToolUse: matcher(tools.after) }
 }
 
+/** The SDK's `canUseTool` over the chat's `approve`: the tool runs as asked, or is denied. */
+function canUseTool(approve: NonNullable<AgentOptions["approve"]>): CanUseTool {
+  return async (name, input, { signal, toolUseID }) =>
+    (await approve({ id: toolUseID, name, input }, signal)) === "allow"
+      ? { behavior: "allow" }
+      : { behavior: "deny", message: "The user denied this tool use." }
+}
+
 /** A prompt stream the chat pushes messages into, ending when the session closes. */
 function promptStream() {
   const pending: SDKUserMessage[] = []
@@ -151,7 +170,8 @@ export function sdkChatAgent(run: QueryFn = query): ChatAgent {
           settingSources: [...options.settingSources],
           ...(options.model === undefined ? {} : { model: options.model }),
           ...(options.resume === undefined ? {} : { resume: options.resume }),
-          ...(options.tools === undefined ? {} : { hooks: toolHooks(options.tools) })
+          ...(options.tools === undefined ? {} : { hooks: toolHooks(options.tools) }),
+          ...(options.approve === undefined ? {} : { canUseTool: canUseTool(options.approve) })
         }
       })
       let interrupted = false
@@ -187,6 +207,9 @@ export function sdkChatAgent(run: QueryFn = query): ChatAgent {
             interrupted = false
             throw e
           }
+        },
+        setMode: async (mode) => {
+          await q.setPermissionMode(mode)
         },
         close: () => {
           closed = true

@@ -307,6 +307,9 @@ export interface AgentAvailability {
 /** How often the agent asks before a tool runs, per session (the engine's `PermissionMode`). */
 export type PermissionMode = "default" | "acceptEdits" | "plan"
 
+/** The human's answer to an approval card (the engine's `ApprovalAnswer`). */
+export type ApprovalAnswer = "once" | "session" | "deny"
+
 /** A chat session as stored (the engine's `SessionRecord`). */
 export interface SessionRecord {
   readonly id: string
@@ -355,6 +358,8 @@ export type SessionBlock =
   | { readonly kind: "tool-result"; readonly id: string; readonly output: string; readonly isError: boolean }
   | { readonly kind: "artifact"; readonly id: string; readonly path: string; readonly before: string | null }
   | { readonly kind: "artifact-decision"; readonly id: string; readonly decision: ArtifactDecision }
+  | { readonly kind: "approval-request"; readonly id: string; readonly name: string; readonly input: string }
+  | { readonly kind: "approval"; readonly id: string; readonly answer: ApprovalAnswer | "cancelled" }
   | { readonly kind: "turn-end"; readonly reason: "done" | "interrupted" | "error"; readonly message?: string }
 
 /** What the human made of an artifact card (the engine's `ArtifactDecision`). */
@@ -569,6 +574,10 @@ export const channels = {
   /** Stops the session's turn. */
   chatInterrupt: channel<string, undefined>(),
   chatRename: channel<{ readonly session: string; readonly title: string }, SessionRecord>(),
+  /** Answers the session's approval card for a tool call (#58). */
+  chatApprove: channel<{ readonly session: string; readonly id: string; readonly answer: ApprovalAnswer }, undefined>(),
+  /** Stores the session's permission mode and sets it on its live agent (#58). */
+  chatSetMode: channel<{ readonly session: string; readonly mode: PermissionMode }, SessionRecord>(),
   /** An artifact card's file now, against the snapshot taken before the turn's first edit of it. */
   chatArtifact: channel<ArtifactRequest, ArtifactView>(),
   /** Keeps an artifact card's file as it is; nothing changes on disk. */

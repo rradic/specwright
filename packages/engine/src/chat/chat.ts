@@ -10,7 +10,7 @@ import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import type { AppState, SessionRecord } from "../app-state/app-state.js"
 import type { AgentConnection, AgentEvent, ChatAgent, ToolUse } from "./agent.js"
-import type { ArtifactDecision, Chip, PermissionMode, SessionBlock, SessionEvent } from "./blocks.js"
+import type { ApprovalAnswer, ArtifactDecision, Chip, PermissionMode, SessionBlock, SessionEvent } from "./blocks.js"
 import { type Attachment, type SlashCommand, slashCommands } from "./context.js"
 
 /** Where sessions without a project run, one folder each. */
@@ -38,6 +38,18 @@ export interface ArtifactView {
   readonly before: string | null
   readonly after: string | null
   readonly decision?: ArtifactDecision
+}
+
+/** The permission modes a session may use; there is no bypass mode (spec #50). */
+export const PERMISSION_MODES: readonly PermissionMode[] = ["default", "acceptEdits", "plan"]
+
+/**
+ * What "Allow for this session" covers (#58): a Bash call's exact command, or any call of another
+ * tool. A call whose rule was allowed for the session is not asked again in it.
+ */
+export function sessionRule(name: string, input: unknown): string {
+  const command = (input as { command?: unknown } | null)?.command
+  return name === "Bash" && typeof command === "string" ? `Bash(${command})` : name
 }
 
 export type ChatUpdate =
@@ -71,6 +83,13 @@ export interface Chat {
   /** Stops the session's turn, if one is on. */
   interrupt(session: string): Promise<void>
   rename(session: string, title: string): SessionRecord
+  /**
+   * Answers the session's open approval card for the tool call `id` (#58); the answer reaches the
+   * agent and is stored as a block. Fails when no such card waits.
+   */
+  approve(session: string, id: string, answer: ApprovalAnswer): Promise<void>
+  /** Stores the session's permission mode and sets it on its live agent, if any. */
+  setMode(session: string, mode: PermissionMode): Promise<SessionRecord>
   /** An artifact card's file now, against its snapshot (#61); fails for an unknown card. */
   artifact(session: string, id: string): Promise<ArtifactView>
   /** Keeps the card's file as it is: nothing changes on disk. Fails once the card is decided. */
@@ -111,6 +130,8 @@ interface Live {
   cards: Map<string, string>
   /** Files snapshotted before an edit whose card is not made yet, by absolute path. */
   snapshots: Map<string, string | null>
+  /** The approval cards waiting for the human, by tool call id: each answers the agent. */
+  pending: Map<string, (answer: "allow" | "deny") => void>
 }
 
 const readOrNull = async (path: string): Promise<string | null> => {
@@ -157,7 +178,7 @@ export function createChat({
   const liveOf = (id: string): Live => {
     let l = live.get(id)
     if (l === undefined) {
-      l = { working: false, queued: [], cards: new Map(), snapshots: new Map() }
+      l = { working: false, queued: [], cards: new Map(), snapshots: new Map(), pending: new Map() }
       live.set(id, l)
     }
     return l
@@ -181,6 +202,37 @@ export function createChat({
     return session
   }
 
+  /** The rules allowed for the session so far, read from its stored blocks so they outlive a restart. */
+  const allowedRules = (id: string): Set<string> => {
+    const requests = new Map<string, SessionBlock & { kind: "approval-request" }>()
+    const rules = new Set<string>()
+    for (const { block } of state.sessionEvents(id)) {
+      if (block.kind === "approval-request") requests.set(block.id, block)
+      else if (block.kind === "approval" && block.answer === "session") {
+        const request = requests.get(block.id)
+        if (request !== undefined) rules.add(sessionRule(request.name, JSON.parse(request.input)))
+      }
+    }
+    return rules
+  }
+  /** Closes an open card with `answer` and tells the agent. */
+  const answer = (id: string, l: Live, call: string, given: ApprovalAnswer | "cancelled") => {
+    const resolve = l.pending.get(call)
+    if (resolve === undefined) return false
+    l.pending.delete(call)
+    append(id, { kind: "approval", id: call, answer: given })
+    resolve(given === "once" || given === "session" ? "allow" : "deny")
+    return true
+  }
+  const ask = (id: string, l: Live, call: ToolUse, signal: AbortSignal): Promise<"allow" | "deny"> => {
+    if (allowedRules(id).has(sessionRule(call.name, call.input))) return Promise.resolve("allow")
+    append(id, { kind: "approval-request", id: call.id, name: call.name, input: JSON.stringify(call.input ?? {}) })
+    return new Promise((resolve) => {
+      l.pending.set(call.id, resolve)
+      signal.addEventListener("abort", () => answer(id, l, call.id, "cancelled"), { once: true })
+    })
+  }
+
   const connect = (session: SessionRecord, l: Live): AgentConnection => {
     if (l.connection) return l.connection
     let cwd = session.project
@@ -195,6 +247,7 @@ export function createChat({
         settingSources: session.project === null ? ["user"] : ["project", "user"],
         ...(session.model === undefined ? {} : { model: session.model }),
         ...(session.sdkSessionId === undefined ? {} : { resume: session.sdkSessionId }),
+        approve: (call, signal) => ask(session.id, l, call, signal),
         tools: {
           before: async (call) => {
             const path = fileOf(call, cwd)
@@ -260,6 +313,7 @@ export function createChat({
           l.connection?.close()
           delete l.connection
         }
+        for (const call of [...l.pending.keys()]) answer(id, l, call, "cancelled")
         l.working = false
         l.cards.clear()
         l.snapshots.clear()
@@ -347,6 +401,17 @@ export function createChat({
       if (l?.working && l.connection) await l.connection.interrupt()
     },
     rename: (id, title) => update(id, { title: title.trim() }),
+    approve: async (id, call, given) => {
+      const l = live.get(id)
+      if (l === undefined || !answer(id, l, call, given)) throw new Error(`No approval waits for the tool call ${call}.`)
+    },
+    setMode: async (id, mode) => {
+      if (!PERMISSION_MODES.includes(mode)) throw new Error(`Unknown permission mode ${String(mode)}`)
+      record(id)
+      const session = update(id, { permissionMode: mode })
+      await live.get(id)?.connection?.setMode(mode)
+      return session
+    },
     artifact: async (id, artifact) => {
       const { block, decision } = card(id, artifact)
       const view = { id: block.id, path: block.path, before: block.before, after: await readOrNull(block.path) }

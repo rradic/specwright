@@ -4,6 +4,9 @@
  */
 import type { PermissionMode, SessionBlock, TurnEnd } from "./blocks.js"
 
+/** The blocks only the chat writes: the agent's events never carry them. */
+type ChatBlock = "user" | "attachment" | "turn-end" | "artifact" | "artifact-decision" | "approval-request" | "approval"
+
 /** Where the agent reads its skills, commands and rules: the project's `.claude` and the user's `~/.claude`. */
 export type SettingSource = "project" | "user"
 
@@ -17,6 +20,11 @@ export interface AgentOptions {
   readonly settingSources: readonly SettingSource[]
   /** Called around each tool the agent runs (#61): the chat snapshots a file before its first edit in a turn. */
   readonly tools?: ToolHooks
+  /**
+   * Asked before a tool the permission mode does not let run by itself (#58, the SDK's
+   * `canUseTool`); the tool waits for the answer. `signal` aborts when the agent no longer waits.
+   */
+  readonly approve?: (call: ToolUse, signal: AbortSignal) => Promise<"allow" | "deny">
 }
 
 /** A tool the agent is about to run, or ran: `id` is its tool use id, `input` as the agent gave it. */
@@ -38,7 +46,7 @@ export type AgentEvent =
   | { readonly kind: "session"; readonly id: string }
   | {
       readonly kind: "block"
-      readonly block: Exclude<SessionBlock, { kind: "user" | "attachment" | "turn-end" | "artifact" | "artifact-decision" }>
+      readonly block: Exclude<SessionBlock, { kind: ChatBlock }>
     }
   | { readonly kind: "turn-end"; readonly reason: TurnEnd; readonly message?: string }
 
@@ -48,6 +56,8 @@ export interface AgentConnection {
   send(text: string): void
   /** Stops the turn; the agent then ends it with `interrupted`. */
   interrupt(): Promise<void>
+  /** Changes the permission mode of the live agent (#58), from its next tool on. */
+  setMode(mode: PermissionMode): Promise<void>
   close(): void
 }
 

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { type AppState, openAppState } from "../app-state/app-state.js"
-import { fakeChatAgent } from "./agent.fake.js"
+import { type FakeConnection, fakeChatAgent } from "./agent.fake.js"
 import { type ChatUpdate, createChat } from "./chat.js"
 
 let dir: string
@@ -306,5 +306,124 @@ describe("file artifacts (#61)", () => {
 
     expect(await readFile(join(root, "b.md"), "utf8")).toBe("# Mine\n")
     await expect(chat.saveFile(session.id, "nope", "x")).rejects.toThrow(/No artifact/)
+  })
+})
+
+describe("approvals and the permission mode (#58)", () => {
+  const settle = () => new Promise((r) => setTimeout(r, 0))
+  /** The agent's side of `canUseTool`: what the chat answers for a call. */
+  const ask = (connection: FakeConnection) => {
+    const approve = connection.options.approve
+    if (approve === undefined) throw new Error("The chat gave the agent no approve")
+    return (id: string, name: string, input: Record<string, unknown>) => approve({ id, name, input }, new AbortController().signal)
+  }
+
+  it("shows each request as a block and gives the agent the human's answer, stored as a block", async () => {
+    const { agent, chat } = setUp()
+    const session = chat.create({ project: "/repos/app" })
+    chat.send(session.id, "Run the tests")
+    const canUseTool = ask(agent.last())
+
+    const once = canUseTool("t1", "Bash", { command: "pnpm test" })
+    await settle()
+    await chat.approve(session.id, "t1", "once")
+    expect(await once).toBe("allow")
+
+    const denied = canUseTool("t2", "Bash", { command: "rm -rf dist" })
+    await settle()
+    await chat.approve(session.id, "t2", "deny")
+    expect(await denied).toBe("deny")
+
+    // "Once" asks again next time.
+    const again = canUseTool("t3", "Bash", { command: "pnpm test" })
+    await settle()
+    await chat.approve(session.id, "t3", "once")
+    expect(await again).toBe("allow")
+
+    expect(state.sessionEvents(session.id).map((e) => e.block)).toEqual([
+      { kind: "user", text: "Run the tests" },
+      { kind: "approval-request", id: "t1", name: "Bash", input: '{"command":"pnpm test"}' },
+      { kind: "approval", id: "t1", answer: "once" },
+      { kind: "approval-request", id: "t2", name: "Bash", input: '{"command":"rm -rf dist"}' },
+      { kind: "approval", id: "t2", answer: "deny" },
+      { kind: "approval-request", id: "t3", name: "Bash", input: '{"command":"pnpm test"}' },
+      { kind: "approval", id: "t3", answer: "once" }
+    ])
+    await expect(chat.approve(session.id, "t3", "once")).rejects.toThrow()
+  })
+
+  it("does not ask again in the session for what was allowed for the session, even after a restart, nor in another session", async () => {
+    const { agent, chat } = setUp()
+    const session = chat.create({ project: "/repos/app" })
+    chat.send(session.id, "Fix it")
+    const canUseTool = ask(agent.last())
+
+    const first = canUseTool("t1", "Edit", { file_path: "a.ts", old_string: "a", new_string: "b" })
+    await settle()
+    await chat.approve(session.id, "t1", "session")
+    expect(await first).toBe("allow")
+    expect(await canUseTool("t2", "Edit", { file_path: "b.ts", old_string: "x", new_string: "y" })).toBe("allow")
+
+    // A Bash command allowed for the session is that command, not every command.
+    const bash = canUseTool("t3", "Bash", { command: "pnpm test" })
+    await settle()
+    await chat.approve(session.id, "t3", "session")
+    await bash
+    expect(await canUseTool("t4", "Bash", { command: "pnpm test" })).toBe("allow")
+    const other = canUseTool("t5", "Bash", { command: "git push" })
+    await settle()
+    expect(state.sessionEvents(session.id).at(-1)?.block).toEqual({
+      kind: "approval-request",
+      id: "t5",
+      name: "Bash",
+      input: '{"command":"git push"}'
+    })
+    await chat.approve(session.id, "t5", "deny")
+    await other
+    agent.last().emit({ kind: "turn-end", reason: "done" })
+    chat.close()
+
+    const restarted = createChat({ agent, state, scratch: join(dir, "scratch"), now: () => at, newId: () => "s-9" })
+    restarted.send(session.id, "Go on")
+    expect(await ask(agent.last())("t6", "Edit", { file_path: "c.ts", old_string: "1", new_string: "2" })).toBe("allow")
+
+    const elsewhere = restarted.create({ project: "/repos/app" })
+    restarted.send(elsewhere.id, "Edit c")
+    const asked = ask(agent.last())("t7", "Edit", { file_path: "c.ts", old_string: "1", new_string: "2" })
+    await settle()
+    expect(state.sessionEvents(elsewhere.id).at(-1)?.block.kind).toBe("approval-request")
+    await restarted.approve(elsewhere.id, "t7", "deny")
+    expect(await asked).toBe("deny")
+  })
+
+  it("denies a request still open when the turn ends, marking it cancelled", async () => {
+    const { agent, chat } = setUp()
+    const session = chat.create({ project: "/repos/app" })
+    chat.send(session.id, "Run it")
+    const pending = ask(agent.last())("t1", "Bash", { command: "make" })
+    await settle()
+    await chat.interrupt(session.id)
+    expect(await pending).toBe("deny")
+    expect(state.sessionEvents(session.id).map((e) => e.block)).toContainEqual({ kind: "approval", id: "t1", answer: "cancelled" })
+  })
+
+  it("stores the mode chosen for a session, changes it on the live agent and passes it on resume", async () => {
+    const { agent, chat } = setUp()
+    const session = chat.create({ project: "/repos/app", permissionMode: "plan" })
+    expect(state.session(session.id)?.permissionMode).toBe("plan")
+
+    chat.send(session.id, "Plan it")
+    const connection = agent.last()
+    expect(connection.options.permissionMode).toBe("plan")
+    connection.emit({ kind: "session", id: "sdk-1" })
+    connection.emit({ kind: "turn-end", reason: "done" })
+
+    expect((await chat.setMode(session.id, "acceptEdits")).permissionMode).toBe("acceptEdits")
+    expect(connection.modes).toEqual(["acceptEdits"])
+    chat.close()
+
+    const restarted = createChat({ agent, state, scratch: join(dir, "scratch"), now: () => at })
+    restarted.send(session.id, "Build it")
+    expect(agent.last().options).toMatchObject({ permissionMode: "acceptEdits", resume: "sdk-1" })
   })
 })

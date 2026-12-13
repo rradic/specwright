@@ -1,10 +1,13 @@
 /** A `ChatAgent` a test drives by hand: it records what each connection was opened with and sent, and the test plays the agent's side. */
 import type { AgentEvent, AgentOptions, ChatAgent } from "./agent.js"
+import type { PermissionMode } from "./blocks.js"
 
 export interface FakeConnection {
   readonly options: AgentOptions
   /** Every message the chat sent, in order. */
   readonly sent: string[]
+  /** Every permission mode the chat set on the live connection, in order. */
+  readonly modes: PermissionMode[]
   /** Plays an event from the agent. */
   emit(event: AgentEvent): void
   readonly interrupted: boolean
@@ -31,6 +34,7 @@ export function fakeChatAgent(): FakeChatAgent {
       const connection: FakeConnection = {
         options,
         sent: [],
+        modes: [],
         emit: onEvent,
         get interrupted() {
           return state.interrupted
@@ -48,6 +52,9 @@ export function fakeChatAgent(): FakeChatAgent {
         interrupt: async () => {
           state.interrupted = true
           onEvent({ kind: "turn-end", reason: "interrupted" })
+        },
+        setMode: async (mode) => {
+          connection.modes.push(mode)
         },
         close: () => {
           state.closed = true

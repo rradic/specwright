@@ -1,6 +1,7 @@
 import { isPullRequestUrl } from "@specwright/core"
 import {
   type AgentAvailability,
+  type ApprovalAnswer,
   type ArtifactView,
   type BridgeHandlers,
   type ChatUpdate,
@@ -16,6 +17,7 @@ import {
   type LiveRun,
   type OnboardingAnswers,
   type OnboardingView,
+  type PermissionMode,
   type Prerequisite,
   type ProjectOverview,
   type ProjectSummary,
@@ -79,6 +81,8 @@ export interface ChatSessions {
   commands(session: string): Promise<readonly SlashCommand[]>
   interrupt(session: string): Promise<void>
   rename(session: string, title: string): SessionRecord
+  approve(session: string, id: string, answer: ApprovalAnswer): Promise<void>
+  setMode(session: string, mode: PermissionMode): Promise<SessionRecord>
   artifact(session: string, id: string): Promise<ArtifactView>
   accept(session: string, id: string): Promise<void>
   discard(session: string, id: string): Promise<void>
@@ -350,6 +354,11 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     chatCommands: (session) => deps.chat.commands(session),
     chipChoices: (project) => deps.engines.get(project).chipChoices(),
     chatRename: ({ session, title }) => deps.chat.rename(session, title),
+    chatApprove: async ({ session, id, answer }) => {
+      await deps.chat.approve(session, id, answer)
+      return undefined
+    },
+    chatSetMode: ({ session, mode }) => deps.chat.setMode(session, mode),
     chatArtifact: ({ session, id }) => deps.chat.artifact(session, id),
     chatAccept: async ({ session, id }) => {
       await deps.chat.accept(session, id)
