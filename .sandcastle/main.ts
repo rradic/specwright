@@ -579,7 +579,9 @@ async function agentRun(b: Runner, opts: sandcastle.SandboxRunOptions & { name: 
 async function agentResume(res: sandcastle.SandboxRunResult, name: string, prompt: string) {
   const resume = res.resume
   if (!resume) throw new Error(`${name}: the session can't be resumed`)
-  const next = await resume(prompt, { name, idleTimeoutSeconds: IDLE_SECONDS, logging: agentLog(name) })
+  // promptArgs: {} — sandcastle 0.12 carries the first run's promptArgs into resume, then rejects
+  // them because the resume prompt is inline.
+  const next = await resume(prompt, { name, promptArgs: {}, idleTimeoutSeconds: IDLE_SECONDS, logging: agentLog(name) })
   noteTranscripts(name, next)
   return next
 }

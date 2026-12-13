@@ -80,6 +80,14 @@ _Avoid_: schedule, batch plan
 One ticket being built inside a round, in its own sandbox and branch `issue-<n>`.
 _Avoid_: job, agent (a worker uses several agents)
 
+**Worker output**:
+What a worker's agents and gates produce while it builds (agent text, tool calls and their results, gate command output), kept as blocks per ticket and role. Shown on the Build screen; never part of the run events.
+_Avoid_: log (the run log is the run events), PTY, transcript
+
+**Take over**:
+A human stopping a worker and continuing its ticket in a chat session on the ticket's branch; the ticket fails as "taken over", and its work reaches the lane only through a later run (Retry), never by a direct merge.
+_Avoid_: hand-off, intervene
+
 **Sandbox image**:
 The container image every sandbox of a project runs: built from the project's `.specwright/Dockerfile`, else the engine's default, and tagged `specwright-<repo-slug>:<hash of the Dockerfile>`, so editing the Dockerfile means building a new image before the next run. While only an earlier Dockerfile's image exists, the image is **stale**: the app says "Dockerfile changed: Rebuild image" and rebuilds only when asked.
 _Avoid_: container (one image runs many containers)
@@ -117,3 +125,7 @@ _Avoid_: conversation, thread, chat (as a noun for the record)
 **Tab**:
 One open context in a project's window: a spec, a run, or onboarding. Its dot shows that context's state by shape and text label, never a chosen colour; the activity bar chooses which screen of it shows, and a project's tabs come back when it reopens.
 _Avoid_: document, editor (for the open context)
+
+**Artifact**:
+A file, spec or ticket an agent wrote or proposed in a session, shown as a card the human accepts or discards. A file is already on disk and discarding restores it; a spec or ticket is only a proposal until accepted, then written to the source.
+_Avoid_: attachment, output, document

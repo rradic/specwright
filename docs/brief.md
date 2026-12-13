@@ -81,7 +81,7 @@ One generic engine (ADR 0001), ported from SchInternal's `.sandcastle/main.ts`, 
 - **Trackers**: `local` and `github`. GitHub is REST only, called directly (no `gh`; SchInternal found GraphQL times out).
 - **Sandbox**: `docker` or `podman` (`@ai-hero/sandcastle` has both). No build without a sandbox.
 - **Roles**: `agents.<role>: { agent, model }` for implementer, reviewer, fixer (and resolver, rechecker, writer when they return). Defaults: Opus everywhere, Sonnet for the fixer. A "second opinion" is a different agent on the reviewer role.
-- **Prompts** ship with the engine; a project's `.specwright/prompts/<role>.md` and `.specwright/rules.md` override per file (ADR 0004).
+- **Prompts** ship with the engine; a project's `.specwright/` overrides per file (`prompts/<role>.md`, `rules.md`, `Dockerfile`; ADR 0004). Run logs go to `.specwright/logs/spec-<n>/<runId>/` (gitignored).
 - **Run and round**: a run plays rounds on one lane until nothing is ready or the cap is hit. At most one run per lane; different lanes run side by side. No round queue: a Build button on a lane with a live run is disabled and says why.
 
 ### Round algorithm
@@ -124,7 +124,7 @@ Specwright never merges a lane itself.
 - **GitHub**: "Open PR on GitHub"; the merge happens there, and the IDE picks it up on its next pull.
 - **Local**: "Merge with agent" (a chat session with the task prepared: `git merge --no-ff` with `pr-body.md` as message, then close the spec) or "Open terminal" with the command pre-filled.
 - Disabled, with the reason, while tickets are open, decisions are open or the lane-end gate is red. Unverified notes only warn.
-- With `pr: none`, the loop writes the PR body to `.sandcastle/logs/spec-<n>/<run>/pr-body.md`.
+- With `pr: none`, the loop writes the PR body to `.specwright/logs/spec-<n>/<runId>/pr-body.md`.
 
 ## 7. Screens
 
@@ -145,12 +145,12 @@ Before asking, scan the repo: git remote, stack, `CLAUDE.md`, `.claude/skills/`,
 
 1. **Source**: local or GitHub; PR `github` or `none`; base branch proposed from `origin/HEAD` (or the current branch without a remote).
 2. **Connect**, each a checkmark and a button:
-   - GitHub (if chosen): OAuth device flow (scopes `repo`, `read:org`), or "Use existing gh login" (shown when `gh` is installed, refused without `repo`); the token goes to the OS keychain via `safeStorage`. Specwright ships one GitHub OAuth App client id, replaceable in Settings → Accounts. A 401 on any GitHub call marks the account "Reconnect needed".
+   - GitHub (if chosen): OAuth device flow, or "Use existing gh login" (shown when `gh` is installed, refused without `repo`); the token goes to the OS keychain via `safeStorage`. Specwright ships one GitHub OAuth App client id (scopes `repo`, `read:org`), replaceable in Settings → Accounts. A 401 on any GitHub call marks the account "Reconnect needed".
    - Claude for builds: runs `claude setup-token` in the built-in terminal and captures the token into the keychain; or paste an API key. Chat uses the host's Claude Code login.
-   - Docker or Podman running; the image built ("Build image", output in the terminal panel); rebuilt, after asking, when `.sandcastle/Dockerfile` changes.
+   - Docker or Podman running; the image built ("Build image", output in the terminal panel); rebuilt, after asking, when the project's `.specwright/Dockerfile` (or the engine's default) changes.
 3. **Knowledge**: where ADRs and the glossary live; offer to create them.
 
-Under "Advanced", with defaults: agents per role, parallel (4), skills and rules, who gives `ready-for-agent` (a human).
+Onboarding is a fixed form in the prototype's layout, not an agent grill (ADR 0006). Under "Skip, use defaults" (changed later in Settings): agents per role, parallel (4), skills and rules, who gives `ready-for-agent` (a human).
 
 ```yaml
 source: github # local | github
@@ -193,14 +193,14 @@ Touches are checked when tickets are written or edited, as warnings, never block
 | Git        | `simple-git` + worktrees                                                                                                                                               |
 | GitHub     | REST, called directly, ETag caching                                                                                                                                    |
 | Secrets    | OS keychain via Electron `safeStorage`                                                                                                                                 |
-| App state  | SQLite through `node:sqlite` in `~/.specwright/app.db`, forward-only migrations (recent projects, windows; later sessions, cache, run index)                           |
+| App state  | SQLite (`node:sqlite`) in `~/.specwright/app.db`, owned by the engine; forward-only migrations (recent projects, windows; later sessions, cache, run index)            |
 | i18n       | per-locale JSON, typed keys                                                                                                                                            |
 
 ## 10. Delivery
 
 - **v0.1**: `core` + reduced `engine` (both trackers, priority, dry-run, events), tested headless.
-- **v0.2**: Electron shell, project picker, onboarding, Graph, Build screen driving the engine.
-- **v0.3**: Chat (Agent SDK), artifacts and diff, terminal, Kanban with lane and PR.
+- **v0.2**: Electron shell, project picker, onboarding.
+- **v0.3**: Build screen driving the engine, Chat (Agent SDK), artifacts and diff, terminal; then Graph and Kanban with lane and PR.
 - **v0.4**: Library, Sessions, command palette, UML; the engine's left-out parts, toward SchInternal parity.
 
 ## 11. Open
@@ -208,3 +208,5 @@ Touches are checked when tickets are written or edited, as warnings, never block
 - Engine parity with SchInternal (resolver, rechecker, writer, hooks) and moving SchInternal onto it.
 - More than one agent per run (Claude builds, Codex reviews): how the worker's terminal shows it.
 - Product name, font and icon licences before a public release.
+- Persistent ETag cache: an `http_cache` table in `app.db`, behind a `cache` port the GitHub tracker accepts, so a restart does not start cold. Not Redis: a desktop app must not need an outside service.
+- Notarization, auto-update and Windows/Linux builds before a public release (v0.2 ships an ad-hoc signed macOS `.dmg`).
