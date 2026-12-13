@@ -14,13 +14,22 @@ export interface ProjectEngines extends ProjectEngineHost {
   get(path: string): ProjectEngine
 }
 
-/** One engine process per open project (spec #35, ticket #38); `spawn` forks the utility process. */
-export function createProjectEngines(spawn: (path: string) => EngineProcess): ProjectEngines {
+/**
+ * One engine process per open project (spec #35, ticket #38); `spawn` forks the utility process and
+ * calls `onExit` if it ends on its own. An engine that exited is reported to its window as the
+ * Overview's reason, and every later call is answered with it until the window closes.
+ */
+export function createProjectEngines(spawn: (path: string, onExit: (code: number) => void) => EngineProcess): ProjectEngines {
   const running = new Map<string, EngineProcess>()
   return {
     start(path, onUpdate) {
       if (running.has(path)) return
-      const started = spawn(path)
+      const started = spawn(path, (code) => {
+        if (running.get(path) !== started) return
+        const reason = `The engine process exited with code ${code}.`
+        running.set(path, { engine: exitedEngine(reason), stop: () => {} })
+        onUpdate({ ok: false, reason })
+      })
       started.engine.subscribeOverview(onUpdate)
       running.set(path, started)
     },
@@ -34,4 +43,9 @@ export function createProjectEngines(spawn: (path: string) => EngineProcess): Pr
       return found.engine
     }
   }
+}
+
+function exitedEngine(reason: string): EngineProcess["engine"] {
+  const fail = () => Promise.reject(new Error(reason))
+  return { overview: fail, refresh: fail, pause: fail, resume: fail, subscribeOverview: () => () => {} }
 }

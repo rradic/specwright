@@ -9,8 +9,10 @@ function fakeSpawn() {
   const spawned: string[] = []
   const stopped: string[] = []
   const listeners = new Map<string, (u: OverviewUpdate) => void>()
-  const spawn = (path: string): EngineProcess => {
+  const exits = new Map<string, (code: number) => void>()
+  const spawn = (path: string, onExit: (code: number) => void): EngineProcess => {
     spawned.push(path)
+    exits.set(path, onExit)
     return {
       engine: {
         overview: async () => overview(path),
@@ -27,7 +29,7 @@ function fakeSpawn() {
       }
     }
   }
-  return { spawn, spawned, stopped, listeners }
+  return { spawn, spawned, stopped, listeners, exits }
 }
 
 describe("project engines (#38)", () => {
@@ -47,5 +49,17 @@ describe("project engines (#38)", () => {
     engines.stop("/a")
     expect(fake.stopped).toEqual(["/a"])
     expect(() => engines.get("/a")).toThrow("/a")
+  })
+
+  it("reports an engine process that exited to its window, and answers later calls with why", async () => {
+    const fake = fakeSpawn()
+    const engines = createProjectEngines(fake.spawn)
+    const got: OverviewUpdate[] = []
+    engines.start("/a", (u) => got.push(u))
+
+    fake.exits.get("/a")?.(1)
+
+    expect(got).toEqual([{ ok: false, reason: "The engine process exited with code 1." }])
+    await expect(engines.get("/a").overview()).rejects.toThrow("The engine process exited with code 1.")
   })
 })

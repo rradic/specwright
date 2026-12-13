@@ -11,7 +11,7 @@ import { createProjectWindows, type WindowEvents, type WindowHandle } from "./wi
 const POLL_INTERVAL_MS = 20_000
 
 /** Forks the project's engine process (`src/engine`) and connects to it over its IPC adapter. */
-function spawnEngine(root: string): EngineProcess {
+function spawnEngine(root: string, onExit: (code: number) => void): EngineProcess {
   const child = utilityProcess.fork(join(import.meta.dirname, "engine.js"), toEngineArgs({ root, pollInterval: POLL_INTERVAL_MS }), {
     serviceName: "Specwright engine"
   })
@@ -25,10 +25,15 @@ function spawnEngine(root: string): EngineProcess {
   }
   const engine = connectEngine(endpoint)
   // A dead process answers nothing: closing rejects every pending call with the reason.
-  child.once("exit", () => engine.close())
+  let stopping = false
+  child.once("exit", (code) => {
+    engine.close()
+    if (!stopping) onExit(code)
+  })
   return {
     engine,
     stop: () => {
+      stopping = true
       engine.close()
       child.kill()
     }
