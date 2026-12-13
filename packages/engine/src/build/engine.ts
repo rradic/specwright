@@ -60,6 +60,16 @@ import { type Proposal, type PublishResult, publishProposal, runTrackerTool, typ
 import { NO_GATES, type ProjectConfig } from "../config.js"
 import { githubPulls, type PullRequests } from "../github/pulls.js"
 import { type KnowledgeDocument, type KnowledgeList, type LibraryScope, listKnowledge, readKnowledge } from "../library/library.js"
+import {
+  listRules,
+  listSkills,
+  type RuleItem,
+  type RuleScope,
+  readRule,
+  readSkill,
+  type SkillItem,
+  type SkillScope
+} from "../library/rules.js"
 import { findLane, lanesOf } from "../local/lane.js"
 import { collectProblems, type Problem, type ProjectFile, readProjectFile } from "../problems/problems.js"
 import { renderPrompt } from "../prompts/render.js"
@@ -199,6 +209,14 @@ export interface Engine {
   knowledge(): Promise<KnowledgeList>
   /** A listed knowledge document with an ADR's status, Cited by and glossary terms (#71); `Invalid` for anything not listed. */
   knowledgeDocument(scope: LibraryScope, path: string): Promise<KnowledgeDocument>
+  /** The Library's rules (#72): what Claude Code always loads, the agent rules and the build prompts. */
+  rules(): Promise<RuleItem[]>
+  /** A listed rule's text, the engine's default for a default build prompt (#72); `Invalid` for anything not listed. */
+  ruleDocument(scope: RuleScope, path: string): Promise<{ content: string }>
+  /** The Library's skills and commands (#72): the project's, the user's and the plugins'. */
+  skills(): Promise<SkillItem[]>
+  /** A listed skill's text (#72); `Invalid` for anything not listed. */
+  skillDocument(scope: SkillScope, path: string): Promise<{ content: string }>
   /** Runs one of the chat agent's tracker tools over the tracker (ADR 0007, #62); a proposal in the answer is not published. */
   trackerTool(name: string, input: unknown): Promise<ToolAnswer>
   /** Publishes a proposal the human accepted through the tracker; an edit against `hash` when given (Overwrite). */
@@ -1301,6 +1319,10 @@ export function createEngine(options: EngineOptions): Engine {
     projectFile: (path) => readProjectFile(root, path),
     knowledge: () => listKnowledge({ root, home, paths: config.paths }),
     knowledgeDocument: (scope, path) => readKnowledge({ root, home, paths: config.paths, tracker }, scope, path),
+    rules: () => listRules({ root, home }),
+    ruleDocument: (scope, path) => readRule({ root, home }, scope, path),
+    skills: () => listSkills({ root, home }),
+    skillDocument: (scope, path) => readSkill({ root, home }, scope, path),
     trackerTool: (name, input) => runTrackerTool(tracker, name, input),
     publishProposal: (proposal, hash) => publishProposal(tracker, proposal, hash),
     subscribeOverview(onUpdate) {

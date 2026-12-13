@@ -144,6 +144,7 @@ export {
 } from "./host/ipc.js"
 export { openProjectEngine, type ProjectHostOptions, serveProject } from "./host/project.js"
 export { loginShellPath } from "./host/shell-path.js"
+export { type AgentLayout, CLAUDE_CODE_LAYOUT } from "./library/layout.js"
 export {
   GLOBAL_KNOWLEDGE,
   type KnowledgeDocument,
@@ -154,6 +155,18 @@ export {
   listKnowledge,
   readKnowledge
 } from "./library/library.js"
+export {
+  AGENT_RULES,
+  type BuildPrompt,
+  listRules,
+  listSkills,
+  type RuleItem,
+  type RuleScope,
+  readRule,
+  readSkill,
+  type SkillItem,
+  type SkillScope
+} from "./library/rules.js"
 export { type LocalTrackerOptions, localTracker } from "./local/tracker.js"
 export {
   collectProblems,

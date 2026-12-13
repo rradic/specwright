@@ -148,6 +148,10 @@ _Avoid_: docs, memory, context file
 A markdown document telling agents how to work (how the UI is built, which principles to follow). Belongs to the project or is global; one Specwright keeps can be aimed at chosen roles, while `CLAUDE.md` and `.claude/rules/` reach every Claude agent.
 _Avoid_: guideline, convention, instruction
 
+**Layout**:
+Where one agent keeps the rules it always loads and its skills (for Claude Code: `CLAUDE.md`, `.claude/rules/`, `.claude/skills/`, `.claude/commands/`, the same under `~/.claude/`, and plugin skills), written as data so the Library scans another agent by adding its layout.
+_Avoid_: agent config, folder map
+
 **Inclusion**:
 How a knowledge document, rule or skill reaches a project's agents: a mode (always, when mentioned, never) and the roles it goes to (`chat` and the build roles). A project's own items are set for the whole team; global items are set per person.
 _Avoid_: context setting, attach (that is a chip)

@@ -42,6 +42,10 @@ function fakeSpawn() {
           }
         }),
         knowledgeDocument: async () => ({ content: "" }),
+        rules: async () => [],
+        ruleDocument: async () => ({ content: "" }),
+        skills: async () => [],
+        skillDocument: async () => ({ content: "" }),
         saveItem: async () => ({ ok: true, hash: "" }),
         trackerTool: async () => ({ text: "", isError: false }),
         publishProposal: async () => ({ ok: true, numbers: [] }),

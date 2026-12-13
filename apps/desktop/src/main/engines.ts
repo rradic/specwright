@@ -1,5 +1,13 @@
 import { hasLiveRun, type LiveRun, nextLiveRuns, type OutputBlock, type RunEvent, type RunsInput } from "@specwright/core"
-import { type Chip, ENGINE_EXITED, type LibraryScope, type OverviewUpdate, type Proposal } from "../shared/bridge"
+import {
+  type Chip,
+  ENGINE_EXITED,
+  type LibraryScope,
+  type OverviewUpdate,
+  type Proposal,
+  type RuleScope,
+  type SkillScope
+} from "../shared/bridge"
 import type { ProjectEngine } from "./handlers"
 import type { ProjectEngineHost } from "./windows"
 
@@ -110,6 +118,10 @@ export function createProjectEngines(
       projectFile: watch((path: string) => engine.projectFile(path)),
       knowledge: watch(() => engine.knowledge()),
       knowledgeDocument: watch((scope: LibraryScope, path: string) => engine.knowledgeDocument(scope, path)),
+      rules: watch(() => engine.rules()),
+      ruleDocument: watch((scope: RuleScope, path: string) => engine.ruleDocument(scope, path)),
+      skills: watch(() => engine.skills()),
+      skillDocument: watch((scope: SkillScope, path: string) => engine.skillDocument(scope, path)),
       saveItem: watch((number: number, body: string, hash: string) => engine.saveItem(number, body, hash)),
       markReady: watch((ticket: number) => engine.markReady(ticket)),
       trackerTool: watch((name: string, input: unknown) => engine.trackerTool(name, input)),
@@ -204,6 +216,10 @@ function exitedEngine(code: number): EngineProcess["engine"] {
     projectFile: fail,
     knowledge: fail,
     knowledgeDocument: fail,
+    rules: fail,
+    ruleDocument: fail,
+    skills: fail,
+    skillDocument: fail,
     saveItem: fail,
     markReady: fail,
     trackerTool: fail,
