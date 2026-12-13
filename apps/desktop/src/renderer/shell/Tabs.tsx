@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { OverviewUpdate, SpecSummary, Tab } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 import { useOverview } from "../data/overview"
@@ -41,12 +41,15 @@ function ProjectTabs({ project }: { project: string }) {
   const restoreTabs = useUiStore((s) => s.restoreTabs)
   const [picking, setPicking] = useState(false)
   const [notice, setNotice] = useState<string>()
+  /** Set by the first change: a restore that arrives later must not overwrite the user's tabs. */
+  const changed = useRef(false)
 
   useEffect(() => {
     let live = true
+    changed.current = false
     void bridge.tabs(project).then(
       (saved) => {
-        if (live) restoreTabs(saved)
+        if (live && !changed.current) restoreTabs(saved)
       },
       (e: unknown) => {
         if (live) setNotice(t("shell.tabs.notRead", { reason: reasonOf(e) }))
@@ -59,12 +62,14 @@ function ProjectTabs({ project }: { project: string }) {
 
   /** Applies a change to the tabs, then saves them; a failed save reads the saved ones back. */
   const change = (apply: (s: UiState) => void) => {
+    changed.current = true
+    const before = savedTabs(useUiStore.getState())
     apply(useUiStore.getState())
     bridge.saveTabs({ project, tabs: savedTabs(useUiStore.getState()) }).then(
       () => setNotice(undefined),
       async (e: unknown) => {
         setNotice(t("shell.tabs.notSaved", { reason: reasonOf(e) }))
-        restoreTabs(await bridge.tabs(project).catch(() => ({ tabs: [] })))
+        restoreTabs(await bridge.tabs(project).catch(() => before))
       }
     )
   }

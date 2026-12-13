@@ -20,17 +20,15 @@ async function git<A>(what: string, run: () => Promise<A>): Promise<A> {
   }
 }
 
-const lanePattern = (spec: number) => `refs/heads/spec-${spec}-*`
+const lanePrefix = (spec: number) => `spec-${spec}-`
+const lanePattern = (spec: number) => `refs/heads/${lanePrefix(spec)}*`
+const matchingLanes = (branches: readonly string[], spec: number) => branches.filter((b) => b.startsWith(lanePrefix(spec)))
 
 /** The local branches matching the spec's lane prefix, sorted; `merged` keeps those in that ref. */
 async function laneBranches(root: string, spec: number, merged?: string): Promise<string[]> {
   const args = ["for-each-ref", "--format=%(refname:short)", ...(merged ? [`--merged=${merged}`] : []), lanePattern(spec)]
   const out = await git("list the lanes", () => simpleGit(root).raw(args))
-  const prefix = `spec-${spec}-`
-  return out
-    .split("\n")
-    .filter((b) => b.startsWith(prefix))
-    .sort()
+  return matchingLanes(out.split("\n"), spec).sort()
 }
 
 /**
@@ -38,17 +36,17 @@ async function laneBranches(root: string, spec: number, merged?: string): Promis
  * branch when exactly one matches, `fresh(spec)` (the name a first run creates) when none does, and
  * `undefined` when two do, as `findLane` refuses them.
  */
-export async function lanesOf(
+export async function lanesOf<S extends { number: number }>(
   root: string,
-  specs: readonly number[],
-  fresh: (spec: number) => string
+  specs: readonly S[],
+  fresh: (spec: S) => string
 ): Promise<Map<number, string | undefined>> {
   const out = await git("list the lanes", () => simpleGit(root).raw(["for-each-ref", "--format=%(refname:short)", "refs/heads/spec-*"]))
-  const branches = out.split("\n").filter((b) => b !== "")
+  const branches = out.split("\n")
   return new Map(
     specs.map((spec) => {
-      const found = branches.filter((b) => b.startsWith(`spec-${spec}-`))
-      return [spec, found.length === 0 ? fresh(spec) : found.length === 1 ? found[0] : undefined]
+      const found = matchingLanes(branches, spec.number)
+      return [spec.number, found.length === 0 ? fresh(spec) : found.length === 1 ? found[0] : undefined]
     })
   )
 }

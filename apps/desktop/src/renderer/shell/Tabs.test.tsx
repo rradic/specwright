@@ -104,4 +104,44 @@ describe("Tabs", () => {
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Tabs not saved: disk full")
     expect(await within(tabsNav()).findByRole("tab", { name: "#12 Ticket graph, Closed" })).toBeTruthy()
   })
+
+  it("rolls back to the tabs on screen when saving and re-reading both fail", async () => {
+    let reads = 0
+    renderWindow(
+      { tabs: [{ kind: "spec", ref: "12" }], active: { kind: "spec", ref: "12" } },
+      {
+        tabs: async () => {
+          if (reads++ === 0) return { tabs: [{ kind: "spec", ref: "12" }], active: { kind: "spec", ref: "12" } }
+          throw new Error("unreadable")
+        },
+        saveTabs: async () => Promise.reject(new Error("disk full"))
+      }
+    )
+
+    fireEvent.click(
+      await within(await screen.findByRole("navigation", { name: "Tabs" })).findByRole("button", { name: "Close #12 Ticket graph" })
+    )
+
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Tabs not saved: disk full")
+    expect(await within(tabsNav()).findByRole("tab", { name: "#12 Ticket graph, Closed" })).toBeTruthy()
+  })
+
+  it("ignores saved tabs that arrive after the user changed the tabs", async () => {
+    let release: (saved: ProjectTabs) => void = () => undefined
+    const { saves } = renderWindow({ tabs: [] }, { tabs: () => new Promise<ProjectTabs>((resolve) => (release = resolve)) })
+
+    fireEvent.click(
+      await within(await screen.findByRole("navigation", { name: "Tabs" })).findByRole("button", { name: "Open a spec in a new tab" })
+    )
+    fireEvent.click(
+      await within(await screen.findByRole("dialog", { name: "Open a spec" })).findByRole("button", { name: /#35 Desktop shell/ })
+    )
+    await within(tabsNav()).findByRole("tab", { name: "#35 Desktop shell, Open" })
+    release({ tabs: [{ kind: "spec", ref: "12" }] })
+
+    await waitFor(() => expect(saves.length).toBe(1))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(within(tabsNav()).getByRole("tab", { name: "#35 Desktop shell, Open" })).toBeTruthy()
+    expect(within(tabsNav()).queryByRole("tab", { name: "#12 Ticket graph, Closed" })).toBeNull()
+  })
 })

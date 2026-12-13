@@ -212,12 +212,8 @@ export function createEngine(options: EngineOptions): Engine {
 
   async function readOverview(): Promise<Overview> {
     const { value: specs } = await tracker.specs()
-    const titles = new Map(specs.map((s) => [s.number, s.title]))
-    const lanes = await lanesOf(
-      root,
-      specs.map((s) => s.number),
-      (n) => laneName(n, titles.get(n) ?? "")
-    )
+    // The lane is an optional field: a project whose branches can't be listed (not a git repo yet) keeps its spec list.
+    const lanes = await lanesOf(root, specs, (s) => laneName(s.number, s.title)).catch(() => new Map<number, string | undefined>())
     return {
       source: config.source,
       base: config.base,
