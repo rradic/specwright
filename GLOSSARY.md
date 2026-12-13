@@ -93,7 +93,7 @@ The container image every sandbox of a project runs: built from the project's `.
 _Avoid_: container (one image runs many containers)
 
 **Role**:
-The part an agent plays in a run: implementer, reviewer, fixer, resolver, rechecker or writer. Each role has its own agent and model.
+The part an agent plays: in a run, implementer, reviewer, fixer, resolver, rechecker or writer, each with its own agent and model; in a session, chat (a take-over session also plays implementer).
 _Avoid_: step (a step is what a worker is doing), persona
 
 **Gate**:
@@ -137,3 +137,17 @@ _Avoid_: context file, mention
 **Command block**:
 One command a shell of the terminal panel ran, drawn with its exit status and duration. A shell marks its prompts and commands (OSC 133) only with Specwright's shell integration, which zsh and bash load at start without the user's rc files being changed; any other shell is a plain terminal without blocks.
 _Avoid_: cell, output block (that is a worker's)
+
+### Library
+
+**Knowledge**:
+A markdown document an agent may be given as context: an ADR, the glossary, or a doc of facts (the business domain, an integration, the architecture). Belongs to the project or is global (the user's, across projects).
+_Avoid_: docs, memory, context file
+
+**Rule**:
+A markdown document telling agents how to work (how the UI is built, which principles to follow). Belongs to the project or is global; one Specwright keeps can be aimed at chosen roles, while `CLAUDE.md` and `.claude/rules/` reach every Claude agent.
+_Avoid_: guideline, convention, instruction
+
+**Inclusion**:
+How a knowledge document, rule or skill reaches a project's agents: a mode (always, when mentioned, never) and the roles it goes to (`chat` and the build roles). A project's own items are set for the whole team; global items are set per person.
+_Avoid_: context setting, attach (that is a chip)
