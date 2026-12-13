@@ -1,9 +1,39 @@
 import { join } from "node:path"
-import { applyOnboarding, describeProject, onboardingView, openAppState } from "@specwright/engine"
-import { app, BrowserWindow, dialog, ipcMain } from "electron"
+import { applyOnboarding, connectEngine, describeProject, type Endpoint, onboardingView, openAppState } from "@specwright/engine"
+import { app, BrowserWindow, dialog, ipcMain, utilityProcess } from "electron"
+import { toEngineArgs } from "../engine/args"
 import { registerHandlers } from "../shared/bridge"
+import { createProjectEngines, type EngineProcess } from "./engines"
 import { createHandlers } from "./handlers"
 import { createProjectWindows, type WindowEvents, type WindowHandle } from "./windows"
+
+/** Milliseconds between a project engine's polls of GitHub while its window is visible (brief §5). */
+const POLL_INTERVAL_MS = 20_000
+
+/** Forks the project's engine process (`src/engine`) and connects to it over its IPC adapter. */
+function spawnEngine(root: string): EngineProcess {
+  const child = utilityProcess.fork(join(import.meta.dirname, "engine.js"), toEngineArgs({ root, pollInterval: POLL_INTERVAL_MS }), {
+    serviceName: "Specwright engine"
+  })
+  // The main side's UtilityProcess emits the message itself, not `{ data }` (see electronPortEndpoint).
+  const endpoint: Endpoint = {
+    post: (message) => child.postMessage(message),
+    listen(onMessage) {
+      child.on("message", onMessage)
+      return () => child.off("message", onMessage)
+    }
+  }
+  const engine = connectEngine(endpoint)
+  // A dead process answers nothing: closing rejects every pending call with the reason.
+  child.once("exit", () => engine.close())
+  return {
+    engine,
+    stop: () => {
+      engine.close()
+      child.kill()
+    }
+  }
+}
 
 /** Main only wires: windows and IPC, to the engine's app state (CODING_STANDARDS, Boundaries 3). */
 function browserWindow(
@@ -40,6 +70,9 @@ function browserWindow(
     void window.loadFile(join(import.meta.dirname, "../renderer/index.html"), { query })
   }
   return {
+    send: (ipcName, payload) => {
+      if (!window.isDestroyed()) window.webContents.send(ipcName, payload)
+    },
     bounds: () => window.getBounds(),
     focus: () => {
       if (window.isMinimized()) window.restore()
@@ -51,9 +84,11 @@ function browserWindow(
 
 void app.whenReady().then(async () => {
   const appState = openAppState()
+  const engines = createProjectEngines(spawnEngine)
   const windows = createProjectWindows({
     appState,
     describeProject,
+    engines,
     factory: {
       project: (path, bounds, events) => browserWindow(bounds ?? { width: 1440, height: 900 }, { project: path }, events),
       welcome: (events) => browserWindow({ width: 960, height: 640 }, {}, events)
@@ -69,6 +104,7 @@ void app.whenReady().then(async () => {
         view: (project, answers) => onboardingView(project, answers),
         apply: (project, answers) => applyOnboarding(project, answers)
       },
+      engines,
       windows: {
         open: (path) => windows.open(path),
         openFolder: async () => {

@@ -3,17 +3,28 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { type AppState, type Bounds, describeProject, openAppState } from "@specwright/engine"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { createProjectWindows, type WindowEvents, type WindowFactory } from "./windows"
+import type { OverviewUpdate } from "../shared/bridge"
+import { createProjectWindows, type ProjectEngineHost, type WindowEvents, type WindowFactory } from "./windows"
 
 /** A window factory that records what main would show, standing in for BrowserWindow. */
 function fakeFactory() {
-  const project: { path: string; bounds: Bounds | undefined; events: WindowEvents; focused: number; closed: boolean }[] = []
+  const project: {
+    path: string
+    bounds: Bounds | undefined
+    events: WindowEvents
+    focused: number
+    closed: boolean
+    sent: [string, unknown][]
+  }[] = []
   const welcome: { closed: boolean; events: WindowEvents }[] = []
   const factory: WindowFactory = {
     project: (path, bounds, events) => {
-      const w = { path, bounds, events, focused: 0, closed: false }
+      const w = { path, bounds, events, focused: 0, closed: false, sent: [] as [string, unknown][] }
       project.push(w)
       return {
+        send: (ipcName, payload) => {
+          w.sent.push([ipcName, payload])
+        },
         bounds: () => bounds ?? { x: 0, y: 0, width: 1440, height: 900 },
         focus: () => {
           w.focused++
@@ -28,6 +39,7 @@ function fakeFactory() {
       const w = { closed: false, events }
       welcome.push(w)
       return {
+        send: () => {},
         bounds: () => ({ x: 0, y: 0, width: 960, height: 600 }),
         focus: () => {},
         close: () => {
@@ -38,6 +50,22 @@ function fakeFactory() {
     }
   }
   return { factory, project, welcome }
+}
+
+const noEngines: ProjectEngineHost = { start: () => {}, stop: () => {} }
+
+/** Engines that record which projects run one, handing each its update listener. */
+function fakeEngines() {
+  const running = new Map<string, (update: OverviewUpdate) => void>()
+  const host: ProjectEngineHost = {
+    start: (path, onUpdate) => {
+      running.set(path, onUpdate)
+    },
+    stop: (path) => {
+      running.delete(path)
+    }
+  }
+  return { host, running }
 }
 
 let dir: string
@@ -56,7 +84,7 @@ const at = { x: 10, y: 20, width: 1200, height: 800 }
 describe("project windows", () => {
   it("opens a window per project and focuses it when the project is opened again", async () => {
     const fake = fakeFactory()
-    const windows = createProjectWindows({ appState: state, describeProject, factory: fake.factory })
+    const windows = createProjectWindows({ appState: state, describeProject, factory: fake.factory, engines: noEngines })
 
     await windows.open(join(dir, "a"))
     await windows.open(join(dir, "a"))
@@ -68,7 +96,7 @@ describe("project windows", () => {
 
   it("shows Welcome on a first launch and closes it once a project opens", async () => {
     const fake = fakeFactory()
-    const windows = createProjectWindows({ appState: state, describeProject, factory: fake.factory })
+    const windows = createProjectWindows({ appState: state, describeProject, factory: fake.factory, engines: noEngines })
 
     await windows.restore()
     expect(fake.welcome).toHaveLength(1)
@@ -79,7 +107,7 @@ describe("project windows", () => {
 
   it("restores the projects open at quit at their bounds, not the ones closed before", async () => {
     const before = fakeFactory()
-    const first = createProjectWindows({ appState: state, describeProject, factory: before.factory })
+    const first = createProjectWindows({ appState: state, describeProject, factory: before.factory, engines: noEngines })
     await first.open(join(dir, "a"))
     await first.open(join(dir, "b"))
     await first.open(join(dir, "c"))
@@ -91,7 +119,7 @@ describe("project windows", () => {
     before.project[1]?.events.closed()
 
     const after = fakeFactory()
-    await createProjectWindows({ appState: state, describeProject, factory: after.factory }).restore()
+    await createProjectWindows({ appState: state, describeProject, factory: after.factory, engines: noEngines }).restore()
 
     expect(after.welcome).toHaveLength(0)
     expect(after.project.map((w) => [w.path, w.bounds])).toEqual([
@@ -102,14 +130,32 @@ describe("project windows", () => {
 
   it("does not reorder recents when restoring windows at launch", async () => {
     const before = fakeFactory()
-    const first = createProjectWindows({ appState: state, describeProject, factory: before.factory })
+    const first = createProjectWindows({ appState: state, describeProject, factory: before.factory, engines: noEngines })
     await first.open(join(dir, "a"))
     const opened = state.recentProjects()
     first.quitting()
     before.project[0]?.events.closed()
 
-    await createProjectWindows({ appState: state, describeProject, factory: fakeFactory().factory }).restore()
+    await createProjectWindows({ appState: state, describeProject, factory: fakeFactory().factory, engines: noEngines }).restore()
 
     expect(state.recentProjects()).toEqual(opened)
+  })
+
+  it("runs an engine per open project while its window is open, its updates sent to that window only (#38)", async () => {
+    const fake = fakeFactory()
+    const engines = fakeEngines()
+    const windows = createProjectWindows({ appState: state, describeProject, factory: fake.factory, engines: engines.host })
+
+    await windows.open(join(dir, "a"))
+    await windows.open(join(dir, "b"))
+    await windows.open(join(dir, "a"))
+    expect([...engines.running.keys()]).toEqual([join(dir, "a"), join(dir, "b")])
+
+    const update: OverviewUpdate = { ok: false, reason: "gone" }
+    engines.running.get(join(dir, "b"))?.(update)
+    expect(fake.project.map((w) => w.sent)).toEqual([[], [["specwright:event:overviewUpdated", update]]])
+
+    fake.project[1]?.events.closed()
+    expect([...engines.running.keys()]).toEqual([join(dir, "a")])
   })
 })

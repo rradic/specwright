@@ -7,5 +7,5 @@
     "noEmit": true,
     "customConditions": ["@specwright/source"]
   },
-  "include": ["electron.vite.config.ts", "src/main", "src/preload", "src/shared", "src/*.test.ts"]
+  "include": ["electron.vite.config.ts", "src/main", "src/engine", "src/preload", "src/shared", "src/*.test.ts"]
 }

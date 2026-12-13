@@ -1,4 +1,12 @@
-import type { BridgeHandlers, OnboardingAnswers, OnboardingView, ProjectSummary, RecentProject } from "../shared/bridge"
+import type { BridgeHandlers, OnboardingAnswers, OnboardingView, ProjectOverview, ProjectSummary, RecentProject } from "../shared/bridge"
+
+/** What a handler asks of a project's engine (`Engine`, over its IPC adapter). */
+export interface ProjectEngine {
+  overview(): Promise<ProjectOverview>
+  refresh(): Promise<void>
+  pause(): Promise<void>
+  resume(): Promise<void>
+}
 
 export interface HandlerDeps {
   /** The packaged app's version (`app.getVersion()`). */
@@ -14,6 +22,8 @@ export interface HandlerDeps {
     view(project: string, answers: OnboardingAnswers): Promise<OnboardingView>
     apply(project: string, answers: OnboardingAnswers): Promise<void>
   }
+  /** The engine of each open project (`createProjectEngines`); throws for a project with none. */
+  readonly engines: { get(path: string): ProjectEngine }
 }
 
 /** One handler per bridge channel; a channel without a handler fails typecheck. */
@@ -33,6 +43,19 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     onboarding: ({ project, answers }) => deps.setup.view(project, answers),
     applyOnboarding: async ({ project, answers }) => {
       await deps.setup.apply(project, answers)
+      return undefined
+    },
+    overview: (path) => deps.engines.get(path).overview(),
+    refresh: async (path) => {
+      await deps.engines.get(path).refresh()
+      return undefined
+    },
+    pausePolling: async (path) => {
+      await deps.engines.get(path).pause()
+      return undefined
+    },
+    resumePolling: async (path) => {
+      await deps.engines.get(path).resume()
       return undefined
     }
   }

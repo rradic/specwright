@@ -29,6 +29,8 @@
     "vite": "8.4.2"
   },
   "dependencies": {
-    "@specwright/engine": "workspace:*"
+    "@specwright/engine": "workspace:*",
+    "@tanstack/react-query": "^5.108.7",
+    "zustand": "^5.1.0"
   }
 }

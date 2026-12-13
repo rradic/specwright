@@ -5,7 +5,11 @@ export default defineConfig({
   main: {
     // The workspace packages are bundled from source (the `@specwright/source` condition), so main
     // never needs a prior build of the engine; their own dependencies stay external.
-    build: { externalizeDeps: { exclude: ["@specwright/engine", "@specwright/core"] } },
+    // Two entries: the main process, and the engine process main forks per project (#38).
+    build: {
+      externalizeDeps: { exclude: ["@specwright/engine", "@specwright/core"] },
+      rolldownOptions: { input: { index: "src/main/index.ts", engine: "src/engine/index.ts" } }
+    },
     resolve: { conditions: ["@specwright/source", "node", "import", "default"] },
     ssr: { resolve: { conditions: ["@specwright/source", "node", "import", "default"] } }
   },

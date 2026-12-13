@@ -1,18 +1,61 @@
 import { describe, expect, it } from "vitest"
 import { createHandlers, type HandlerDeps } from "../main/handlers"
-import { type BridgeHandlers, createBridge, registerHandlers } from "./bridge"
+import {
+  type BridgeHandlers,
+  createBridge,
+  eventChannel,
+  type OverviewUpdate,
+  type ProjectOverview,
+  registerHandlers,
+  sendEvent
+} from "./bridge"
 
-/** Wires a bridge to handlers the way preload and main do, with a map standing in for IPC. */
+/** Wires a bridge to handlers the way preload and main do, with maps standing in for IPC. */
 function wire(handlers: BridgeHandlers) {
   const listeners = new Map<string, (payload: unknown) => unknown>()
   registerHandlers(handlers, (name, listener) => listeners.set(name, listener))
   const ipcNames = [...listeners.keys()]
-  const bridge = createBridge(async (name, payload) => {
-    const listener = listeners.get(`specwright:${name}`)
-    if (!listener) throw new Error(`no handler on specwright:${name}`)
-    return listener(payload)
-  })
-  return { bridge, ipcNames }
+  const subscribers = new Map<string, Set<(payload: unknown) => void>>()
+  const bridge = createBridge(
+    async (name, payload) => {
+      const listener = listeners.get(`specwright:${name}`)
+      if (!listener) throw new Error(`no handler on specwright:${name}`)
+      return listener(payload)
+    },
+    (channel, listener) => {
+      const set = subscribers.get(channel) ?? new Set()
+      subscribers.set(channel, set)
+      set.add(listener)
+      return () => set.delete(listener)
+    }
+  )
+  /** What main's `webContents.send` does: every listener on the channel gets the payload. */
+  const send = (channel: string, payload: unknown) => {
+    for (const l of subscribers.get(channel) ?? []) l(payload)
+  }
+  return { bridge, ipcNames, send }
+}
+
+const OVERVIEW: ProjectOverview = {
+  source: "local",
+  base: "main",
+  specs: [{ number: 35, title: "Spec: Desktop shell", open: true, tickets: 4 }]
+}
+
+/** A project engine as main holds it, recording the poll controls it is asked for. */
+function fakeEngine(calls: string[] = []) {
+  return {
+    overview: async () => OVERVIEW,
+    refresh: async () => {
+      calls.push("refresh")
+    },
+    pause: async () => {
+      calls.push("pause")
+    },
+    resume: async () => {
+      calls.push("resume")
+    }
+  }
 }
 
 const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
@@ -26,6 +69,7 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
     },
     apply: async () => {}
   },
+  engines: { get: () => fakeEngine() },
   ...overrides
 })
 
@@ -46,7 +90,11 @@ describe("the typed bridge", () => {
       "specwright:openFolder",
       "specwright:projectInfo",
       "specwright:onboarding",
-      "specwright:applyOnboarding"
+      "specwright:applyOnboarding",
+      "specwright:overview",
+      "specwright:refresh",
+      "specwright:pausePolling",
+      "specwright:resumePolling"
     ])
   })
 
@@ -68,6 +116,66 @@ describe("the typed bridge", () => {
     await bridge.openProject("/repos/app")
 
     expect(opened).toEqual(["/repos/app"])
+  })
+
+  it("asks the project's own engine for its overview and passes it the poll controls (#38)", async () => {
+    const calls: string[] = []
+    const asked: string[] = []
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          engines: {
+            get: (path) => {
+              asked.push(path)
+              return fakeEngine(calls)
+            }
+          }
+        })
+      )
+    )
+
+    expect(await bridge.overview("/repos/app")).toEqual(OVERVIEW)
+    await bridge.refresh("/repos/app")
+    await bridge.pausePolling("/repos/app")
+    await bridge.resumePolling("/repos/app")
+
+    expect(asked).toEqual(["/repos/app", "/repos/app", "/repos/app", "/repos/app"])
+    expect(calls).toEqual(["refresh", "pause", "resume"])
+  })
+
+  it("rejects the renderer's call with the reason main's handler failed with, unwrapped", async () => {
+    const failing = Object.assign(new Error("Cannot read /repos/app/.specwright/project.yaml: ENOENT"), { _tag: "ConfigError" })
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          engines: {
+            get: () => ({
+              ...fakeEngine(),
+              overview: async () => {
+                throw failing
+              }
+            })
+          }
+        })
+      )
+    )
+
+    const error = await bridge.overview("/repos/app").catch((e: unknown) => e)
+
+    expect(error).toMatchObject({ message: "Cannot read /repos/app/.specwright/project.yaml: ENOENT", tag: "ConfigError" })
+  })
+
+  it("delivers an event main sends to each listener until it unsubscribes", () => {
+    const { bridge, send } = wire(createHandlers(deps()))
+    const got: OverviewUpdate[] = []
+    const off = bridge.on("overviewUpdated", (u) => got.push(u))
+
+    sendEvent(send, "overviewUpdated", { ok: true, overview: OVERVIEW })
+    off()
+    sendEvent(send, "overviewUpdated", { ok: false, reason: "gone" })
+
+    expect(got).toEqual([{ ok: true, overview: OVERVIEW }])
+    expect(eventChannel("overviewUpdated")).toBe("specwright:event:overviewUpdated")
   })
 
   it("rejects a mismatched payload or result at typecheck", () => {
