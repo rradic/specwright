@@ -168,6 +168,7 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
   browser: { open: async () => {} },
   notifications: { takeBuildToOpen: () => null },
   chat: stubChat(),
+  sessions: { open: async () => {}, take: () => null },
   ...overrides
 })
 
@@ -200,6 +201,7 @@ function stubChat(): ChatSessions & { sent: string[] } {
     session: (id) => sessions.get(id),
     sessions: (project) => [...sessions.values()].filter((s) => s.project === project),
     events: (id) => events.filter((e) => e.session === id),
+    history: () => ({ sessions: [], facets: { projects: [], specs: [], agents: [], skills: [] } }),
     status: () => ({ working: false, queued: [] }),
     send: async (session, text, chips = []) => {
       sent.push(chips.length === 0 ? text : `${JSON.stringify(chips)} ${text}`)
@@ -339,6 +341,9 @@ describe("the typed bridge", () => {
       "specwright:agents",
       "specwright:start",
       "specwright:chatSessions",
+      "specwright:sessionHistory",
+      "specwright:openSession",
+      "specwright:takeSessionToOpen",
       "specwright:chatSession",
       "specwright:chatCreate",
       "specwright:chooseFolder",

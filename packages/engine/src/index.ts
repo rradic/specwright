@@ -5,6 +5,7 @@ export {
   APP_DB,
   type AppState,
   type Bounds,
+  CLAUDE_CODE,
   type CredentialKind,
   type CredentialSummary,
   describeProject,
@@ -15,8 +16,15 @@ export {
   type ProjectTabs,
   type RecentProject,
   type SessionChange,
+  type SessionFacetChoice,
+  type SessionFacets,
+  type SessionHistory,
+  type SessionHistoryQuery,
   type SessionRecord,
+  type SessionScope,
+  type SessionSummary,
   type StoredCredential,
+  type StoredSessionRef,
   type Tab,
   type WindowRecord
 } from "./app-state/app-state.js"
@@ -52,7 +60,16 @@ export { containerImages, DEFAULT_DOCKERFILE, effectiveImage, type Image, type I
 export type { AgentOutput, AgentRequest, AgentResult, ExecResult, OpenSandbox, Sandbox, SandboxSession } from "./build/sandbox.js"
 export { type SandcastleRun, type SandcastleSandboxOptions, sandcastleSandbox } from "./build/sandcastle.js"
 export type { AgentConnection, AgentEvent, AgentOptions, AgentTool, ChatAgent, SettingSource } from "./chat/agent.js"
-export type { ArtifactDecision, Chip, PermissionMode, SessionBlock, SessionEvent, TurnEnd } from "./chat/blocks.js"
+export {
+  type ArtifactDecision,
+  type Chip,
+  type PermissionMode,
+  refsOf,
+  type SessionBlock,
+  type SessionEvent,
+  type SessionRef,
+  type TurnEnd
+} from "./chat/blocks.js"
 export {
   type ArtifactView,
   type Chat,

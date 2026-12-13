@@ -61,6 +61,7 @@ import { eventChannel, type RunNotification, registerHandlers, type ShellEvent }
 import { createProjectEngines, type EngineProcess } from "./engines"
 import { createHandlers, forwardChatUpdates } from "./handlers"
 import { createRunNotifier } from "./notifications"
+import { createSessionOpener } from "./open-session"
 import { createQuitGuard, quitDialog } from "./quit"
 import { trayMenu } from "./tray"
 import { createProjectWindows, type WindowEvents, type WindowHandle } from "./windows"
@@ -349,6 +350,12 @@ void app.whenReady().then(async () => {
       publishProposal: (proposal, hash) => engines.get(project).publishProposal(proposal, hash)
     })
   })
+  const sessionOpener = createSessionOpener({
+    project: (id) => chat.session(id)?.project,
+    isOpen: (window) => windows.state(window) !== "closed",
+    open: (window) => (window === null ? Promise.resolve(windows.welcome()) : windows.open(window)),
+    send: (window, id) => windows.send(window, eventChannel("openSession"), id)
+  })
   forwardChatUpdates(chat, (project, update) =>
     project === null ? windows.broadcast(eventChannel("chatUpdated"), update) : windows.send(project, eventChannel("chatUpdated"), update)
   )
@@ -413,6 +420,7 @@ void app.whenReady().then(async () => {
       browser: { open: (url) => shell.openExternal(url) },
       notifications: notifier,
       chat,
+      sessions: sessionOpener,
       windows: {
         open: (path) => windows.open(path),
         openFolder: async () => {

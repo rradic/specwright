@@ -116,7 +116,10 @@ async function readAttachment(chip: Chip, { tracker, root }: ChipSource): Promis
         "",
         body
       ]
-      return { chip, label: `#${ticket.number} ${ticket.title}`, content: lines.join("\n") }
+      const label = `#${ticket.number} ${ticket.title}`
+      return ticket.spec === undefined
+        ? { chip, label, content: lines.join("\n") }
+        : { chip, spec: ticket.spec, label, content: lines.join("\n") }
     }
     case "spec": {
       const [{ ticket, body }, tickets, done] = await Promise.all([

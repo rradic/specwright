@@ -18,6 +18,7 @@ export function useTakeOver(): (spec: number, run: string, ticket: number) => Pr
       const session = await bridge.chatStartTakeOver({
         project,
         ticket,
+        spec,
         label: t("chat.takeOver.context", { ticket }),
         context: taken.context,
         text: t("chat.takeOver.first", { ticket })

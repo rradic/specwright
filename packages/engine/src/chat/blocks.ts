@@ -36,8 +36,11 @@ export type Chip =
     }
 
 export type SessionBlock =
-  /** A chip's content as read when the message below it was sent; `label` is what its chip shows. */
-  | { readonly kind: "attachment"; readonly chip: Chip; readonly label: string; readonly content: string }
+  /**
+   * A chip's content as read when the message below it was sent; `label` is what its chip shows,
+   * `spec` a ticket chip's spec when it has one (#81).
+   */
+  | { readonly kind: "attachment"; readonly chip: Chip; readonly label: string; readonly content: string; readonly spec?: number }
   /** What the user sent. */
   | { readonly kind: "user"; readonly text: string }
   /** What the agent said. */
@@ -75,6 +78,15 @@ export type SessionBlock =
 
 export type ArtifactDecision = "accepted" | "discarded"
 
+/**
+ * What a session touched (#81), for the Sessions screen's spec, card and Skills filter: a spec or
+ * ticket by number, an ADR by its path in the project, or a skill (a slash command) by name.
+ */
+export type SessionRef =
+  | { readonly kind: "spec" | "ticket"; readonly number: number }
+  | { readonly kind: "adr"; readonly path: string }
+  | { readonly kind: "skill"; readonly name: string }
+
 /** A block as stored: its session, its place in the session (from 1) and when it was shown. */
 export interface SessionEvent {
   readonly session: string
@@ -106,5 +118,43 @@ export function searchableText(block: SessionBlock): string {
       return ""
     case "turn-end":
       return block.message ?? ""
+  }
+}
+
+/** The slash command a message starts with (`/to-tickets …`), if any. */
+const SLASH_COMMAND = /^\/([\w:.-]+)/
+
+/**
+ * What writing `block` tells of what its session touched (#81): a spec, ticket (and its spec) or
+ * ADR chip, the slash command a user message starts with, a proposal's spec, and what an accepted
+ * proposal made; `proposal` is the decided proposal, for a decision. An edit's number may be a spec
+ * or a ticket, so neither is recorded for it.
+ */
+export function refsOf(block: SessionBlock, proposal?: Proposal): SessionRef[] {
+  switch (block.kind) {
+    case "attachment": {
+      const { chip } = block
+      if (chip.kind === "spec") return [{ kind: "spec", number: chip.number }]
+      if (chip.kind === "adr") return [{ kind: "adr", path: chip.path }]
+      if (chip.kind !== "ticket") return []
+      const ticket: SessionRef = { kind: "ticket", number: chip.number }
+      return block.spec === undefined ? [ticket] : [ticket, { kind: "spec", number: block.spec }]
+    }
+    case "user": {
+      const name = SLASH_COMMAND.exec(block.text.trimStart())?.[1]
+      return name === undefined ? [] : [{ kind: "skill", name }]
+    }
+    case "proposal":
+      return block.proposal.kind === "tickets" ? [{ kind: "spec", number: block.proposal.spec }] : []
+    case "proposal-decision": {
+      if (block.decision !== "accepted" || proposal === undefined) return []
+      const numbers = block.numbers ?? []
+      if (proposal.kind === "spec") return numbers.map((number) => ({ kind: "spec", number }))
+      if (proposal.kind === "tickets")
+        return [...numbers.map((number): SessionRef => ({ kind: "ticket", number })), { kind: "spec", number: proposal.spec }]
+      return []
+    }
+    default:
+      return []
   }
 }

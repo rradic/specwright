@@ -93,13 +93,14 @@ function fakeTracker() {
 }
 
 describe("chips (#60)", () => {
-  it("reads a ticket as its body, state, blockers with their states and Touches", async () => {
+  it("reads a ticket as its body, state, blockers with their states and Touches, with its spec (#81)", async () => {
     const { tracker } = fakeTracker()
 
     const [attachment] = await readAttachments([{ kind: "ticket", number: 60 }], { tracker, root: dir })
 
     expect(attachment).toEqual({
       chip: { kind: "ticket", number: 60 },
+      spec: 50,
       label: "#60 Chat sidebar",
       content: [
         "Ticket #60: Chat sidebar",

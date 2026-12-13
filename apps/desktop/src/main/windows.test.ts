@@ -17,7 +17,7 @@ function fakeFactory() {
     closed: boolean
     sent: [string, unknown][]
   }[] = []
-  const welcome: { closed: boolean; events: WindowEvents }[] = []
+  const welcome: { closed: boolean; events: WindowEvents; sent: [string, unknown][] }[] = []
   const factory: WindowFactory = {
     project: (path, bounds, events) => {
       const w = { path, bounds, events, focused: 0, hasFocus: false, closed: false, sent: [] as [string, unknown][] }
@@ -38,10 +38,12 @@ function fakeFactory() {
       }
     },
     welcome: (events) => {
-      const w = { closed: false, events }
+      const w = { closed: false, events, sent: [] as [string, unknown][] }
       welcome.push(w)
       return {
-        send: () => {},
+        send: (ipcName, payload) => {
+          w.sent.push([ipcName, payload])
+        },
         bounds: () => ({ x: 0, y: 0, width: 960, height: 600 }),
         focused: () => false,
         focus: () => {},
@@ -124,6 +126,24 @@ describe("project windows", () => {
 
     w?.events.closed()
     expect(windows.state(a)).toBe("closed")
+  })
+
+  it("tells whether Welcome, the window without a project, is open, and sends it an event (#81)", () => {
+    const fake = fakeFactory()
+    const windows = createProjectWindows({
+      appState: state,
+      describeProject,
+      factory: fake.factory,
+      engines: noEngines,
+      terminals: noTerminals
+    })
+    expect(windows.state(null)).toBe("closed")
+    windows.send(null, "specwright:event:openSession", "s-1")
+
+    windows.welcome()
+    expect(windows.state(null)).toBe("blurred")
+    windows.send(null, "specwright:event:openSession", "s-1")
+    expect(fake.welcome[0]?.sent).toEqual([["specwright:event:openSession", "s-1"]])
   })
 
   it("shows Welcome on a first launch and closes it once a project opens", async () => {
