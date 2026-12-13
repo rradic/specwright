@@ -64,6 +64,11 @@ type Selected = (
  * (#73); skills and the engine's default prompts only previewed. A change outside the app reads
  * the Library again at once.
  */
+/** The build prompt as the list reads it now, or the one held when the list has none. */
+function currentBuildRule(rules: readonly RuleItem[] | undefined, held: BuildRule): BuildRule {
+  return rules?.find((r): r is BuildRule => r.group === "build" && r.prompt === held.prompt) ?? held
+}
+
 export function Library() {
   const project = useProject()
   const knowledge = useKnowledge(project)
@@ -95,9 +100,7 @@ export function Library() {
   const picked = selected?.tab === tab ? selected : undefined
   // A build prompt is followed by its role as the list reads it again: Customize and Revert change its file (#74).
   const shown: Selected | undefined =
-    picked?.tab === "rules" && picked.item.group === "build"
-      ? { ...picked, item: rules.data?.find((r) => r.group === "build" && r.prompt === (picked.item as BuildRule).prompt) ?? picked.item }
-      : picked
+    picked?.tab === "rules" && picked.item.group === "build" ? { ...picked, item: currentBuildRule(rules.data, picked.item) } : picked
   const controlled =
     shown?.tab === "knowledge" || (shown?.tab === "rules" && shown.item.group === "agent")
       ? { tab: shown.tab, scope: shown.item.scope as LibraryScope, path: shown.item.path }

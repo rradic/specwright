@@ -148,6 +148,9 @@ const byScopeThenPath = <T extends { scope: string; path: string }>(a: T, b: T) 
 /** A build prompt's default, as a file name under the engine's defaults. */
 export const defaultFile = (prompt: BuildPrompt): string => `${prompt}.md`
 
+/** The engine's current default for a build prompt. */
+export const readDefaultPrompt = (prompt: BuildPrompt): Promise<string> => readFile(join(DEFAULT_PROMPTS, defaultFile(prompt)), "utf8")
+
 /** The three rule groups: what the agent always loads, the agent rules, the build prompts. */
 export async function listRules(source: AgentFilesSource): Promise<RuleItem[]> {
   const { root, home } = source
@@ -172,11 +175,14 @@ export async function listRules(source: AgentFilesSource): Promise<RuleItem[]> {
   const build = await Promise.all(
     BUILD_PROMPTS.map(async (prompt): Promise<RuleItem> => {
       const path = toPosix(overridePath(prompt))
-      const copy = await readFile(join(root, path), "utf8").catch(() => undefined)
+      const copy = await readFile(join(root, path), "utf8").catch((e: NodeJS.ErrnoException) => {
+        if (e.code === "ENOENT" || e.code === "EISDIR") return undefined
+        throw e
+      })
       if (copy === undefined)
         return { group: "build", prompt, state: "default", scope: "engine", path: defaultFile(prompt), defaultChanged: false }
       const { from } = splitCustomized(copy)
-      const defaultChanged = from !== undefined && from !== contentHash(await readFile(join(DEFAULT_PROMPTS, defaultFile(prompt)), "utf8"))
+      const defaultChanged = from !== undefined && from !== contentHash(await readDefaultPrompt(prompt))
       return { group: "build", prompt, state: "customized", scope: "project", path, defaultChanged }
     })
   )

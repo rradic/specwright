@@ -8,11 +8,11 @@
  */
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join, sep } from "node:path"
-import { customizedHeader, DEFAULT_PROMPTS, overridePath, splitCustomized } from "../prompts/render.js"
+import { customizedHeader, overridePath, splitCustomized } from "../prompts/render.js"
 import { Invalid } from "../tracker.js"
 import type { DocumentRef } from "./edit.js"
 import { contentHash } from "./hash.js"
-import { BUILD_PROMPTS, type BuildPrompt, defaultFile } from "./rules.js"
+import { BUILD_PROMPTS, type BuildPrompt, readDefaultPrompt } from "./rules.js"
 
 /** A customized prompt beside the engine's current default, both as an agent reads them (no header). */
 export interface PromptComparison {
@@ -24,7 +24,7 @@ const known = (prompt: BuildPrompt): BuildPrompt => {
   if (!BUILD_PROMPTS.includes(prompt)) throw new Invalid(`${String(prompt)} is not a build prompt.`)
   return prompt
 }
-const readDefault = (prompt: BuildPrompt) => readFile(join(DEFAULT_PROMPTS, defaultFile(known(prompt))), "utf8")
+const readDefault = (prompt: BuildPrompt) => readDefaultPrompt(known(prompt))
 const copyPath = (prompt: BuildPrompt) => overridePath(known(prompt)).split(sep).join("/")
 
 /** The project's copy of a build prompt; `Invalid` when it has none. */

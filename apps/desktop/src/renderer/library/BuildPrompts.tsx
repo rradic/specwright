@@ -1,6 +1,6 @@
 import { lineDiff } from "@specwright/core"
 import { useQueryClient } from "@tanstack/react-query"
-import { type CSSProperties, type ReactNode, useState } from "react"
+import { type CSSProperties, type ReactNode, useEffect, useState } from "react"
 import type { PromptComparison, RuleItem } from "../../shared/bridge"
 import { DiffView } from "../artifacts/DiffView"
 import { useBridge } from "../bridge/BridgeProvider"
@@ -21,20 +21,24 @@ export function DefaultPrompt({ project, rule, onCustomized }: { project: string
   const bridge = useBridge()
   const client = useQueryClient()
   const [failed, setFailed] = useState<string>()
+  const [pending, setPending] = useState(false)
   const customize = async () => {
     setFailed(undefined)
+    setPending(true)
     try {
       await bridge.customizePrompt({ project, prompt: rule.prompt })
       await invalidateLibrary(client, project)
       onCustomized()
     } catch (e) {
       setFailed(t("library.prompt.customize.failed", { reason: reasonOf(e) }))
+    } finally {
+      setPending(false)
     }
   }
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12, maxWidth: 880 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <button type="button" onClick={() => void customize()} style={secondaryButton()}>
+        <button type="button" disabled={pending} onClick={() => void customize()} style={secondaryButton()}>
           {t("library.prompt.customize")}
         </button>
         <span style={note}>{t("library.prompt.customize.explain")}</span>
@@ -70,14 +74,22 @@ export function CustomizedPrompt({
   const [comparison, setComparison] = useState<PromptComparison>()
   const [compareFailed, setCompareFailed] = useState<string>()
   const [reverting, setReverting] = useState(false)
+  const [open, setOpen] = useState(false)
   const compare = async () => {
     setCompareFailed(undefined)
+    setOpen(true)
     try {
       setComparison(await bridge.compareWithDefault({ project, prompt: rule.prompt }))
     } catch (e) {
       setCompareFailed(t("library.prompt.compare.failed", { reason: reasonOf(e) }))
     }
   }
+  const hash = read.data?.hash
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the open diff is read again when the copy's hash changes.
+  useEffect(() => {
+    if (!open) return
+    bridge.compareWithDefault({ project, prompt: rule.prompt }).then(setComparison, () => undefined)
+  }, [hash])
   const header: ReactNode = (
     <>
       <span style={{ ...badge, alignSelf: "flex-start" }}>{buildState(rule)}</span>
@@ -99,7 +111,14 @@ export function CustomizedPrompt({
           <h3 style={{ margin: 0, fontSize: 13 }}>{t("library.prompt.compare.title")}</h3>
           <p style={note}>{t("library.prompt.compare.explain")}</p>
           <DiffView lines={lineDiff(comparison.default, comparison.customized)} label={t("library.prompt.compare.diff")} />
-          <button type="button" onClick={() => setComparison(undefined)} style={{ ...secondaryButton(), alignSelf: "flex-start" }}>
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false)
+              setComparison(undefined)
+            }}
+            style={{ ...secondaryButton(), alignSelf: "flex-start" }}
+          >
             {t("library.prompt.compare.close")}
           </button>
         </section>
