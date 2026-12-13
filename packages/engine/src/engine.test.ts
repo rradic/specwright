@@ -1359,8 +1359,15 @@ describe("the project's overview (#38)", () => {
     expect(await engine.overview()).toEqual({
       source: "local",
       base: "main",
-      specs: [{ number: 1, title: "Ticket graph", open: true, tickets: 1 }]
+      specs: [{ number: 1, title: "Ticket graph", open: true, tickets: 1, lane: LANE }]
     })
+  })
+
+  test("a spec whose lane already exists names that branch, even after its title changed (#47)", async () => {
+    const root = await project({ "specs/0001-ticket-graph/spec.md": SPEC.replace('"Ticket graph"', '"Ticket DAG"') })
+    await git(root, ["branch", LANE])
+    const { engine } = await host(root)
+    expect((await engine.overview()).specs.map((s) => s.lane)).toEqual([LANE])
   })
 
   test("a spec edited on disk reaches overview subscribers as the fresh list", async () => {
@@ -1375,7 +1382,11 @@ describe("the project's overview (#38)", () => {
           await writeFile(join(root, "specs/0001-ticket-graph/spec.md"), SPEC.replace('"Ticket graph"', '"Ticket DAG"'))
           expect(updates.at(-1)).toEqual({
             ok: true,
-            overview: { source: "local", base: "main", specs: [{ number: 1, title: "Ticket DAG", open: true, tickets: 1 }] }
+            overview: {
+              source: "local",
+              base: "main",
+              specs: [{ number: 1, title: "Ticket DAG", open: true, tickets: 1, lane: "spec-1-ticket-dag" }]
+            }
           })
         },
         { timeout: 5000, interval: 200 }

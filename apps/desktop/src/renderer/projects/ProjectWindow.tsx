@@ -7,6 +7,7 @@ import { GitHubAvatar } from "../shell/GitHubAvatar"
 import { ImageBanner } from "../shell/ImageBanner"
 import { ReconnectBanner } from "../shell/ReconnectBanner"
 import { Shell } from "../shell/Shell"
+import { TabLane, WindowTabs } from "../shell/Tabs"
 import { ProjectPicker } from "./ProjectPicker"
 
 /**
@@ -30,7 +31,9 @@ export function ProjectWindow({ project, screens }: { project: string; screens: 
   if (setUp === undefined) return null
   const agentPicker = <AgentPicker />
   const avatar = <GitHubAvatar />
-  const slots = { projectPicker: <ProjectPicker project={project} />, agentPicker, avatar }
+  const tabs = <WindowTabs project={project} setUp={setUp} />
+  const lane = <TabLane project={project} />
+  const slots = { projectPicker: <ProjectPicker project={project} />, tabs, agentPicker, avatar, statusStart: lane }
   return (
     <Shell
       // A new key once set up remounts the picker, so it reads the new source.

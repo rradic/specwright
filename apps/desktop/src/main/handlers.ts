@@ -12,6 +12,7 @@ import type {
   Prerequisite,
   ProjectOverview,
   ProjectSummary,
+  ProjectTabs,
   RecentProject,
   SandboxRuntime,
   SandboxStatus,
@@ -40,7 +41,11 @@ export interface HandlerDeps {
   /** The packaged app's version (`app.getVersion()`). */
   readonly version: string
   /** The engine's app state (`openAppState`). */
-  readonly appState: { recentProjects(): readonly RecentProject[] }
+  readonly appState: {
+    recentProjects(): readonly RecentProject[]
+    tabs(project: string): ProjectTabs
+    saveTabs(project: string, tabs: ProjectTabs): void
+  }
   /** The engine's `describeProject`. */
   readonly describeProject: (path: string) => Promise<ProjectSummary>
   /** The project windows (`createProjectWindows`) and the folder dialog. */
@@ -161,6 +166,11 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     },
     resumePolling: async (path) => {
       await deps.engines.get(path).resume()
+      return undefined
+    },
+    tabs: (project) => deps.appState.tabs(project),
+    saveTabs: ({ project, tabs }) => {
+      deps.appState.saveTabs(project, tabs)
       return undefined
     },
     credentials: () => deps.credentials.list(),

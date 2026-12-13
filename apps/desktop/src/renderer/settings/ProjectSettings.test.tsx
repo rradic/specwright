@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest"
 import type { OnboardingAnswers, ProjectSettingsView, SettingsResult } from "../../shared/bridge"
 import { BridgeProvider } from "../bridge/BridgeProvider"
 import { createFakeBridge } from "../bridge/fakeBridge"
-import { overviewKey } from "../data/overview"
 import { ProjectWindow } from "../projects/ProjectWindow"
 import type { ScreenDefinition } from "../screens/registry"
 
@@ -34,11 +33,16 @@ const saved: ProjectSettingsView = {
 function renderProject() {
   const client = new QueryClient()
   const changes: OnboardingAnswers[] = []
+  const overviewReads: string[] = []
   let settle: { resolve: (v: SettingsResult) => void; reject: (e: Error) => void } | undefined
   const bridge = createFakeBridge({
     projectInfo: async (path) => ({ path, name: "shop", source: "github" }),
     credentials: async () => [],
     projectSettings: async () => ({ ok: true, view: saved }),
+    overview: async (project) => {
+      overviewReads.push(project)
+      return { source: "github", base: "main", specs: [] }
+    },
     saveProjectSettings: ({ change }) => {
       changes.push(change)
       return new Promise((resolve, reject) => {
@@ -53,7 +57,7 @@ function renderProject() {
       </QueryClientProvider>
     </BridgeProvider>
   )
-  return { client, changes, write: () => settle! }
+  return { client, changes, overviewReads, write: () => settle! }
 }
 
 async function openProjectSettings() {
@@ -109,16 +113,16 @@ describe("Settings → Project", () => {
   })
 
   it("reads the Overview again once a change is saved, since the engine restarted on the new config", async () => {
-    const { client, write } = renderProject()
-    client.setQueryData(overviewKey("/work/shop"), { ok: true, overview: { source: "github", base: "main", specs: [] } })
+    const { overviewReads, write } = renderProject()
     const project = await openProjectSettings()
     const parallel = (await within(project).findByLabelText("Tickets built in parallel")) as HTMLSelectElement
 
     fireEvent.change(parallel, { target: { value: "2" } })
     await waitFor(() => expect(parallel.value).toBe("2"))
+    const readsBefore = overviewReads.length
     write().resolve({ ok: true, view: { ...saved, settled: { ...saved.settled, maxParallel: 2 } } })
 
-    await waitFor(() => expect(client.getQueryState(overviewKey("/work/shop"))?.isInvalidated).toBe(true))
+    await waitFor(() => expect(overviewReads.length).toBeGreaterThan(readsBefore))
   })
 
   it("edits a field onboarding asked through the same cards, and keeps what the engine saved", async () => {

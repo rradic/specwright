@@ -43,7 +43,7 @@ describe("serving a project's engine (#38)", () => {
     expect(await engine.overview()).toEqual({
       source: "local",
       base: "trunk",
-      specs: [{ number: 3, title: "Greeting", open: true, tickets: 0 }]
+      specs: [{ number: 3, title: "Greeting", open: true, tickets: 0, lane: "spec-3-greeting" }]
     })
   })
 

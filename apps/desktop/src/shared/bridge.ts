@@ -184,6 +184,20 @@ export interface SpecSummary {
   readonly open: boolean
   /** How many tickets the spec has, open or closed. */
   readonly tickets: number
+  /** The lane its run takes (ADR 0002); absent while two branches claim it (the engine's `OverviewSpec`). */
+  readonly lane?: string
+}
+
+/** What a tab shows within its project (the engine's `Tab`): a spec by its number, a run by its id, or onboarding (`ref` empty). */
+export interface Tab {
+  readonly kind: "spec" | "run" | "onboarding"
+  readonly ref: string
+}
+
+/** A project's open tabs in order, and the active one if any (the engine's `ProjectTabs`). */
+export interface ProjectTabs {
+  readonly tabs: readonly Tab[]
+  readonly active?: Tab
 }
 
 /** What a project's Overview shows (the engine's `Overview`). */
@@ -315,6 +329,10 @@ export const channels = {
   /** Pauses the project engine's polling (its window is hidden) until `resumePolling`. */
   pausePolling: channel<string, undefined>(),
   resumePolling: channel<string, undefined>(),
+  /** The project's open tabs and the active one, as last saved. */
+  tabs: channel<string, ProjectTabs>(),
+  /** Replaces the project's saved tabs, so reopening the project restores them. */
+  saveTabs: channel<{ readonly project: string; readonly tabs: ProjectTabs }, undefined>(),
   /** The user's stored credentials, global to every project: kind, label and last four only. */
   credentials: channel<undefined, readonly CredentialSummary[]>(),
   /** Stores a pasted Claude token or API key, sealed by the keychain, replacing the one before. */

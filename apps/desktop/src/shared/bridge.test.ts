@@ -6,6 +6,7 @@ import {
   eventChannel,
   type OverviewUpdate,
   type ProjectOverview,
+  type ProjectTabs,
   registerHandlers,
   type SettingsResult,
   type Started,
@@ -70,7 +71,7 @@ function fakeEngine(calls: string[] = []) {
 
 const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
   version: "1.4.0",
-  appState: { recentProjects: () => [] },
+  appState: { recentProjects: () => [], tabs: () => ({ tabs: [] }), saveTabs: () => {} },
   describeProject: async (path) => ({ path, name: "app", source: "unset" }),
   windows: { open: async () => {}, openFolder: async () => {} },
   setup: {
@@ -143,6 +144,8 @@ describe("the typed bridge", () => {
       "specwright:refresh",
       "specwright:pausePolling",
       "specwright:resumePolling",
+      "specwright:tabs",
+      "specwright:saveTabs",
       "specwright:credentials",
       "specwright:saveClaudeCredential",
       "specwright:removeCredential",
@@ -163,6 +166,29 @@ describe("the typed bridge", () => {
       "specwright:agents",
       "specwright:start"
     ])
+  })
+
+  it("reads and saves a project's tabs in app state, under that project (#47)", async () => {
+    const saved = new Map<string, ProjectTabs>()
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          appState: {
+            recentProjects: () => [],
+            tabs: (project) => saved.get(project) ?? { tabs: [] },
+            saveTabs: (project, tabs) => {
+              saved.set(project, tabs)
+            }
+          }
+        })
+      )
+    )
+
+    const tabs: ProjectTabs = { tabs: [{ kind: "spec", ref: "35" }], active: { kind: "spec", ref: "35" } }
+    await bridge.saveTabs({ project: "/repos/app", tabs })
+
+    expect(await bridge.tabs("/repos/app")).toEqual(tabs)
+    expect(await bridge.tabs("/repos/other")).toEqual({ tabs: [] })
   })
 
   it("hands openProject's folder to the project windows", async () => {
