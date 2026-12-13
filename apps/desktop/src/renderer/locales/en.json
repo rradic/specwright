@@ -400,6 +400,7 @@
   "build.instruction.label": "Instruction for #{ticket}",
   "build.instruction.placeholder": "Tell the worker something; it reads it at its next step",
   "build.instruction.send": "Send",
+  "build.instruction.emptyReason": "Write an instruction to send it.",
   "build.instruction.failed": "Couldn't send the instruction: {reason}",
   "build.instruction.refused.runEnded": "The run has ended.",
   "build.instruction.refused.notRunning": "#{ticket} isn't running, so nothing would read it.",

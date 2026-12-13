@@ -55,6 +55,8 @@ export {
   type TouchesClash
 } from "./round.js"
 export {
+  canStopWorker,
+  failedWorkers,
   firstRunning,
   type InstructionOutcome,
   type InstructionRefusal,
@@ -65,6 +67,7 @@ export {
   type RunRound,
   type RunView,
   type RunWorker,
+  runIsLive,
   runView,
   type SentInstruction,
   STEPS,

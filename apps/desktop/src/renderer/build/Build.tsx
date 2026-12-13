@@ -1,11 +1,14 @@
 import "@xterm/xterm/css/xterm.css"
 import {
+  canStopWorker,
+  failedWorkers,
   firstRunning,
   type InstructionRefusal,
   instructionRefusal,
   queuedInstructions,
   type RunView,
   type RunWorker,
+  runIsLive,
   runView,
   type SentInstruction,
   STEPS,
@@ -52,7 +55,7 @@ function RunScreen({ spec, run, live }: { spec: number; run: string; live: boole
   if (error) return <Note text={t("build.history.notRead", { reason: reasonOf(error) })} />
   if (stream === undefined) return <Note text={t("build.loading")} />
   // A run that told its `run.finish` is over even before main's live list catches up.
-  const isLive = live && view.finish === undefined
+  const isLive = runIsLive(view, live)
   const selected = chosen ?? firstRunning(view)
   const workers = view.rounds.flatMap((r) => r.workers)
   const worker = workers.findLast((w) => w.ticket === selected)
@@ -91,7 +94,7 @@ function RunScreen({ spec, run, live }: { spec: number; run: string; live: boole
         </div>
       </aside>
       <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
-        {view.finish ? <RunBanner spec={spec} finish={view.finish} failed={workers.filter((w) => w.state === "failed")} /> : null}
+        {view.finish ? <RunBanner spec={spec} finish={view.finish} failed={failedWorkers(view)} /> : null}
         {worker ? (
           <WorkerPane
             key={worker.ticket}
@@ -99,7 +102,7 @@ function RunScreen({ spec, run, live }: { spec: number; run: string; live: boole
             blocks={stream.blocks.filter((b) => b.ticket === worker.ticket)}
             queued={queuedInstructions(worker.instructions, sent.get(worker.ticket) ?? [])}
             refusal={instructionRefusal(worker, isLive)}
-            onStop={isLive && worker.state === "running" ? () => bridge.stopWorker({ project, run, ticket: worker.ticket }) : undefined}
+            onStop={canStopWorker(worker, isLive) ? () => bridge.stopWorker({ project, run, ticket: worker.ticket }) : undefined}
             onInstruct={(text) => instruct(worker, text)}
           />
         ) : (

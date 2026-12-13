@@ -1141,7 +1141,10 @@ export function createEngine(options: EngineOptions): Engine {
   }
 
   return {
-    plan: async (spec) => (await planFor(spec, new Set())).plan,
+    plan: async (spec) => {
+      const { plan, waiting } = await planFor(spec, new Set())
+      return { ...plan, waiting }
+    },
     start,
     async retry(ticket) {
       for (const run of live.values()) run.failed.delete(ticket)

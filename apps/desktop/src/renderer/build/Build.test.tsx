@@ -287,6 +287,16 @@ describe("Steering a run and how it ends (#55)", () => {
     expect(within(banner).getByText("#52 failed: gate red")).toBeTruthy()
   })
 
+  it("nothing-ready: names each waiting ticket with its blockers", async () => {
+    const waiting = [{ ticket: { number: 60 }, reasons: [{ kind: "blocked", blockers: [52], sentence: "blocked by #52" }] }]
+    ended(
+      { reason: "nothing-ready" },
+      { buildPlan: (async () => ({ goes: [], waits: [], slots: { free: 2, empty: [] }, waiting })) as never }
+    )
+    const banner = await screen.findByRole("status", { name: "Run ended" })
+    expect(await within(banner).findByText(/#60.*blocked by #52/)).toBeTruthy()
+  })
+
   it("round-cap and stopped: Build again starts a new run", async () => {
     const starts: unknown[] = []
     ended(

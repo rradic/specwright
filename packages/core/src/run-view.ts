@@ -141,6 +141,21 @@ export function instructionRefusal(worker: RunWorker | undefined, live: boolean)
   return undefined
 }
 
+/** Whether a run is live: main says so and its events haven't told `run.finish` yet. */
+export function runIsLive(view: RunView, live: boolean): boolean {
+  return live && view.finish === undefined
+}
+
+/** Whether the worker can be stopped now: its run is live and it is running. */
+export function canStopWorker(worker: RunWorker, live: boolean): boolean {
+  return live && worker.state === "running"
+}
+
+/** The run's failed workers, in round order. */
+export function failedWorkers(view: RunView): RunWorker[] {
+  return view.rounds.flatMap((r) => r.workers).filter((w) => w.state === "failed")
+}
+
 /** An instruction this screen sent: its text, and how many outcomes the worker had when it was sent. */
 export interface SentInstruction {
   readonly text: string

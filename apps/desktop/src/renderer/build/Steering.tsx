@@ -90,7 +90,9 @@ export function InstructionField({
   const [text, setText] = useState("")
   const [error, setError] = useState<string>()
   const reasonId = useId()
+  const emptyId = useId()
   const disabled = refusal !== undefined
+  const empty = text.trim() === ""
   const send = () => {
     const trimmed = text.trim()
     if (disabled || trimmed === "") return
@@ -136,10 +138,20 @@ export function InstructionField({
             fontSize: 13
           }}
         />
-        <button type="submit" disabled={disabled || text.trim() === ""} style={secondaryOf(disabled || text.trim() === "")}>
+        <button
+          type="submit"
+          disabled={disabled || empty}
+          aria-describedby={disabled ? reasonId : empty ? emptyId : undefined}
+          style={secondaryOf(disabled || empty)}
+        >
           {t("build.instruction.send")}
         </button>
       </div>
+      {!disabled && empty ? (
+        <p id={emptyId} style={note}>
+          {t("build.instruction.emptyReason")}
+        </p>
+      ) : null}
       {refusal ? (
         <p id={reasonId} style={note}>
           {t(refusalText[refusal], { ticket })}
@@ -313,7 +325,7 @@ function useHeldUntil(until: string | undefined): boolean {
 function WhyTheRestWait({ spec, failed }: { spec: number; failed: readonly RunWorker[] }) {
   const project = useProject()
   const { data: plan } = useBuildPlan(project, spec)
-  const waits = plan?.waits ?? []
+  const waits = plan?.waiting ?? []
   if (failed.length === 0 && waits.length === 0) return <p style={note}>{t("build.finish.waitOnBlockers")}</p>
   return (
     <ul style={list}>
@@ -322,9 +334,9 @@ function WhyTheRestWait({ spec, failed }: { spec: number; failed: readonly RunWo
           {t("build.finish.failedTicket", { ticket: w.ticket, reason: w.reason ?? t("build.worker.state.failed") })}
         </li>
       ))}
-      {waits.map(({ ticket, reason }) => (
+      {waits.map(({ ticket, reasons }) => (
         <li key={`wait-${ticket.number}`} style={note}>
-          {t("build.finish.waitingTicket", { ticket: ticket.number, reason: waitText(reason) })}
+          {t("build.finish.waitingTicket", { ticket: ticket.number, reason: reasons.map((r) => r.sentence).join("; ") })}
         </li>
       ))}
     </ul>
