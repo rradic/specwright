@@ -45,7 +45,17 @@ function EngineSync({ project }: { project: string }) {
     [bridge, client, project]
   )
   useEffect(() => bridge.on("chatUpdated", (update) => applyChatUpdate(client, project, update)), [bridge, client, project])
-  useEffect(() => bridge.on("runEvent", (event) => applyRunEvent(client, project, event)), [bridge, client, project])
+  useEffect(
+    () =>
+      bridge.on("runEvent", (event) => {
+        applyRunEvent(client, project, event)
+        // A worker starting, failing or merging, or a run ending, changes the sidebar's ticket states.
+        if (event.kind.startsWith("worker.") || event.kind.startsWith("run.")) {
+          void client.invalidateQueries({ queryKey: chipChoicesKey(project) })
+        }
+      }),
+    [bridge, client, project]
+  )
 
   useEffect(() => {
     // A failed refresh or pause leaves the last overview showing; the engine's next read reports its reason.

@@ -5,6 +5,7 @@ import { CHAT_MODELS, modelName } from "../chat/models"
 import { useAgents } from "../data/agents"
 import { chatModelKey, useChatModel } from "../data/chat"
 import { t } from "../i18n/t"
+import { reasonOf } from "../reasonOf"
 import { colors, radius, target } from "../theme/tokens"
 
 /**
@@ -72,7 +73,7 @@ function ModelChoice() {
       () => setNotice(undefined),
       (e: unknown) => {
         client.setQueryData(chatModelKey, model)
-        setNotice(t("agent.model.failed", { reason: e instanceof Error ? e.message : String(e) }))
+        setNotice(t("agent.model.failed", { reason: reasonOf(e) }))
       }
     )
   }

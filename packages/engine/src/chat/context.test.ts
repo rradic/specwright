@@ -207,4 +207,15 @@ describe("chips (#60)", () => {
       glossary: "GLOSSARY.md"
     })
   })
+
+  it("shows a ticket a run is building as in progress and one it failed as failed (#59)", async () => {
+    const { tracker } = fakeTracker()
+    const runState = async () => ({ inProgress: new Set([59]), failed: new Set([60]) })
+    const { specs } = await chipChoices({ tracker, root: dir, runState })
+    expect(specs[0]?.tickets.map((t) => [t.number, t.state])).toEqual([
+      [57, "done"],
+      [59, "in-progress"],
+      [60, "failed"]
+    ])
+  })
 })

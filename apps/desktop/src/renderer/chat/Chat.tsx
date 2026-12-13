@@ -16,6 +16,7 @@ import { useArtifactPanel } from "../artifacts/store"
 import { useBridge } from "../bridge/BridgeProvider"
 import { chatSessionKey, useChatSession, useChipChoices } from "../data/chat"
 import { t } from "../i18n/t"
+import { reasonOf } from "../reasonOf"
 import { secondaryButton } from "../settings/buttons"
 import { type TerminalLayout, TerminalPanel } from "../terminal/TerminalPanel"
 import { colors, fonts, radius, target } from "../theme/tokens"
@@ -729,8 +730,6 @@ function WorkingDot() {
     />
   )
 }
-
-const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 function primaryButton(disabled: boolean): CSSProperties {
   return {

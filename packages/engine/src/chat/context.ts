@@ -87,6 +87,14 @@ export interface ChipSource {
   readonly tracker: ChipTracker
   /** The project's working tree. */
   readonly root: string
+  /** The tickets a spec's live run is building and the ones its live or latest run failed; none without a run. */
+  readonly runState?: (spec: number) => Promise<RunTickets>
+}
+
+/** What a run knows of a lane's tickets. */
+export interface RunTickets {
+  readonly inProgress: ReadonlySet<number>
+  readonly failed: ReadonlySet<number>
 }
 
 /** Reads every chip's current content, in order. */
@@ -146,7 +154,8 @@ async function readAttachment(chip: Chip, { tracker, root }: ChipSource): Promis
 }
 
 /** A ticket's state as the lane sees it; a chip knows of no run, so never in progress or failed. */
-const stateOf = (ticket: Ticket, done: ReadonlySet<number>) => ticketState(ticket, { done, inProgress: new Set(), failed: new Set() })
+const stateOf = (ticket: Ticket, done: ReadonlySet<number>, run?: RunTickets) =>
+  ticketState(ticket, { done, inProgress: run?.inProgress ?? new Set(), failed: run?.failed ?? new Set() })
 
 async function fileAttachment(chip: Chip, root: string, path: string): Promise<Attachment> {
   const inside = relative(resolve(root), resolve(root, path))
@@ -157,7 +166,7 @@ async function fileAttachment(chip: Chip, root: string, path: string): Promise<A
 
 /**
  * What the composer offers to attach; the chat sidebar draws its spec tree from the same read (#59).
- * A ticket's state is the lane's, as on a chip: never in progress or failed, which only a run knows.
+ * A ticket's state is the lane's, with the live or latest run's in progress and failed when the source knows them.
  */
 export interface ChipChoices {
   readonly specs: readonly {
@@ -171,7 +180,7 @@ export interface ChipChoices {
   readonly glossary?: string
 }
 
-export async function chipChoices({ tracker, root }: ChipSource): Promise<ChipChoices> {
+export async function chipChoices({ tracker, root, runState }: ChipSource): Promise<ChipChoices> {
   const [specs, adrFolder, glossary] = await Promise.all([
     tracker.specs().then((r) => r.value),
     firstExisting(root, ADR_FOLDERS),
@@ -179,11 +188,15 @@ export async function chipChoices({ tracker, root }: ChipSource): Promise<ChipCh
   ])
   const withTickets = await Promise.all(
     specs.map(async (s) => {
-      const [tickets, done] = await Promise.all([tracker.tickets(s.number), tracker.done(s.number)])
+      const [tickets, done, run] = await Promise.all([
+        tracker.tickets(s.number),
+        tracker.done(s.number),
+        runState?.(s.number).catch(() => undefined)
+      ])
       return {
         number: s.number,
         title: s.title,
-        tickets: tickets.value.map((t) => ({ number: t.number, title: t.title, state: stateOf(t, done) }))
+        tickets: tickets.value.map((t) => ({ number: t.number, title: t.title, state: stateOf(t, done, run) }))
       }
     })
   )

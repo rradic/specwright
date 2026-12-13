@@ -1,10 +1,11 @@
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react"
+import { type CSSProperties, type ReactNode, useState } from "react"
 import type { SessionListItem } from "../../shared/bridge"
 import { useArtifactPanel } from "../artifacts/store"
 import { useBridge } from "../bridge/BridgeProvider"
 import { useChatSessions, useChipChoices } from "../data/chat"
 import { useProject } from "../data/ProjectData"
 import { type MessageKey, t } from "../i18n/t"
+import { reasonOf } from "../reasonOf"
 import { changeTabs } from "../shell/changeTabs"
 import { colors, fonts, radius, target } from "../theme/tokens"
 import { TicketStateBadge, ticketStateName } from "../ui/TicketStateBadge"
@@ -18,11 +19,6 @@ const dayLabel: Record<DayGroup, MessageKey> = {
   older: "chat.sidebar.day.older"
 }
 
-/** ⌘N, and only that: not with Ctrl, Alt or Shift. */
-const isNew = (e: KeyboardEvent) => e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "n"
-
-const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
-
 /**
  * The Chat screen's sidebar (spec #50, ticket #59): "New session ⌘N", this project's sessions
  * grouped by day with a search by title, and the project's specs with their tickets and states. A
@@ -31,19 +27,7 @@ const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
 export function ChatSidebar({ active }: { active: string | undefined }) {
   const start = useNewSession()
   const [notice, setNotice] = useState<string>()
-  const startRef = useRef(start)
-  startRef.current = start
-
-  const newSession = () => void startRef.current().then(setNotice)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!isNew(e)) return
-      e.preventDefault()
-      void startRef.current().then(setNotice)
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [])
+  const newSession = () => void start().then(setNotice)
 
   return (
     <nav

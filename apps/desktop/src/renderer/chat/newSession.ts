@@ -3,9 +3,8 @@ import { useBridge } from "../bridge/BridgeProvider"
 import { chatModelKey, useChatModel } from "../data/chat"
 import { useProject } from "../data/ProjectData"
 import { t } from "../i18n/t"
+import { reasonOf } from "../reasonOf"
 import { changeTabs } from "../shell/changeTabs"
-
-const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /**
  * Starts a session in the project on the agent picker's model (#59) and opens its tab; resolves

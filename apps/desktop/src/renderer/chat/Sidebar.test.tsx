@@ -9,6 +9,7 @@ import { ProjectData } from "../data/ProjectData"
 import { AgentPicker } from "../shell/AgentPicker"
 import { initialUiState, useUiStore } from "../ui/store"
 import { Chat } from "./Chat"
+import { NewSessionShortcut } from "./NewSessionShortcut"
 
 vi.mock("../artifacts/Editor", () => ({
   CodeEditor: (p: { value: string; label: string }) => <textarea aria-label={p.label} value={p.value} readOnly />
@@ -20,7 +21,7 @@ const item = (id: string, title: string, updated: string, working = false): Sess
   status: { working, queued: [] }
 })
 
-function renderSidebar(overrides: FakeBridgeImpl = {}) {
+function renderSidebar(overrides: FakeBridgeImpl = {}, { chat = true } = {}) {
   const created: unknown[] = []
   const bridge = createFakeBridge({
     chatCreate: async (payload) => {
@@ -49,11 +50,11 @@ function renderSidebar(overrides: FakeBridgeImpl = {}) {
     <BridgeProvider bridge={bridge}>
       <ProjectData project={PROJECT} client={new QueryClient()}>
         <AgentPicker />
-        <Chat />
+        {chat ? <Chat /> : <NewSessionShortcut />}
       </ProjectData>
     </BridgeProvider>
   )
-  return { bridge, created, sidebar: screen.getByRole("navigation", { name: "Sessions and specs" }) }
+  return { bridge, created, sidebar: chat ? screen.getByRole("navigation", { name: "Sessions and specs" }) : undefined! }
 }
 
 beforeEach(() => {
@@ -174,8 +175,8 @@ describe("the chat sidebar's specs (#59)", () => {
 })
 
 describe("New session (#59)", () => {
-  it("starts a session on ⌘N and opens its tab", async () => {
-    const { created } = renderSidebar()
+  it("starts a session on ⌘N from any screen, not only Chat, and opens its tab", async () => {
+    const { created } = renderSidebar({}, { chat: false })
     await screen.findByRole("combobox", { name: "Model for new sessions" })
 
     fireEvent.keyDown(window, { key: "n", ctrlKey: true })
