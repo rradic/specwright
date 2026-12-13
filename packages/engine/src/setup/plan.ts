@@ -16,8 +16,9 @@ export interface QuestionAnswers {
 }
 
 /** Who gives tickets `ready-for-agent` (`triage.ready_by`). */
-export type ReadyBy = "human" | "agent"
-export const READY_BY: readonly ReadyBy[] = ["human", "agent"]
+/** Only `human` is specified (brief §8); a second value waits for triage by an agent. */
+export type ReadyBy = "human"
+export const READY_BY: readonly ReadyBy[] = ["human"]
 
 /**
  * What "Skip, use defaults" settles without asking (agents per role, parallel limit, `ready_by`)

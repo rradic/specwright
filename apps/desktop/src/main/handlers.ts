@@ -6,10 +6,10 @@ import type {
   OnboardingAnswers,
   OnboardingView,
   ProjectOverview,
-  ProjectSettingsView,
   ProjectSummary,
   RecentProject,
   SaveCredentialResult,
+  SettingsResult,
   Started,
   TerminalSize
 } from "../shared/bridge"
@@ -42,8 +42,8 @@ export interface HandlerDeps {
   readonly setup: {
     view(project: string, answers: OnboardingAnswers): Promise<OnboardingView>
     apply(project: string, answers: OnboardingAnswers): Promise<void>
-    settings(project: string): Promise<ProjectSettingsView>
-    saveSettings(project: string, change: OnboardingAnswers): Promise<ProjectSettingsView>
+    settings(project: string): Promise<SettingsResult>
+    saveSettings(project: string, change: OnboardingAnswers): Promise<SettingsResult>
   }
   /** The user's credentials: app state's rows, sealed and opened with `safeStorage` (the engine's `storeClaudeCredential` and `readCredentials`). */
   readonly credentials: {
@@ -60,8 +60,12 @@ export interface HandlerDeps {
   }
   /** Whether `claude` is on the PATH (the engine's `onPath`). */
   readonly agents: () => Promise<AgentAvailability>
-  /** The engine of each open project (`createProjectEngines`); throws for a project with none. */
-  readonly engines: { get(path: string): ProjectEngine }
+  /** The engine of each open project (`createProjectEngines`); `get` throws for a project with none. */
+  readonly engines: {
+    get(path: string): ProjectEngine
+    /** Restarts the project's engine so it reads its config again. */
+    reload(path: string): void
+  }
 }
 
 /** One handler per bridge channel; a channel without a handler fails typecheck. */
@@ -84,7 +88,12 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       return undefined
     },
     projectSettings: (project) => deps.setup.settings(project),
-    saveProjectSettings: ({ project, change }) => deps.setup.saveSettings(project, change),
+    saveProjectSettings: async ({ project, change }) => {
+      const result = await deps.setup.saveSettings(project, change)
+      // The engine read project.yaml when it opened; a saved change must reach it.
+      if (result.ok) deps.engines.reload(project)
+      return result
+    },
     overview: (path) => deps.engines.get(path).overview(),
     refresh: async (path) => {
       await deps.engines.get(path).refresh()

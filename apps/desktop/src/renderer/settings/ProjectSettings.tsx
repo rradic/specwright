@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from "react"
-import type { AgentRole, ProjectSettingsView, ReadyBy } from "../../shared/bridge"
-import { useProjectSettings, useSaveProjectSettings } from "../data/projectSettings"
+import type { AgentRole, ProjectSettingsView, ReadyBy, SettingsRefusal } from "../../shared/bridge"
+import { SettingsRefused, useProjectSettings, useSaveProjectSettings } from "../data/projectSettings"
 import { type MessageKey, t } from "../i18n/t"
 import { QuestionCard } from "../onboarding/QuestionCard"
 import { colors, fonts, radius, target } from "../theme/tokens"
@@ -12,8 +12,18 @@ const roleLabels: Record<AgentRole, MessageKey> = {
   fixer: "settings.project.agents.fixer"
 }
 const readyByLabels: Record<ReadyBy, MessageKey> = {
-  human: "settings.project.readyBy.human",
-  agent: "settings.project.readyBy.agent"
+  human: "settings.project.readyBy.human"
+}
+
+const refusalLabels: Record<SettingsRefusal, MessageKey> = {
+  notSetUp: "settings.project.refusal.notSetUp",
+  openQuestions: "settings.project.refusal.openQuestions",
+  parallelLimit: "settings.project.refusal.parallelLimit"
+}
+
+/** The reason for a notice: the engine's refusal in the locale's words, or a generic one for any other failure. */
+function reason(error: Error): string {
+  return t(error instanceof SettingsRefused ? refusalLabels[error.refusal] : "settings.project.refusal.failed")
 }
 
 /** The parallel limits offered; a larger one the file holds is offered too. */
@@ -44,7 +54,7 @@ function Body({ project }: { project: string }) {
   if (settings.isError) {
     return (
       <p role="alert" style={{ margin: 0, fontSize: 13 }}>
-        {t("settings.project.loadFailed", { reason: settings.error.message })}
+        {t("settings.project.loadFailed", { reason: reason(settings.error) })}
       </p>
     )
   }
@@ -59,7 +69,7 @@ function Fields({ project, view }: { project: string; view: ProjectSettingsView 
     <>
       {save.isError ? (
         <p role="alert" style={{ margin: 0, fontSize: 13 }}>
-          {t("settings.project.saveFailed", { reason: save.error.message })}
+          {t("settings.project.saveFailed", { reason: reason(save.error) })}
         </p>
       ) : null}
       {view.questions.map((q) => (

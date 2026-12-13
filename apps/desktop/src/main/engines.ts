@@ -12,6 +12,8 @@ export interface EngineProcess {
 export interface ProjectEngines extends ProjectEngineHost {
   /** The open project's engine; throws for a project with none running. */
   get(path: string): ProjectEngine
+  /** Replaces the project's engine with a fresh process that reads its config again; no-op for a project with none. */
+  reload(path: string): void
 }
 
 /**
@@ -21,9 +23,11 @@ export interface ProjectEngines extends ProjectEngineHost {
  */
 export function createProjectEngines(spawn: (path: string, onExit: (code: number) => void) => EngineProcess): ProjectEngines {
   const running = new Map<string, EngineProcess>()
-  return {
+  const listeners = new Map<string, (update: OverviewUpdate) => void>()
+  const engines: ProjectEngines = {
     start(path, onUpdate) {
       if (running.has(path)) return
+      listeners.set(path, onUpdate)
       const started = spawn(path, (code) => {
         if (running.get(path) !== started) return
         running.set(path, { engine: exitedEngine(code), stop: () => {} })
@@ -35,6 +39,14 @@ export function createProjectEngines(spawn: (path: string, onExit: (code: number
     stop(path) {
       running.get(path)?.stop()
       running.delete(path)
+      listeners.delete(path)
+    },
+    reload(path) {
+      const onUpdate = listeners.get(path)
+      if (onUpdate === undefined) return
+      running.get(path)?.stop()
+      running.delete(path)
+      engines.start(path, onUpdate)
     },
     get(path) {
       const found = running.get(path)
@@ -42,6 +54,7 @@ export function createProjectEngines(spawn: (path: string, onExit: (code: number
       return found.engine
     }
   }
+  return engines
 }
 
 /** Calls reject with the tag `engineExited` and the exit code as the message; the renderer words it. */

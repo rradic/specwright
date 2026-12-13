@@ -168,36 +168,37 @@ export interface Settled {
   readonly models: Readonly<Record<AgentRole, string>>
 }
 
+/** Why Settings → Project did not read or save: data the renderer words from its locale file. */
+export type SettingsRefusal = "notSetUp" | "openQuestions" | "parallelLimit"
+
+export type SettingsResult =
+  | { readonly ok: true; readonly view: ProjectSettingsView }
+  | { readonly ok: false; readonly refusal: SettingsRefusal }
+
 /** Settings → Project for a set-up project: the same plan onboarding asks, read from its `project.yaml`. */
-export async function projectSettingsView(root: string, options: ScanOptions = {}): Promise<ProjectSettingsView> {
+export async function projectSettingsView(root: string, options: ScanOptions = {}): Promise<SettingsResult> {
   const scan = await scanRepo(root, options)
-  return settingsView(scan, await configuredProject(scan))
+  const existing = await readConfig(scan.root)
+  if (existing === undefined) return { ok: false, refusal: "notSetUp" }
+  return { ok: true, view: settingsView(scan, existing) }
 }
 
 /**
  * Saves a change made in Settings → Project through onboarding's plan and `project.yaml` writer, so
  * unknown keys and comments survive; nothing is committed. Only `project.yaml` is written: the
- * logs line and the skeleton glossary are onboarding's. Returns the view as saved.
+ * logs line and the skeleton glossary are onboarding's. Returns the view as saved, or why it
+ * refused, writing nothing.
  */
-export async function saveProjectSettings(
-  root: string,
-  answers: OnboardingAnswers,
-  options: ScanOptions = {}
-): Promise<ProjectSettingsView> {
+export async function saveProjectSettings(root: string, answers: OnboardingAnswers, options: ScanOptions = {}): Promise<SettingsResult> {
   const scan = await scanRepo(root, options)
-  const existing = await configuredProject(scan)
-  const open = settingsView(scan, existing, answers)
-    .questions.filter((q) => q.answer === undefined)
-    .map((q) => q.id)
-  if (open.length > 0) throw new Error(`The project's config has open questions: ${open.join(", ")}`)
-  await writeProject(scan, existing, answers)
-  return settingsView(scan, await configuredProject(scan))
-}
-
-async function configuredProject(scan: RepoScan): Promise<string> {
   const existing = await readConfig(scan.root)
-  if (existing === undefined) throw new Error(`The project is not set up: it has no ${CONFIG_FILE}`)
-  return existing
+  if (existing === undefined) return { ok: false, refusal: "notSetUp" }
+  if (answers.maxParallel !== undefined && !isCount(answers.maxParallel)) return { ok: false, refusal: "parallelLimit" }
+  if (settingsView(scan, existing, answers).questions.some((q) => q.answer === undefined)) {
+    return { ok: false, refusal: "openQuestions" }
+  }
+  await writeProject(scan, existing, answers)
+  return { ok: true, view: settingsView(scan, (await readConfig(scan.root)) ?? existing) }
 }
 
 function settingsView(scan: RepoScan, existing: string, answers: OnboardingAnswers = {}): ProjectSettingsView {

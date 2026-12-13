@@ -73,6 +73,8 @@ export {
   onboardingYaml,
   type ProjectSettingsView,
   projectSettingsView,
+  type SettingsRefusal,
+  type SettingsResult,
   type Settled,
   saveProjectSettings,
   type YamlLine

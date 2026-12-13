@@ -63,4 +63,19 @@ describe("project engines (#38)", () => {
     expect(got).toEqual([{ ok: false, kind: "engineExited", code: 1 }])
     await expect(engines.get("/a").overview()).rejects.toMatchObject({ _tag: "engineExited", message: "1" })
   })
+
+  it("reload replaces a project's engine with a fresh process that reports to the same window", async () => {
+    const fake = fakeSpawn()
+    const engines = createProjectEngines(fake.spawn)
+    const got: OverviewUpdate[] = []
+
+    engines.start("/a", (u) => got.push(u))
+    engines.reload("/a")
+    engines.reload("/unopened")
+    fake.listeners.get("/a")?.({ ok: false, reason: "gone" })
+
+    expect(fake.spawned).toEqual(["/a", "/a"])
+    expect(fake.stopped).toEqual(["/a"])
+    expect(got).toEqual([{ ok: false, reason: "gone" }])
+  })
 })

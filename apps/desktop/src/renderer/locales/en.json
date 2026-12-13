@@ -150,5 +150,8 @@
   "settings.project.maxParallel": "Tickets built in parallel",
   "settings.project.readyBy": "Who gives tickets ready-for-agent",
   "settings.project.readyBy.human": "A human",
-  "settings.project.readyBy.agent": "An agent"
+  "settings.project.refusal.notSetUp": "the project is not set up yet (it has no .specwright/project.yaml).",
+  "settings.project.refusal.openQuestions": "a question of the config would be left unanswered.",
+  "settings.project.refusal.parallelLimit": "the parallel limit must be a whole number above 0.",
+  "settings.project.refusal.failed": "the write failed unexpectedly."
 }

@@ -155,6 +155,12 @@ describe("applyOnboarding", () => {
   })
 })
 
+async function settingsOf(root: string) {
+  const result = await projectSettingsView(root)
+  if (!result.ok) throw new Error(result.refusal)
+  return result.view
+}
+
 describe("saveProjectSettings", () => {
   const handWritten = [
     "# Shop's Specwright config, kept by hand",
@@ -186,18 +192,17 @@ describe("saveProjectSettings", () => {
     expect((await loadProjectConfig(root)).build.maxParallel).toBe(2)
   })
 
-  it("edits the fields Skip settled: an agent's model and who gives ready-for-agent", async () => {
+  it("edits the fields Skip settled: an agent's model", async () => {
     const root = await repo({ ".specwright/project.yaml": handWritten })
 
-    await saveProjectSettings(root, { models: { implementer: "claude-sonnet-5-5" }, readyBy: "agent" })
+    await saveProjectSettings(root, { models: { implementer: "claude-sonnet-5-5" } })
 
     const text = await read(root, ".specwright/project.yaml")
     expect(text).toContain("  implementer: { agent: claude-code, model: claude-sonnet-5-5 }\n")
-    expect(text).toContain("triage:\n  ready_by: agent\n")
-    const view = await projectSettingsView(root)
+    const view = await settingsOf(root)
     expect(view.settled).toEqual({
       maxParallel: 4,
-      readyBy: "agent",
+      readyBy: "human",
       models: { implementer: "claude-sonnet-5-5", reviewer: "claude-opus-5-5", fixer: "claude-sonnet-5-5" }
     })
   })
@@ -216,7 +221,7 @@ describe("saveProjectSettings", () => {
   it("shows a value the scan did not propose as the chosen option", async () => {
     const root = await repo({ ".specwright/project.yaml": handWritten.replace("base: main", "base: develop") })
 
-    const base = (await projectSettingsView(root)).questions.find((q) => q.id === "base")
+    const base = (await settingsOf(root)).questions.find((q) => q.id === "base")
 
     expect(base?.answer).toBe("develop")
     expect(base?.options.map((o) => o.value)).toContain("develop")
@@ -225,23 +230,25 @@ describe("saveProjectSettings", () => {
   it("asks no Claude question: a credential is an account, not project config", async () => {
     const root = await repo({ ".specwright/project.yaml": handWritten })
 
-    const view = await saveProjectSettings(root, { pr: "none" })
+    const result = await saveProjectSettings(root, { pr: "none" })
 
-    expect(view.questions.map((q) => q.id)).toEqual(["source", "pr", "base", "adr", "glossary"])
-    expect(view.questions.find((q) => q.id === "pr")?.answer).toBe("none")
+    const view = result.ok ? result.view : undefined
+    expect(view?.questions.map((q) => q.id)).toEqual(["source", "pr", "base", "adr", "glossary"])
+    expect(view?.questions.find((q) => q.id === "pr")?.answer).toBe("none")
   })
 
   it("refuses a project that is not set up, writing nothing", async () => {
     const root = await repo()
 
-    await expect(saveProjectSettings(root, { maxParallel: 2 })).rejects.toThrow(/not set up/)
+    expect(await saveProjectSettings(root, { maxParallel: 2 })).toEqual({ ok: false, refusal: "notSetUp" })
+    expect(await projectSettingsView(root)).toEqual({ ok: false, refusal: "notSetUp" })
     await expect(read(root, ".specwright/project.yaml")).rejects.toThrow()
   })
 
   it.each([0, 1.5])("refuses a parallel limit of %s, writing nothing", async (maxParallel) => {
     const root = await repo({ ".specwright/project.yaml": handWritten })
 
-    await expect(saveProjectSettings(root, { maxParallel })).rejects.toThrow(/parallel/)
+    expect(await saveProjectSettings(root, { maxParallel })).toEqual({ ok: false, refusal: "parallelLimit" })
     expect(await read(root, ".specwright/project.yaml")).toBe(handWritten)
   })
 })

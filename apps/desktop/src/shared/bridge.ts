@@ -45,7 +45,7 @@ export interface QuestionAnswers {
 }
 
 /** Who gives tickets `ready-for-agent` (the engine's `ReadyBy`). */
-export type ReadyBy = "human" | "agent"
+export type ReadyBy = "human"
 
 /** A role an agent plays in a build (the engine's `AgentRole`). */
 export type AgentRole = "implementer" | "reviewer" | "fixer"
@@ -127,6 +127,13 @@ export interface ProjectSettingsView {
   readonly models: readonly string[]
   readonly readyBy: readonly ReadyBy[]
 }
+
+/** Why Settings → Project did not read or save (the engine's `SettingsRefusal`); the renderer words it from its locale file. */
+export type SettingsRefusal = "notSetUp" | "openQuestions" | "parallelLimit"
+
+export type SettingsResult =
+  | { readonly ok: true; readonly view: ProjectSettingsView }
+  | { readonly ok: false; readonly refusal: SettingsRefusal }
 
 /** A change made in Settings → Project: only the fields it changes. */
 export interface ProjectSettingsChange {
@@ -217,9 +224,12 @@ export const channels = {
   /** Writes the project's setup from complete answers; nothing is committed. */
   applyOnboarding: channel<OnboardingRequest, undefined>(),
   /** Settings → Project of a set-up project: the questions onboarding asks and the values it settled. */
-  projectSettings: channel<string, ProjectSettingsView>(),
-  /** Writes a change to `project.yaml` through onboarding's plan, keeping unknown keys and comments; nothing is committed. */
-  saveProjectSettings: channel<ProjectSettingsChange, ProjectSettingsView>(),
+  projectSettings: channel<string, SettingsResult>(),
+  /**
+   * Writes a change to `project.yaml` through onboarding's plan, keeping unknown keys and comments;
+   * nothing is committed. A saved change restarts the project's engine so it reads the new config.
+   */
+  saveProjectSettings: channel<ProjectSettingsChange, SettingsResult>(),
   /** The source, base and specs of the project at a folder, read by its engine. */
   overview: channel<string, ProjectOverview>(),
   /** Asks the project's engine to check its tracker for changes now (window focus). */
