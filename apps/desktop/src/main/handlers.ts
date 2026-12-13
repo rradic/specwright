@@ -201,7 +201,7 @@ export interface HandlerDeps {
   }
   /** The terminal panel's shells of every project window (the engine's `createTerminals`, #65). */
   readonly terminals: {
-    open(project: string, size: TerminalSize): ShellView
+    open(project: string, size: TerminalSize, prepared?: string): ShellView
     write(shell: string, data: string): void
     resize(shell: string, size: TerminalSize): void
     close(shell: string): void
@@ -331,7 +331,7 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       return undefined
     },
     shells: (project) => deps.terminals.list(project),
-    shellOpen: ({ project, size }) => deps.terminals.open(project, size),
+    shellOpen: ({ project, size, prepared }) => deps.terminals.open(project, size, prepared),
     shellInput: ({ shell, data }) => {
       deps.terminals.write(shell, data)
       return undefined

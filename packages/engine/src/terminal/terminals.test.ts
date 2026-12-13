@@ -131,3 +131,29 @@ describe("⌘I's output of a shell (#66)", () => {
     expect(shown.at(-1)).toBe("$")
   })
 })
+
+describe("a prepared command (#68)", () => {
+  const command = "git merge-tree --write-tree --name-only spec-50-build main"
+
+  it("opens a new shell and types the command on its input line once the shell shows its prompt, without a newline", () => {
+    const { ptys, terminals } = setup()
+    const shell = terminals.open("/work/shop", { cols: 80, rows: 24 }, command)
+    expect(ptys.made[0]?.options.cwd).toBe("/work/shop")
+    // Keys sent before the shell reads its input line could be lost: nothing is typed yet.
+    expect(ptys.made[0]?.written).toEqual([])
+    ptys.made[0]?.data("$ ")
+    ptys.made[0]?.data("more")
+    expect(ptys.made[0]?.written).toEqual([command])
+    expect(ptys.made[0]?.written.join("")).not.toMatch(/[\r\n]/)
+    // The panel labels it, also when it mounts again.
+    expect(shell.prepared).toBe(command)
+    expect(terminals.list("/work/shop")[0]?.prepared).toBe(command)
+  })
+
+  it("refuses a command with a line break, which would run by itself, and opens no shell", () => {
+    const { ptys, terminals } = setup()
+    expect(() => terminals.open("/p", { cols: 80, rows: 24 }, "git status\nrm -rf x")).toThrow(/line break/)
+    expect(() => terminals.open("/p", { cols: 80, rows: 24 }, "git status\r")).toThrow(/line break/)
+    expect(ptys.made).toEqual([])
+  })
+})

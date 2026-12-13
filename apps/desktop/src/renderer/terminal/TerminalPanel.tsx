@@ -26,7 +26,7 @@ type OpenShells = readonly OpenShell[]
 const noOutputYet = (): Map<string, ShellEvent[]> => new Map()
 
 /** The size a shell starts at, before its view measures itself and resizes it. */
-const START_SIZE = { cols: 80, rows: 12 }
+export const START_SIZE = { cols: 80, rows: 12 }
 
 /** ⌃` (Control and the backquote key), on every keyboard layout that has the key. */
 const isToggle = (event: KeyboardEvent) => event.ctrlKey && !event.metaKey && (event.code === "Backquote" || event.key === "`")
@@ -279,6 +279,10 @@ export function TerminalPanel({ layout, onLayout, session }: TerminalPanelProps)
           </p>
         ) : null}
         {shells.length === 0 ? <p style={{ ...note, padding: 16 }}>{t("terminal.none")}</p> : null}
+        {/* A command Specwright typed but never runs (#68): the user reads it and decides. */}
+        {shells.find((shell) => shell.id === shown)?.prepared === undefined ? null : (
+          <p style={{ ...note, padding: "6px 12px", borderBottom: `1px solid ${colors.border}` }}>{t("terminal.prepared")}</p>
+        )}
         {shells.map((shell) => (
           <ShellScreen
             key={shell.id}

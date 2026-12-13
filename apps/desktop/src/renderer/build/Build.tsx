@@ -113,7 +113,7 @@ function RunScreen({ spec, run, live }: { spec: number; run: string; live: boole
         </div>
       </aside>
       <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
-        {view.finish ? <RunBanner spec={spec} finish={view.finish} failed={failedWorkers(view)} /> : null}
+        {view.finish ? <RunBanner spec={spec} lane={stream.events[0]?.lane} finish={view.finish} failed={failedWorkers(view)} /> : null}
         {worker ? (
           <WorkerPane
             key={worker.ticket}

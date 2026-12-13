@@ -1,11 +1,22 @@
-import { type FinishReason, type InstructionRefusal, type RunFinishView, type RunWorker, runView, type Step } from "@specwright/core"
+import {
+  type FinishReason,
+  type InstructionRefusal,
+  laneConflictCommand,
+  type RunFinishView,
+  type RunWorker,
+  runView,
+  type Step
+} from "@specwright/core"
 import { type CSSProperties, useEffect, useId, useState } from "react"
 import type { RunSummary } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 import { useBuildPlan, useLaneRuns, usePastRun, useStartRun } from "../data/build"
+import { useOverview } from "../data/overview"
 import { useProject } from "../data/ProjectData"
 import { type MessageKey, t } from "../i18n/t"
+import { START_SIZE } from "../terminal/TerminalPanel"
 import { colors, fonts, radius, statusColors, target } from "../theme/tokens"
+import { useUiStore } from "../ui/store"
 import { primary, secondary, secondaryOf } from "./buttons"
 
 /**
@@ -207,7 +218,18 @@ const outcome: Record<FinishReason, { readonly color: string; readonly shape: st
 }
 
 /** The end-of-run banner: why the run ended and the one next action that fits. */
-export function RunBanner({ spec, finish, failed }: { spec: number; finish: RunFinishView; failed: readonly RunWorker[] }) {
+export function RunBanner({
+  spec,
+  lane,
+  finish,
+  failed
+}: {
+  spec: number
+  /** The run's lane, from its events; absent only before its first event. */
+  lane: string | undefined
+  finish: RunFinishView
+  failed: readonly RunWorker[]
+}) {
   const { color, shape, heading } = outcome[finish.reason]
   const until = finish.until === undefined ? undefined : clockTime(finish.until)
   return (
@@ -231,13 +253,23 @@ export function RunBanner({ spec, finish, failed }: { spec: number; finish: RunF
       <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
         <strong style={{ fontSize: 13 }}>{t(heading, { until: until ?? t("build.finish.rateLimited.later") })}</strong>
         {finish.message ? <p style={{ ...note, whiteSpace: "pre-wrap", fontFamily: fonts.mono, fontSize: 12 }}>{finish.message}</p> : null}
-        <BannerAction spec={spec} finish={finish} failed={failed} />
+        <BannerAction spec={spec} lane={lane} finish={finish} failed={failed} />
       </div>
     </section>
   )
 }
 
-function BannerAction({ spec, finish, failed }: { spec: number; finish: RunFinishView; failed: readonly RunWorker[] }) {
+function BannerAction({
+  spec,
+  lane,
+  finish,
+  failed
+}: {
+  spec: number
+  lane: string | undefined
+  finish: RunFinishView
+  failed: readonly RunWorker[]
+}) {
   switch (finish.reason) {
     case "done":
       return finish.pr === undefined ? null : <OpenPullRequest url={finish.pr} />
@@ -249,12 +281,41 @@ function BannerAction({ spec, finish, failed }: { spec: number; finish: RunFinis
     case "rate-limited":
       return <BuildAgain spec={spec} until={finish.until} />
     case "lane-conflict":
-      // "Open terminal" with a prepared command arrives with the terminal panel.
-      return <div data-slot="open-terminal" />
+      return lane === undefined ? null : <OpenTerminal lane={lane} />
     case "error":
       // "Open log" arrives with the run log.
       return <div data-slot="open-log" />
   }
+}
+
+/**
+ * "Open terminal" on a lane conflict (#68): a new shell in the project's root with the failed merge
+ * typed on its input line, not run, shown in the Chat screen's terminal panel.
+ */
+function OpenTerminal({ lane }: { lane: string }) {
+  const bridge = useBridge()
+  const project = useProject()
+  const { data: overview } = useOverview(project)
+  const [error, setError] = useState<string>()
+  const open = async () => {
+    setError(undefined)
+    try {
+      // The lane's base, from the overview the window already read, else read now.
+      const base = overview?.ok ? overview.overview.base : (await bridge.overview(project)).base
+      await bridge.shellOpen({ project, size: START_SIZE, prepared: laneConflictCommand(lane, base) })
+      useUiStore.getState().setActiveScreen("chat")
+    } catch (e) {
+      setError(t("build.finish.openTerminal.failed", { reason: reasonOf(e) }))
+    }
+  }
+  return (
+    <div>
+      <button type="button" onClick={() => void open()} style={secondary}>
+        {t("build.finish.openTerminal")}
+      </button>
+      {error ? <p style={{ ...note, marginTop: 6 }}>{error}</p> : null}
+    </div>
+  )
 }
 
 function OpenPullRequest({ url }: { url: string }) {
