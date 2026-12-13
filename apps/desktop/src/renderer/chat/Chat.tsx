@@ -417,7 +417,7 @@ function ToolPill({ call, result }: { call: ToolCall; result: ToolResult | undef
   )
 }
 
-/** A chip's content as it was sent, above its message: collapsed to its label, opened on click. */
+/** A chip's content as it was sent, above its message: collapsed to its label (marked auto when inclusion attached it), opened on click. */
 function AttachmentChip({ block }: { block: SessionBlock & { kind: "attachment" } }) {
   const [open, setOpen] = useState(false)
   const detail = useId()
@@ -427,12 +427,17 @@ function AttachmentChip({ block }: { block: SessionBlock & { kind: "attachment" 
         type="button"
         aria-expanded={open}
         aria-controls={detail}
-        aria-label={t("chat.chip.attached", { label: block.label })}
+        aria-label={t(block.auto ? "chat.chip.attachedAuto" : "chat.chip.attached", { label: block.label })}
         onClick={() => setOpen((o) => !o)}
         style={chipStyle}
       >
         <span aria-hidden="true">{t("chat.chip.mark")}</span>
         {block.label}
+        {block.auto ? (
+          <span aria-hidden="true" style={autoMark}>
+            {t("chat.chip.auto")}
+          </span>
+        ) : null}
       </button>
       {open ? (
         <pre id={detail} style={{ ...code, alignSelf: "stretch" }}>
@@ -825,6 +830,15 @@ export function primaryButton(disabled: boolean): CSSProperties {
     cursor: disabled ? "not-allowed" : "pointer",
     font: "inherit"
   }
+}
+
+/** The "auto" mark of a chip inclusion attached (#77). */
+const autoMark: CSSProperties = {
+  padding: "1px 6px",
+  borderRadius: 999,
+  border: `1px solid ${colors.border}`,
+  color: colors.textMuted,
+  fontSize: 11
 }
 
 const chipStyle: CSSProperties = {

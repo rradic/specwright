@@ -128,6 +128,7 @@ export function createProjectEngines(
       setInclusion: watch((tab: InclusionTab, scope: LibraryScope, path: string, inclusion: Inclusion) =>
         engine.setInclusion(tab, scope, path, inclusion)
       ),
+      includedItems: watch(() => engine.includedItems()),
       saveItem: watch((number: number, body: string, hash: string) => engine.saveItem(number, body, hash)),
       markReady: watch((ticket: number) => engine.markReady(ticket)),
       trackerTool: watch((name: string, input: unknown) => engine.trackerTool(name, input)),
@@ -228,6 +229,7 @@ function exitedEngine(code: number): EngineProcess["engine"] {
     skillDocument: fail,
     inclusion: fail,
     setInclusion: fail,
+    includedItems: fail,
     saveItem: fail,
     markReady: fail,
     trackerTool: fail,

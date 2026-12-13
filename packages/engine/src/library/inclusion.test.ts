@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { listInclusion, missingGlobals, setInclusion } from "./inclusion.js"
+import { includedItems, listInclusion, missingGlobals, setInclusion } from "./inclusion.js"
 
 let root: string
 let home: string
@@ -99,5 +99,59 @@ describe("the Library's inclusion (#75)", () => {
     )
 
     expect(await missingGlobals(source())).toEqual(["knowledge/gone.md", "agent-rules/old.md"])
+  })
+
+  it("reads each document and agent rule with its kind, title, setting and content, for delivery (#77)", async () => {
+    await setInclusion(source(), "rules", "project", ".specwright/agent-rules/ui.md", { include: "always", roles: ["chat"] })
+
+    const items = await includedItems(source())
+
+    expect(items).toEqual([
+      {
+        scope: "project",
+        kind: "adr",
+        path: "docs/adr/0014-use-sqlite.md",
+        title: "Use SQLite",
+        inclusion: DEFAULT,
+        where: "docs/adr/0014-use-sqlite.md",
+        content: "# Use SQLite\n"
+      },
+      {
+        scope: "project",
+        kind: "doc",
+        path: "docs/brief.md",
+        title: "The brief",
+        inclusion: DEFAULT,
+        where: "docs/brief.md",
+        content: "# The brief\n"
+      },
+      {
+        scope: "global",
+        kind: "doc",
+        path: "billing.md",
+        title: "Billing domain",
+        inclusion: DEFAULT,
+        where: "~/.specwright/knowledge/billing.md",
+        content: "# Billing domain\n"
+      },
+      {
+        scope: "project",
+        kind: "rule",
+        path: ".specwright/agent-rules/ui.md",
+        title: "How we build UI",
+        inclusion: { include: "always", roles: ["chat"] },
+        where: ".specwright/agent-rules/ui.md",
+        content: "# How we build UI\n"
+      },
+      {
+        scope: "global",
+        kind: "rule",
+        path: ".specwright/agent-rules/solid.md",
+        title: "SOLID",
+        inclusion: DEFAULT,
+        where: "~/.specwright/agent-rules/solid.md",
+        content: "# SOLID\n"
+      }
+    ])
   })
 })

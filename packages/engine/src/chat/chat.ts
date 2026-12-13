@@ -10,6 +10,7 @@ import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import type { AppState, SessionHistory, SessionHistoryQuery, SessionRecord } from "../app-state/app-state.js"
 import { takeOverTree } from "../build/takeover.js"
+import type { IncludedItem } from "../library/inclusion.js"
 import { MODELS } from "../setup/plan.js"
 import type { AgentConnection, AgentEvent, AgentTool, ChatAgent, ToolUse } from "./agent.js"
 import {
@@ -23,6 +24,7 @@ import {
 } from "./blocks.js"
 import { type Attachment, type SlashCommand, slashCommands } from "./context.js"
 import { sessionMarkdown } from "./export.js"
+import { autoAttachments, knowledgePrompt, sessionRoles } from "./knowledge.js"
 import { type Proposal, type PublishResult, type ToolAnswer, TRACKER_TOOL_NAMES, TRACKER_TOOLS } from "./tracker-tools.js"
 
 /** Where sessions without a project run, one folder each. */
@@ -242,6 +244,11 @@ export interface ChatOptions {
   readonly attach?: (project: string, chips: readonly Chip[]) => Promise<Attachment[]>
   /** The project's tracker tools (the project engine's); without it, sessions get no tracker tools. */
   readonly tracker?: (project: string) => ChatTracker
+  /**
+   * The project's documents and agent rules with their inclusion and content, read now (the project
+   * engine's `includedItems`, #77); without it, sessions get no knowledge.
+   */
+  readonly knowledge?: (project: string) => Promise<readonly IncludedItem[]>
   readonly now?: () => Date
   readonly newId?: () => string
 }
@@ -250,6 +257,8 @@ export interface ChatOptions {
 interface Message {
   readonly text: string
   readonly attachments: readonly Attachment[]
+  /** The Library's Always items for the session (#77), appended to the system prompt if this message opens the agent. */
+  readonly system?: string
 }
 
 interface Live {
@@ -324,6 +333,7 @@ export function createChat({
     throw new Error("Chips can't be read here.")
   },
   tracker,
+  knowledge,
   now = () => new Date(),
   newId = () => crypto.randomUUID()
 }: ChatOptions): Chat {
@@ -422,7 +432,7 @@ export function createChat({
   }
 
   const scratchOf = (id: string) => join(scratch, id)
-  const connect = (session: SessionRecord, l: Live): AgentConnection => {
+  const connect = (session: SessionRecord, l: Live, system: string | undefined): AgentConnection => {
     if (l.connection) return l.connection
     let cwd = session.project
     if (cwd !== null && session.takeoverTicket !== undefined) cwd = takeOverTree(cwd, session.takeoverTicket)
@@ -436,6 +446,7 @@ export function createChat({
         cwd,
         permissionMode: session.permissionMode,
         settingSources: session.project === null ? ["user"] : ["project", "user"],
+        ...(system === undefined ? {} : { appendSystemPrompt: system }),
         ...(session.model === undefined ? {} : { model: session.model }),
         ...(session.sdkSessionId === undefined ? {} : { resume: session.sdkSessionId }),
         approve: (call, signal) => ask(session.id, l, call, signal),
@@ -476,7 +487,7 @@ export function createChat({
     l.working = true
     publishStatus(id)
     try {
-      connect(session, l).send(forAgent(message))
+      connect(session, l, message.system).send(forAgent(message))
     } catch (e) {
       onAgent(id, { kind: "turn-end", reason: "error", message: e instanceof Error ? e.message : String(e) })
     }
@@ -586,6 +597,20 @@ export function createChat({
     publish({ kind: "session", session })
     return session
   }
+  /**
+   * A project session's message with the Library's knowledge (#77): the auto attachments it and its
+   * chips mention after the hand-attached ones, and the Always items for the system prompt.
+   */
+  const withKnowledge = async (session: SessionRecord, message: Message): Promise<Message> => {
+    if (session.project === null || knowledge === undefined) return message
+    // A Library that can't be read (Problems says why) doesn't hold the message back.
+    const items = await knowledge(session.project).catch(() => [])
+    const roles = sessionRoles(session.takeoverTicket !== undefined)
+    const auto = autoAttachments(items, roles, message.text, message.attachments)
+    const system = knowledgePrompt(items, roles)
+    return { ...message, attachments: [...message.attachments, ...auto], ...(system === undefined ? {} : { system }) }
+  }
+
   /** A take-over session, its agent not in a turn: what "Hand back" and "Discard" act on. */
   const idleTakeOver = (id: string) => {
     const session = record(id)
@@ -601,7 +626,17 @@ export function createChat({
       const { id } = create({ project })
       update(id, { takeoverTicket: ticket })
       const chip = { chip: { kind: "ticket", number: ticket }, label, content: context } as const
-      startTurn(id, { text, attachments: [spec === undefined ? chip : { ...chip, spec }] })
+      const message = { text, attachments: [spec === undefined ? chip : { ...chip, spec }] }
+      if (knowledge === undefined) startTurn(id, message)
+      else {
+        // The Library is read before the turn starts.
+        const run = withKnowledge(record(id), message)
+          .then((m) => startTurn(id, m))
+          .finally(() => {
+            if (sends.get(id) === run) sends.delete(id)
+          })
+        sends.set(id, run)
+      }
       return record(id)
     },
     proposeCommitMessage: (id) => {
@@ -632,26 +667,26 @@ export function createChat({
     status: statusOf,
     send: (id, text, chips = []) => {
       // Sends of a session go one after the other, so a message with chips keeps its place while they are read.
-      const place = (attachments: readonly Attachment[]) => {
+      const place = (message: Message) => {
         const l = liveOf(id)
         if (l.working) {
-          l.queued.push({ text, attachments })
+          l.queued.push(message)
           publishStatus(id)
-        } else startTurn(id, { text, attachments })
+        } else startTurn(id, message)
       }
       const pending = sends.get(id)
-      if (chips.length === 0 && pending === undefined) {
-        place([])
+      const { project } = record(id)
+      if (chips.length === 0 && pending === undefined && (project === null || knowledge === undefined)) {
+        place({ text, attachments: [] })
         return Promise.resolve()
       }
       const run = async () => {
         let attachments: readonly Attachment[] = []
         if (chips.length > 0) {
-          const { project } = record(id)
           if (project === null) throw new Error("A session without a project takes no chips.")
           attachments = await attach(project, chips)
         }
-        place(attachments)
+        place(await withKnowledge(record(id), { text, attachments }))
       }
       const result = (pending ?? Promise.resolve()).then(run)
       const tail = result

@@ -6,8 +6,15 @@
  * prompts have no inclusion: Claude Code loads the first into every agent, the second are the roles.
  */
 import { readFile, stat } from "node:fs/promises"
-import { join } from "node:path"
-import { DEFAULT_INCLUSION, estimateTokens, type Inclusion, type InclusionRole, type RoleEstimate } from "@specwright/core"
+import { join, relative } from "node:path"
+import {
+  DEFAULT_INCLUSION,
+  estimateTokens,
+  type Inclusion,
+  type InclusionItem,
+  type InclusionRole,
+  type RoleEstimate
+} from "@specwright/core"
 import { PROJECT_DIR, readInclusionSettings, writeInclusionSetting } from "../config.js"
 import { Invalid } from "../tracker.js"
 import { GLOBAL_KNOWLEDGE, type KnowledgeSource, type LibraryScope, listKnowledge } from "./library.js"
@@ -34,7 +41,9 @@ export interface InclusionView {
 interface Listed {
   readonly tab: InclusionTab
   readonly scope: LibraryScope
+  readonly kind: InclusionItem["kind"]
   readonly path: string
+  readonly title: string
   readonly file: string
   readonly key: string
 }
@@ -54,23 +63,68 @@ async function listed(source: KnowledgeSource): Promise<Listed[]> {
   const [knowledge, rules] = await Promise.all([listKnowledge(source), listRules({ root, home })])
   const docs = knowledge.items.map((i): Listed => {
     const file = i.scope === "project" ? join(root, i.path) : join(home, GLOBAL_KNOWLEDGE, i.path)
-    return { tab: "knowledge", scope: i.scope, path: i.path, file, key: i.scope === "project" ? i.path : globalName(file, home) }
+    return {
+      tab: "knowledge",
+      scope: i.scope,
+      kind: i.kind,
+      path: i.path,
+      title: i.title,
+      file,
+      key: i.scope === "project" ? i.path : globalName(file, home)
+    }
   })
   const agentRules = rules.flatMap((r): Listed[] => {
     if (r.group !== "agent") return []
     const file = join(r.scope === "project" ? root : home, r.path)
-    return [{ tab: "rules", scope: r.scope, path: r.path, file, key: r.scope === "project" ? r.path : globalName(file, home) }]
+    return [
+      {
+        tab: "rules",
+        scope: r.scope,
+        kind: "rule",
+        path: r.path,
+        title: r.title,
+        file,
+        key: r.scope === "project" ? r.path : globalName(file, home)
+      }
+    ]
   })
   return [...docs, ...agentRules]
 }
 
-/** Every document's and agent rule's inclusion (the default where none is set) and each role's Always tokens. */
-export async function listInclusion(source: KnowledgeSource): Promise<InclusionView> {
+/** The listed items with their inclusion, the default where none is set. */
+async function withInclusion(source: KnowledgeSource) {
   const [items, settings] = await Promise.all([listed(source), readInclusionSettings(source.root)])
-  const entries = items.map((i) => ({
+  return items.map((i) => ({
     ...i,
     inclusion: (i.scope === "project" ? settings.project : settings.global)[i.key] ?? DEFAULT_INCLUSION
   }))
+}
+
+/** A document or agent rule as delivery reads it (#77): what core's `resolveInclusion` takes, with its text. */
+export interface IncludedItem extends InclusionItem {
+  /** Where the file is, as an agent can read it: the project path, or under `~/` for a global item. */
+  readonly where: string
+  readonly content: string
+}
+
+/**
+ * Every document and agent rule with its inclusion and its content, read now from the working
+ * tree (ADR 0008), for core's `resolveInclusion` to pick from; a file gone since the scan is left out.
+ */
+export async function includedItems(source: KnowledgeSource): Promise<IncludedItem[]> {
+  const read = await Promise.all(
+    (await withInclusion(source)).map(async ({ scope, kind, path, title, inclusion, file }) => {
+      const content = await readFile(file, "utf8").catch(() => undefined)
+      const where = scope === "project" ? path : `~/${relative(source.home, file)}`
+      return content === undefined ? [] : [{ scope, kind, path, title, inclusion, where, content }]
+    })
+  )
+  return read.flat()
+}
+
+/** Every document's and agent rule's inclusion (the default where none is set) and each role's Always tokens. */
+export async function listInclusion(source: KnowledgeSource): Promise<InclusionView> {
+  const entries = await withInclusion(source)
   const always = await Promise.all(
     entries
       .filter((e) => e.inclusion.include === "always")

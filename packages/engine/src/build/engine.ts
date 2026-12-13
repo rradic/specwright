@@ -60,7 +60,14 @@ import { type ItemView, markReady, readItem, type SaveItemResult, saveItem } fro
 import { type Proposal, type PublishResult, publishProposal, runTrackerTool, type ToolAnswer } from "../chat/tracker-tools.js"
 import { NO_GATES, type ProjectConfig } from "../config.js"
 import { githubPulls, type PullRequests } from "../github/pulls.js"
-import { type InclusionTab, type InclusionView, listInclusion, setInclusion } from "../library/inclusion.js"
+import {
+  type IncludedItem,
+  type InclusionTab,
+  type InclusionView,
+  includedItems,
+  listInclusion,
+  setInclusion
+} from "../library/inclusion.js"
 import { type KnowledgeDocument, type KnowledgeList, type LibraryScope, listKnowledge, readKnowledge } from "../library/library.js"
 import {
   listRules,
@@ -223,6 +230,8 @@ export interface Engine {
   inclusion(): Promise<InclusionView>
   /** Sets a listed document's or agent rule's inclusion (#75): `project.yaml` for the project's, `local.yaml` for a global one. */
   setInclusion(tab: InclusionTab, scope: LibraryScope, path: string, inclusion: Inclusion): Promise<void>
+  /** Every document and agent rule with its inclusion and content (#77), from the working tree: what a chat session is given. */
+  includedItems(): Promise<IncludedItem[]>
   /** Runs one of the chat agent's tracker tools over the tracker (ADR 0007, #62); a proposal in the answer is not published. */
   trackerTool(name: string, input: unknown): Promise<ToolAnswer>
   /** Publishes a proposal the human accepted through the tracker; an edit against `hash` when given (Overwrite). */
@@ -1331,6 +1340,7 @@ export function createEngine(options: EngineOptions): Engine {
     skillDocument: (scope, path) => readSkill({ root, home }, scope, path),
     inclusion: () => listInclusion({ root, home, paths: config.paths }),
     setInclusion: (tab, scope, path, inclusion) => setInclusion({ root, home, paths: config.paths }, tab, scope, path, inclusion),
+    includedItems: () => includedItems({ root, home, paths: config.paths }),
     trackerTool: (name, input) => runTrackerTool(tracker, name, input),
     publishProposal: (proposal, hash) => publishProposal(tracker, proposal, hash),
     subscribeOverview(onUpdate) {

@@ -344,6 +344,8 @@ void app.whenReady().then(async () => {
     agent: sdkChatAgent(),
     state: appState,
     attach: async (project, chips) => [...(await engines.get(project).attachments(chips))],
+    // The Library is read in the project's engine too, from the working tree (ADR 0008, #77).
+    knowledge: (project) => engines.get(project).includedItems(),
     // The tracker tools run in the project's engine too, where its tracker is (ADR 0007, #62).
     tracker: (project) => ({
       trackerTool: (name, input) => engines.get(project).trackerTool(name, input),

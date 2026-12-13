@@ -152,9 +152,11 @@ export {
 export { openProjectEngine, type ProjectHostOptions, serveProject } from "./host/project.js"
 export { loginShellPath } from "./host/shell-path.js"
 export {
+  type IncludedItem,
   type InclusionEntry,
   type InclusionTab,
   type InclusionView,
+  includedItems,
   listInclusion,
   missingGlobals,
   setInclusion

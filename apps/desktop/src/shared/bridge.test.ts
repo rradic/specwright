@@ -122,7 +122,8 @@ function fakeEngine(calls: string[] = []) {
     skills: async () => [],
     skillDocument: async () => ({ content: "" }),
     inclusion: async () => ({ items: [], estimate: ESTIMATE }),
-    setInclusion: async () => {}
+    setInclusion: async () => {},
+    includedItems: async () => []
   }
 }
 

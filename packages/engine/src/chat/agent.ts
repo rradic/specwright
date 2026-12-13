@@ -28,6 +28,8 @@ export interface AgentOptions {
   /** The agent's own session id to go on from. */
   readonly resume?: string
   readonly settingSources: readonly SettingSource[]
+  /** Added after the agent's own system prompt (#77): the Library's Always items for the session's roles. */
+  readonly appendSystemPrompt?: string
   /** Called around each tool the agent runs (#61): the chat snapshots a file before its first edit in a turn. */
   readonly tools?: ToolHooks
   /**
