@@ -1,22 +1,28 @@
+import { useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
 import { useBridge } from "../bridge/BridgeProvider"
+import { setupKey } from "../data/setup"
 import { Onboarding } from "../onboarding/Onboarding"
 import type { ScreenDefinition } from "../screens/registry"
 import { AgentPicker } from "../shell/AgentPicker"
 import { GitHubAvatar } from "../shell/GitHubAvatar"
 import { ImageBanner } from "../shell/ImageBanner"
 import { ReconnectBanner } from "../shell/ReconnectBanner"
+import { SetupBanner } from "../shell/SetupBanner"
 import { Shell } from "../shell/Shell"
 import { TabLane, WindowTabs } from "../shell/Tabs"
 import { ProjectPicker } from "./ProjectPicker"
 
 /**
  * A project's window: onboarding while the folder has no `.specwright/project.yaml`, else the
- * registered screens (Overview first, once registered).
+ * registered screens (Overview first, once registered), with "Setup incomplete" while this machine
+ * lacks what the config needs; it opens onboarding with only those questions.
  */
 export function ProjectWindow({ project, screens }: { project: string; screens: readonly ScreenDefinition[] }) {
   const bridge = useBridge()
+  const client = useQueryClient()
   const [setUp, setSetUp] = useState<boolean>()
+  const [finishing, setFinishing] = useState(false)
 
   useEffect(() => {
     let live = true
@@ -44,10 +50,25 @@ export function ProjectWindow({ project, screens }: { project: string; screens: 
       banners={
         <>
           <ReconnectBanner />
+          {setUp && !finishing ? <SetupBanner project={project} onFinish={() => setFinishing(true)} /> : null}
           {setUp ? <ImageBanner project={project} /> : null}
         </>
       }
-      content={setUp ? undefined : <Onboarding project={project} onCreated={() => setSetUp(true)} />}
+      content={
+        !setUp ? (
+          <Onboarding project={project} onCreated={() => setSetUp(true)} />
+        ) : finishing ? (
+          <Onboarding
+            project={project}
+            finishing
+            onCancel={() => setFinishing(false)}
+            onCreated={() => {
+              setFinishing(false)
+              void client.invalidateQueries({ queryKey: setupKey(project) })
+            }}
+          />
+        ) : undefined
+      }
     />
   )
 }

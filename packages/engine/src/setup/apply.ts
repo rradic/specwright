@@ -150,9 +150,22 @@ export async function applyOnboarding(
     .map((q) => q.id)
   if (open.length > 0) throw new Error(`Onboarding has open questions: ${open.join(", ")}`)
 
+  // A committed config the answers change nothing in (only this machine's questions were open) is left as it is:
+  // no rewrite, no .gitignore line, no glossary file.
+  if (existing !== undefined && !changes(configAnswers(existing), answers)) {
+    glossaryPath(scan.root, configAnswers(existing).glossary!)
+    return
+  }
   const glossaryFile = await writeProject(scan, existing, answers)
   await ignoreLogs(scan.root)
   await skeletonGlossary(scan.root, glossaryFile)
+}
+
+/** True when `answers` give a value `config` does not already hold. */
+function changes(config: OnboardingAnswers, answers: OnboardingAnswers): boolean {
+  const { models, ...rest } = answers
+  if (Object.entries(rest).some(([key, value]) => value !== undefined && config[key as keyof typeof rest] !== value)) return true
+  return Object.entries(models ?? {}).some(([role, model]) => model !== undefined && config.models?.[role as AgentRole] !== model)
 }
 
 /** What Settings → Project shows: the project's questions (no account among them) and the values "Skip, use defaults" settled. */
@@ -225,15 +238,20 @@ async function writeProject(scan: RepoScan, existing: string | undefined, answer
   if (answers.maxParallel !== undefined && !isCount(answers.maxParallel)) {
     throw new Error(`The parallel limit must be a whole number above 0: ${answers.maxParallel}`)
   }
-  const glossary = { ...configAnswers(existing), ...answers }.glossary!
-  const glossaryFile = resolve(scan.root, glossary)
-  const outside = relative(scan.root, glossaryFile)
-  if (outside.startsWith("..") || isAbsolute(outside)) throw new Error(`The glossary path is outside the repo: ${glossary}`)
+  const glossaryFile = glossaryPath(scan.root, { ...configAnswers(existing), ...answers }.glossary!)
 
   const file = join(scan.root, CONFIG_FILE)
   await mkdir(dirname(file), { recursive: true })
   await writeFile(file, String(projectDocument(existing, scan, answers)))
   return glossaryFile
+}
+
+/** The glossary's absolute path; rejects one outside the repo, which onboarding never writes. */
+function glossaryPath(root: string, glossary: string): string {
+  const file = resolve(root, glossary)
+  const outside = relative(root, file)
+  if (outside.startsWith("..") || isAbsolute(outside)) throw new Error(`The glossary path is outside the repo: ${glossary}`)
+  return file
 }
 
 /**

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { onboardingPlan } from "./plan.js"
+import { type MachineAccounts, onboardingPlan } from "./plan.js"
 import type { SandboxStatus } from "./sandbox.js"
 import type { RepoScan } from "./scan.js"
 
@@ -79,6 +79,24 @@ describe("onboardingPlan", () => {
     const config = { source: "local", pr: "none", base: "main", adr: "docs/adr/", glossary: "GLOSSARY.md" } as const
     const open = onboardingPlan(bare, config, {}, {}).filter((q) => q.answer === undefined)
     expect(open.map((q) => q.id)).toEqual(["claude"])
+  })
+
+  it("on a colleague's GitHub config, opens exactly what a fresh machine lacks, and nothing once it has everything", () => {
+    const config = { source: "github", pr: "github", base: "develop", adr: "docs/adr/", glossary: "GLOSSARY.md" } as const
+    const open = (accounts: MachineAccounts) =>
+      onboardingPlan(onGitHub, config, {}, accounts)
+        .filter((q) => q.answer === undefined)
+        .map((q) => q.id)
+    const tag = "specwright-shop:bb57c7da220a"
+
+    expect(open({ sandbox: { runtime: "docker", state: "running", image: { tag, state: "missing" } } })).toEqual([
+      "github",
+      "claude",
+      "sandbox"
+    ])
+    expect(
+      open({ github: "octocat", claude: "oauthToken", sandbox: { runtime: "docker", state: "running", image: { tag, state: "built" } } })
+    ).toEqual([])
   })
 
   it("recommends the GitHub source and GitHub PRs from a GitHub remote", () => {
