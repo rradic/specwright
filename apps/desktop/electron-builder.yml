@@ -1,0 +1,17 @@
+appId: dev.specwright.app
+productName: Specwright
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+  - package.json
+mac:
+  target:
+    - target: dmg
+  category: public.app-category.developer-tools
+  # Ad-hoc signature: no Developer ID, no notarization (spec #35).
+  identity: "-"
+dmg:
+  artifactName: Specwright-${version}-${arch}.dmg
+npmRebuild: false

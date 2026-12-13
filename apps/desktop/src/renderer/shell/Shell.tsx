@@ -1,0 +1,57 @@
+import { type ReactNode, useEffect, useState } from "react"
+import { useBridge } from "../bridge/BridgeProvider"
+import { orderScreens, type ScreenDefinition, type ScreenId } from "../screens/registry"
+import { colors, fonts } from "../theme/tokens"
+import { ActivityBar } from "./ActivityBar"
+import { StatusBar } from "./StatusBar"
+import { TopBar, type TopBarSlots } from "./TopBar"
+
+export type ActiveScreen = ScreenId | "settings"
+
+export interface ShellProps {
+  /** The registered screens; the activity bar shows exactly these, in the prototype's order. */
+  readonly screens: readonly ScreenDefinition[]
+  readonly slots?: TopBarSlots & { readonly statusStart?: ReactNode; readonly statusEnd?: ReactNode }
+  /** Open decisions in the project; the top bar's counter is hidden at zero. */
+  readonly decisionsWaiting?: number
+}
+
+/** The window frame from the prototype: top bar, activity bar, the active screen, status bar. */
+export function Shell({ screens, slots = {}, decisionsWaiting = 0 }: ShellProps) {
+  const bridge = useBridge()
+  const ordered = orderScreens(screens)
+  const [active, setActive] = useState<ActiveScreen | undefined>(ordered[0]?.id)
+  const [version, setVersion] = useState<string>()
+
+  useEffect(() => {
+    let live = true
+    void bridge.appVersion().then((v) => {
+      if (live) setVersion(v)
+    })
+    return () => {
+      live = false
+    }
+  }, [bridge])
+
+  const Body = ordered.find((s) => s.id === active)?.component
+
+  return (
+    <div
+      style={{
+        height: "100%",
+        display: "flex",
+        flexDirection: "column",
+        background: colors.canvas,
+        color: colors.text,
+        fontFamily: fonts.sans
+      }}
+    >
+      <TopBar slots={slots} decisionsWaiting={decisionsWaiting} />
+      <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
+        <ActivityBar screens={ordered} active={active} onSelect={setActive} />
+        <main style={{ flex: 1, minWidth: 0, overflow: "auto" }}>{Body ? <Body /> : null}</main>
+      </div>
+      <StatusBar start={slots.statusStart} end={slots.statusEnd} version={version} />
+    </div>
+  )
+}
