@@ -1,0 +1,45 @@
+/**
+ * Which runs are live across every open project (spec #35, ticket #48), derived from run events
+ * alone: the tray and the quit dialog read this, so a build outlives its window (ADR 0003).
+ */
+import type { RunEvent } from "./events.js"
+
+/** What the live runs follow: a run event from a project's engine, or that engine's process ending. */
+export type RunsInput =
+  | { readonly kind: "event"; readonly project: string; readonly event: RunEvent }
+  /** The project's engine process ended: none of its runs will send `run.finish`. */
+  | { readonly kind: "exited"; readonly project: string }
+
+/** A run between its `run.start` and its end, in the project (folder) whose engine plays it. */
+export interface LiveRun {
+  readonly project: string
+  readonly run: string
+  readonly lane: string
+  readonly spec: number
+  /** When its `run.start` happened. */
+  readonly since: string
+}
+
+/**
+ * The live runs after `input`, in the order they started. A run ends with its `run.finish`, with a
+ * `lock.takeover` naming it as the dead `previous`, or with its project's engine process exiting.
+ */
+export function nextLiveRuns(live: readonly LiveRun[], input: RunsInput): readonly LiveRun[] {
+  const { project } = input
+  if (input.kind === "exited") return live.filter((r) => r.project !== project)
+  const { event } = input
+  const without = (run: string) => live.filter((r) => r.project !== project || r.run !== run)
+  switch (event.kind) {
+    case "run.start":
+      return [...without(event.run), { project, run: event.run, lane: event.lane, spec: event.spec, since: event.at }]
+    case "run.finish":
+      return without(event.run)
+    case "lock.takeover":
+      return without(event.previous)
+    default:
+      return live
+  }
+}
+
+/** The live runs after a whole sequence of inputs. */
+export const liveRuns = (inputs: readonly RunsInput[]): readonly LiveRun[] => inputs.reduce(nextLiveRuns, [] as readonly LiveRun[])
