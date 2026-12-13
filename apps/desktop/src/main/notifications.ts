@@ -1,4 +1,4 @@
-import type { FinishReason, LiveRun, RunEvent } from "@specwright/core"
+import { type FinishReason, type LiveRun, noticeFor, noticeRoute, type RunEvent, type RunNotice, type WindowState } from "@specwright/core"
 import { type MessageKey, t } from "../renderer/i18n/t"
 import type { RunNotification } from "../shared/bridge"
 
@@ -21,38 +21,25 @@ const clockTime = (iso: string) => {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-/**
- * The notification a run event raises (spec #50, #56), or `undefined` for none. The engine raises
- * none itself (#19): the desktop maps `run.finish` (with its reason), `worker.failed`,
- * `decision.raised` and a red lane-end `gate.result`, and only for a run started with "Notify me"
- * on. `run` is the event's run as it was live before the event; a run main doesn't know is quiet.
- */
-export function notificationFor(event: RunEvent, run: LiveRun | undefined): RunNotification | undefined {
-  if (run === undefined || !run.notify) return undefined
-  const { project, spec } = run
+/** The notice worded as the notification a person reads. */
+export function notificationFor(notice: RunNotice): RunNotification {
+  const { project, spec } = notice
   const make = (title: string, body: string): RunNotification => ({ project, spec, title, body })
-  switch (event.kind) {
-    case "run.finish": {
-      const reason = t(finishText[event.reason], {
-        until: event.until === undefined ? t("build.finish.rateLimited.later") : clockTime(event.until)
+  switch (notice.kind) {
+    case "finish": {
+      const reason = t(finishText[notice.reason], {
+        until: notice.until === undefined ? t("build.finish.rateLimited.later") : clockTime(notice.until)
       })
-      return make(t("notify.finish", { spec }), event.message === undefined ? reason : `${reason} ${event.message}`)
+      return make(t("notify.finish", { spec }), notice.message === undefined ? reason : `${reason} ${notice.message}`)
     }
-    case "worker.failed":
-      return make(t("notify.failed", { spec, ticket: event.ticket }), event.reason)
-    case "decision.raised":
-      return make(t("notify.decision", { spec, ticket: event.ticket }), event.text)
-    case "gate.result":
-      return event.gate === "lane-end" && !event.passed
-        ? make(t("notify.gate", { spec }), t("notify.gate.body", { lane: event.lane }))
-        : undefined
-    default:
-      return undefined
+    case "failed":
+      return make(t("notify.failed", { spec, ticket: notice.ticket }), notice.reason)
+    case "decision":
+      return make(t("notify.decision", { spec, ticket: notice.ticket }), notice.text)
+    case "gate":
+      return make(t("notify.gate", { spec }), t("notify.gate.body", { lane: notice.lane }))
   }
 }
-
-/** A project's window as a notification sees it. */
-export type WindowState = "focused" | "blurred" | "closed"
 
 export interface RunNotifierDeps {
   /** The project's window: focused, open but not focused, or closed (its run went on in the background). */
@@ -89,9 +76,10 @@ export function createRunNotifier(deps: RunNotifierDeps): RunNotifier {
   }
   return {
     notify(project, event, run) {
-      const notification = notificationFor(event, run)
-      if (notification === undefined) return
-      if (deps.window(project) === "focused") deps.toast(notification)
+      const notice = noticeFor(event, run)
+      if (notice === undefined) return
+      const notification = notificationFor(notice)
+      if (noticeRoute(deps.window(project)) === "toast") deps.toast(notification)
       else deps.show(notification, () => click(notification))
     },
     takeBuildToOpen(project) {

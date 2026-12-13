@@ -1,60 +1,41 @@
-import type { LiveRun, RunEvent } from "@specwright/core"
+import type { LiveRun, RunEvent, RunNotice, WindowState } from "@specwright/core"
 import { describe, expect, it } from "vitest"
-import { createRunNotifier, notificationFor, type WindowState } from "./notifications"
+import { createRunNotifier, notificationFor } from "./notifications"
 
 const at = "2026-12-13T10:00:00.000Z"
 const lane = "spec-7-checkout"
 const run = (notify: boolean): LiveRun => ({ project: "/repos/shop", run: "r1", lane, spec: 7, since: at, notify })
 const common = { run: "r1", lane, at }
 
-describe("the notification a run event raises (#56)", () => {
+describe("the words of a run notice (#56)", () => {
+  const base = { project: "/repos/shop", spec: 7 }
+  const words = (notice: Omit<RunNotice, "project" | "spec"> & Partial<RunNotice>) => notificationFor({ ...base, ...notice } as RunNotice)
+
   it("tells a run's end with its reason, for the run's lane", () => {
-    expect(notificationFor({ kind: "run.finish", ...common, reason: "done" }, run(true))).toEqual({
-      project: "/repos/shop",
-      spec: 7,
+    expect(words({ kind: "finish", reason: "done" })).toEqual({
+      ...base,
       title: "Spec #7: run ended",
       body: "Done: every ticket is merged."
     })
-    expect(notificationFor({ kind: "run.finish", ...common, reason: "stopped" }, run(true))?.body).toBe("Stopped by you.")
+    expect(words({ kind: "finish", reason: "stopped" }).body).toBe("Stopped by you.")
   })
 
   it("adds the engine's message to an end on an error or a conflict", () => {
-    const event: RunEvent = { kind: "run.finish", ...common, reason: "lane-conflict", message: "CONFLICT in src/cart.ts" }
-    expect(notificationFor(event, run(true))?.body).toBe("The lane conflicts with the base branch. CONFLICT in src/cart.ts")
+    expect(words({ kind: "finish", reason: "lane-conflict", message: "CONFLICT in src/cart.ts" }).body).toBe(
+      "The lane conflicts with the base branch. CONFLICT in src/cart.ts"
+    )
   })
 
-  it("tells a failed ticket, a raised decision and a red lane-end gate", () => {
-    expect(notificationFor({ kind: "worker.failed", ...common, ticket: 12, reason: "tests failed" }, run(true))).toMatchObject({
+  it("words a failed ticket, a raised decision and a red lane-end gate", () => {
+    expect(words({ kind: "failed", ticket: 12, reason: "tests failed" })).toMatchObject({
       title: "Spec #7: ticket #12 failed",
       body: "tests failed"
     })
-    expect(notificationFor({ kind: "decision.raised", ...common, ticket: 12, text: "Keep the old API?" }, run(true))).toMatchObject({
+    expect(words({ kind: "decision", ticket: 12, text: "Keep the old API?" })).toMatchObject({
       title: "Spec #7: decision needed on #12",
       body: "Keep the old API?"
     })
-    expect(notificationFor({ kind: "gate.result", ...common, gate: "lane-end", passed: false }, run(true))).toMatchObject({
-      title: "Spec #7: lane-end gate is red",
-      body: `The checks on ${lane} failed.`
-    })
-  })
-
-  it("stays quiet for every other event, a green or merge gate among them", () => {
-    const quiet: RunEvent[] = [
-      { kind: "run.start", ...common, spec: 7 },
-      { kind: "worker.start", ...common, ticket: 12 },
-      { kind: "worker.merged", ...common, ticket: 12, commit: "abc" },
-      { kind: "gate.result", ...common, gate: "lane-end", passed: true },
-      { kind: "gate.result", ...common, gate: "merge", passed: false },
-      { kind: "gate.result", ...common, gate: "preflight", passed: false }
-    ]
-    for (const event of quiet) expect(notificationFor(event, run(true))).toBeUndefined()
-  })
-
-  it("stays quiet for a run started with Notify off, and for a run it does not know", () => {
-    const failed: RunEvent = { kind: "worker.failed", ...common, ticket: 12, reason: "tests failed" }
-    expect(notificationFor(failed, run(false))).toBeUndefined()
-    expect(notificationFor({ kind: "run.finish", ...common, reason: "done" }, run(false))).toBeUndefined()
-    expect(notificationFor(failed, undefined)).toBeUndefined()
+    expect(words({ kind: "gate", lane })).toMatchObject({ title: "Spec #7: lane-end gate is red", body: `The checks on ${lane} failed.` })
   })
 })
 

@@ -56,6 +56,7 @@ export {
   type TouchesClash
 } from "./round.js"
 export { filterRunLog, LOG_FILTERS, type LogFilter, type RunLogLine, runLog } from "./run-log.js"
+export { noticeFor, noticeRoute, type RunNotice, type WindowState } from "./run-notices.js"
 export {
   canStopWorker,
   failedWorkers,

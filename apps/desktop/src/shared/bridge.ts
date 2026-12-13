@@ -443,7 +443,6 @@ export type ChatUpdate =
 export const sessionOf = (update: ChatUpdate): string =>
   update.kind === "event" ? update.event.session : update.kind === "session" ? update.session.id : update.session
 
-/** A run's events (in the order written) and output blocks (in `seq` order), as its log folder holds them (the engine's `RunHistory`). */
 /** A run's news as a notification (#56): an OS notification, or a toast while the project's window is focused. */
 export interface RunNotification {
   readonly project: string
@@ -453,6 +452,7 @@ export interface RunNotification {
   readonly body: string
 }
 
+/** A run's events (in the order written) and output blocks (in `seq` order), as its log folder holds them (the engine's `RunHistory`). */
 export interface RunHistory {
   readonly events: readonly RunEvent[]
   readonly blocks: readonly OutputBlock[]

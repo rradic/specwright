@@ -5,19 +5,13 @@ import { t } from "../i18n/t"
 import { colors, fonts, radius, target } from "../theme/tokens"
 import { useUiStore } from "../ui/store"
 
-/** Opens the lane's Build tab and shows the Build screen in it, as "Build in background" does. */
-function openBuild(spec: number): void {
-  const ui = useUiStore.getState()
-  ui.openTab({ kind: "run", ref: String(spec) })
-  useUiStore.getState().setActiveScreen("build")
-}
-
 /**
  * Run notifications in the project's window (spec #50, #56): main sends one here as a toast while
  * the window is focused (an OS notification otherwise), and a clicked OS notification asks for the
  * lane's Build tab, live or, when the click opened the window, as it loads.
  */
 export function RunToasts({ project }: { project: string }) {
+  const openBuild = useUiStore((s) => s.openBuild)
   const bridge = useBridge()
   const [toasts, setToasts] = useState<readonly (RunNotification & { readonly id: number })[]>([])
 
@@ -41,7 +35,7 @@ export function RunToasts({ project }: { project: string }) {
       offToast()
       offOpen()
     }
-  }, [bridge, project])
+  }, [bridge, project, openBuild])
 
   if (toasts.length === 0) return null
   const dismiss = (id: number) => setToasts((all) => all.filter((n) => n.id !== id))

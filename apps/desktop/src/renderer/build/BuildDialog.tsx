@@ -79,7 +79,7 @@ function BuildDialog({ spec, onClose }: { spec: number; onClose: () => void }) {
   const credentials = useCredentials()
   const settings = useProjectSettings(project)
   const start = useStartRun(project, spec)
-  const openTab = useUiStore((s) => s.openTab)
+  const openBuild = useUiStore((s) => s.openBuild)
   const setActiveScreen = useUiStore((s) => s.setActiveScreen)
   const [notify, setNotify] = useState(true)
 
@@ -121,8 +121,7 @@ function BuildDialog({ spec, onClose }: { spec: number; onClose: () => void }) {
       {
         onSuccess: (started) => {
           if (!started.ok) return
-          openTab({ kind: "run", ref: String(spec) })
-          setActiveScreen("build")
+          openBuild(spec)
           onClose()
         }
       }
