@@ -5,9 +5,10 @@
  * emit order. The folders are the only record of a lane's runs: no index, never pruned.
  */
 import { appendFileSync } from "node:fs"
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { access, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
+  blockBody,
   decodeEventLine,
   decodeOutputLine,
   encodeEventLine,
@@ -16,6 +17,7 @@ import {
   type OutputBlock,
   type OutputBody,
   type OutputRole,
+  outputBlock,
   type RunEvent,
   type Step
 } from "@specwright/core"
@@ -138,15 +140,14 @@ export class RunLog {
    * output no ticket owns (the preflight and lane-end gates and the lane-end fix pass); returns it.
    */
   output(run: string, at: string, source: OutputSource, body: OutputBody): OutputBlock {
-    const block = {
-      ...body,
+    const block = outputBlock(body, {
       run,
       at,
       seq: ++this.seq,
       ...(source.ticket === undefined ? {} : { ticket: source.ticket }),
       role: source.role,
       ...(source.step === undefined ? {} : { step: source.step })
-    } as OutputBlock
+    })
     appendFileSync(join(this.dir, `${source.ticket ?? "lane"}-${source.role}.jsonl`), `${encodeOutputLine(block)}\n`)
     return block
   }
@@ -160,15 +161,20 @@ export interface RunHistory {
 
 const lines = (text: string) => text.split("\n").filter(Boolean)
 
+/** A run folder's events only, in the order written; undecodable lines skipped. */
+async function readEvents(dir: string): Promise<RunEvent[]> {
+  return lines(await readFile(join(dir, "events.jsonl"), "utf8").catch(() => "")).flatMap((line) => {
+    const decoded = decodeEventLine(line)
+    return decoded.ok ? [decoded.event] : []
+  })
+}
+
 /**
  * Reads a run's folder. A line that doesn't decode is skipped: the last one may be half written
  * while the run goes on, and the live stream delivers it whole.
  */
 export async function readHistory(dir: string): Promise<RunHistory> {
-  const events = lines(await readFile(join(dir, "events.jsonl"), "utf8").catch(() => "")).flatMap((line) => {
-    const decoded = decodeEventLine(line)
-    return decoded.ok ? [decoded.event] : []
-  })
+  const events = await readEvents(dir)
   const files = (await readdir(dir).catch(() => [] as string[])).filter((f) => f.endsWith(".jsonl") && f !== "events.jsonl")
   const blocks: OutputBlock[] = []
   for (const file of files) {
@@ -180,20 +186,14 @@ export async function readHistory(dir: string): Promise<RunHistory> {
   return { events, blocks: blocks.sort((a, b) => a.seq - b.seq) }
 }
 
-/** The folder of run `run`, on whichever lane it ran; `undefined` when no lane has it. */
-export async function findRunDir(root: string, run: string): Promise<string | undefined> {
+/** The folder of run `run` on the spec's lane; `undefined` when the lane has no such run. */
+export async function findRunDir(root: string, spec: number, run: string): Promise<string | undefined> {
   if (run === "" || run.includes("/") || run.includes("\\") || run.startsWith(".")) return undefined
-  const logs = join(root, ".specwright", "logs")
-  const specs = (await readdir(logs, { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory()).map((d) => d.name)
-  for (const spec of specs.sort()) {
-    const dir = join(logs, spec, run)
-    const found = await readFile(join(dir, "events.jsonl"), "utf8").then(
-      () => true,
-      () => false
-    )
-    if (found) return dir
-  }
-  return undefined
+  const dir = join(specLogDir(root, spec), run)
+  return access(join(dir, "events.jsonl")).then(
+    () => dir,
+    () => undefined
+  )
 }
 
 /** One of a lane's runs, as its folder tells it (#51). `end` and `reason` are absent while it has no `run.finish`. */
@@ -215,7 +215,7 @@ export async function listRuns(root: string, spec: number): Promise<RunSummary[]
   const runs = (await readdir(dir, { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory()).map((d) => d.name)
   const summaries: RunSummary[] = []
   for (const run of runs.sort().reverse()) {
-    const { events } = await readHistory(join(dir, run))
+    const events = await readEvents(join(dir, run))
     const start = events.find((e) => e.kind === "run.start")
     if (!start) continue
     const finish = events.find((e) => e.kind === "run.finish")
@@ -264,15 +264,7 @@ const eventText = (event: RunEvent) => {
 const blockText = (block: OutputBlock) => {
   const who = `${block.ticket === undefined ? "lane" : `#${block.ticket}`} ${block.role}${block.step ? ` (${block.step})` : ""}`
   const head = `#${block.seq} ${block.at} ${block.kind} ${who}`
-  const body =
-    block.kind === "text"
-      ? block.text
-      : block.kind === "tool-call"
-        ? `${block.name} ${block.input}`
-        : block.kind === "tool-result"
-          ? block.output
-          : block.chunk
-  return `${head}\n${indent(body)}`
+  return `${head}\n${indent(blockBody(block))}`
 }
 
 const indent = (text: string) =>

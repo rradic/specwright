@@ -47,6 +47,26 @@ export type OutputBody =
   | { readonly kind: "tool-result"; readonly output: string }
   | { readonly kind: "gate-output"; readonly chunk: string }
 
+/** What every block carries besides its body. */
+export type OutputMeta = Omit<typeof OutputBlock.Type, keyof OutputBody> extends infer M ? { [K in keyof M]: M[K] } : never
+
+/** The body of a block as text: what the agent said, the call, the result or the gate's chunk. */
+export const blockBody = (block: OutputBlock | OutputBody): string => {
+  switch (block.kind) {
+    case "text":
+      return block.text
+    case "tool-call":
+      return `${block.name} ${block.input}`
+    case "tool-result":
+      return block.output
+    case "gate-output":
+      return block.chunk
+  }
+}
+
+/** A block from its body and meta; the compiler checks the body's kind against its fields. */
+export const outputBlock = <B extends OutputBody>(body: B, meta: OutputMeta): B & OutputMeta => ({ ...body, ...meta })
+
 export type DecodedOutputLine = { readonly ok: true; readonly block: OutputBlock } | { readonly ok: false; readonly message: string }
 
 const decode = Schema.decodeUnknownResult(OutputBlock, { errors: "all" })

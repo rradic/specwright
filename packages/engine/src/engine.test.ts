@@ -7,7 +7,6 @@ import { decodeEventLine, LOOP_PART, type RunEvent } from "@specwright/core"
 import { simpleGit } from "simple-git"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest"
 import { type FakeImages, fakeImages } from "./build/image.fake.js"
-import { closeDeadLog } from "./build/run-log.js"
 import { type FakeAgent, type FakeSandbox, fakeSandbox } from "./build/sandbox.fake.js"
 import { type FakeGitHub, fakeGitHub } from "./github/server.fake.js"
 import {
@@ -1334,7 +1333,7 @@ describe("worker output, seq and the run's history (#51)", () => {
     const live: (RunEvent | WorkerOutput)[] = []
     h.engine.subscribe((e) => live.push(e))
     h.engine.subscribeOutput((o) => live.push(o))
-    const past = await h.engine.history(RUN_ID)
+    const past = await h.engine.history(1, RUN_ID)
     expect(past.events[0]).toMatchObject({ kind: "run.start" })
     expect(past.blocks).toContainEqual(expect.objectContaining({ kind: "text", text: "Before the pause." }))
     release()
@@ -1347,7 +1346,7 @@ describe("worker output, seq and the run's history (#51)", () => {
     expect([...seen.keys()].sort((a, b) => a - b)).toEqual(everything.map((x) => x.seq).sort((a, b) => (a ?? 0) - (b ?? 0)))
     for (const item of everything) expect(seen.get(item.seq as number)).toEqual(item)
     // And the history after the end is the whole run.
-    const after = await h.engine.history(RUN_ID)
+    const after = await h.engine.history(1, RUN_ID)
     expect(after.events).toEqual(h.events)
     expect([...after.blocks].sort((a, b) => a.seq - b.seq)).toEqual([...h.output].sort((a, b) => a.seq - b.seq))
   })
@@ -1355,7 +1354,16 @@ describe("worker output, seq and the run's history (#51)", () => {
   test("history of an unknown run is NotFound", async () => {
     const root = await project()
     const h = await host(root)
-    await expect(h.engine.history("2020-01-01T00-00-00Z")).rejects.toMatchObject({ _tag: "NotFound" })
+    await expect(h.engine.history(1, "2020-01-01T00-00-00Z")).rejects.toMatchObject({ _tag: "NotFound" })
+  })
+
+  test("a run id is only found on its own lane: another spec's lane with no such run is NotFound", async () => {
+    const root = await project({}, GREEN())
+    const h = await host(root)
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    await h.finished
+    await expect(h.engine.history(2, RUN_ID)).rejects.toMatchObject({ _tag: "NotFound" })
+    await expect(h.engine.exportRun(2, RUN_ID, join(root, "x.log"))).rejects.toMatchObject({ _tag: "NotFound" })
   })
 
   test("exportRun writes every event and block of the run as one text file, in seq order", async () => {
@@ -1364,7 +1372,7 @@ describe("worker output, seq and the run's history (#51)", () => {
     await h.engine.start(1, { credentials: CREDENTIALS })
     await h.finished
     const out = join(await mkdtemp(join(tmpdir(), "specwright-export-")), "run.log")
-    await h.engine.exportRun(RUN_ID, out)
+    await h.engine.exportRun(1, RUN_ID, out)
 
     const text = await readFile(out, "utf8")
     const all = [...h.events, ...h.output].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
@@ -1411,14 +1419,22 @@ describe("the lane's runs (#51)", () => {
     )
     // A folder without events (not a run) is skipped.
     await mkdir(join(logs, "stray"), { recursive: true })
-    await closeDeadLog(root, 1, died, LANE, "2026-12-11T10:00:00.000Z")
+    // The run `died` has a lock whose process exited: the next start takes it over and closes its log.
+    const dead = spawn("true")
+    await new Promise((r) => dead.on("exit", r))
+    await writeFile(join(logs, "run.lock"), JSON.stringify({ runId: died, pid: dead.pid, startedAt: "2026-12-11T09:00:00.000Z" }))
+    await git(root, ["branch", LANE, "main"])
 
-    const h = await host(root)
-    expect(await h.engine.runs(1)).toEqual([
+    const h = await host(root, { implementer })
+    expect(await h.engine.start(1, { credentials: CREDENTIALS })).toEqual({ ok: true, run: RUN_ID })
+    await h.finished
+    const listed = await h.engine.runs(1)
+    expect(listed.map((r) => r.run)).toEqual([RUN_ID, died, done])
+    expect(listed.slice(1)).toEqual([
       {
         run: died,
         start: "2026-12-11T09:00:00.000Z",
-        end: "2026-12-11T10:00:00.000Z",
+        end: AT.toISOString(),
         reason: "error",
         message: "process died",
         merged: [],

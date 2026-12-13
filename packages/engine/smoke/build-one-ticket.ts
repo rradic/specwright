@@ -11,6 +11,7 @@ import { execFileSync } from "node:child_process"
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import { blockBody } from "@specwright/core"
 import { containerImages, createEngine, loadProjectConfig, localTracker, sandcastleSandbox } from "@specwright/engine"
 
 const runtime = process.argv[2] === "podman" ? "podman" : "docker"
@@ -51,15 +52,7 @@ if (!built.ok) throw new Error(`Image build failed: ${built.reason}`)
 console.log(`Image: ${built.image}`)
 
 engine.subscribeOutput((block) => {
-  const text =
-    block.kind === "text"
-      ? block.text
-      : block.kind === "tool-call"
-        ? `→ ${block.name} ${block.input}\n`
-        : block.kind === "tool-result"
-          ? `← ${block.output}\n`
-          : block.chunk
-  process.stdout.write(`[#${block.ticket ?? "lane"} ${block.role}] ${text}`)
+  process.stdout.write(`[#${block.ticket ?? "lane"} ${block.role}] ${blockBody(block)}`)
 })
 const finished = new Promise<string>((resolve) =>
   engine.subscribe((event) => {

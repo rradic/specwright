@@ -147,13 +147,13 @@ export interface Engine {
   /**
    * The run's events and output blocks written so far, read from its log folder (#51). A screen
    * subscribes, calls this, then skips every live event or block whose `seq` it already has.
-   * `NotFound` when no lane has the run.
+   * `NotFound` when the spec's lane has no such run (run ids are only unique within a lane).
    */
-  history(run: string): Promise<RunHistory>
+  history(spec: number, run: string): Promise<RunHistory>
   /** The spec's lane's runs, newest first, read from their log folders (#51). */
   runs(spec: number): Promise<readonly RunSummary[]>
-  /** Writes the run's events and output blocks, in `seq` order, as one text file at `path` (#51). `NotFound` when no lane has the run. */
-  exportRun(run: string, path: string): Promise<void>
+  /** Writes the run's events and output blocks, in `seq` order, as one text file at `path` (#51). `NotFound` when the spec's lane has no such run (run ids are only unique within a lane). */
+  exportRun(spec: number, run: string, path: string): Promise<void>
   /** The project's source, base and specs, read from the tracker now. */
   overview(): Promise<Overview>
   /**
@@ -408,10 +408,10 @@ export function createEngine(options: EngineOptions): Engine {
     readonly instructions: string[]
   }
 
-  /** The log folder of `run` on whichever lane it ran; `NotFound` when none has it. */
-  const runDir = async (run: string): Promise<string> => {
-    const dir = await findRunDir(root, run)
-    if (dir === undefined) throw new NotFound(`No lane has a run ${run}.`)
+  /** The log folder of `run` on the spec's lane; `NotFound` when it has none. */
+  const runDir = async (spec: number, run: string): Promise<string> => {
+    const dir = await findRunDir(root, spec, run)
+    if (dir === undefined) throw new NotFound(`Spec #${spec}'s lane has no run ${run}.`)
     return dir
   }
 
@@ -482,6 +482,10 @@ export function createEngine(options: EngineOptions): Engine {
       `Specwright-Run: ${r.run}`
     ])
   }
+
+  /** A queued instruction reached the agent at `step`. */
+  const delivered = (r: Run, ticket: number, text: string, step: "implement" | "merge") =>
+    r.emit({ kind: "instruction.delivered", run: r.run, lane: r.lane, at: clock().toISOString(), ticket, text, step })
 
   const play = async (r: Run) => {
     const { spec, lane, run, emit, onLane } = r
@@ -701,8 +705,7 @@ export function createEngine(options: EngineOptions): Engine {
     while (w.instructions.length > 0 && implemented.session !== undefined) {
       const session = implemented.session
       const instructions = w.instructions.splice(0)
-      for (const text of instructions)
-        r.emit({ kind: "instruction.delivered", run: r.run, lane: r.lane, at: clock().toISOString(), ticket: n, text, step: "implement" })
+      for (const text of instructions) delivered(r, n, text, "implement")
       implemented = await step("implement", () =>
         box.agent({
           role: "implementer",
@@ -1010,9 +1013,7 @@ export function createEngine(options: EngineOptions): Engine {
     if (!result.passed) {
       const taken = work.takeInstructions?.() ?? []
       const { ticket } = work
-      if (ticket !== undefined)
-        for (const text of taken)
-          r.emit({ kind: "instruction.delivered", run: r.run, lane: r.lane, at: clock().toISOString(), ticket, text, step: "merge" })
+      if (ticket !== undefined) for (const text of taken) delivered(r, ticket, text, "merge")
       const asked = instructionsFinding(taken)
       await fixPass(r, box, laneTree, signal, step ?? "fix", {
         ...work,
@@ -1170,12 +1171,12 @@ export function createEngine(options: EngineOptions): Engine {
         return { decisions: after.decisions, result: after.closed }
       })
     },
-    async history(run) {
-      return readHistory(await runDir(run))
+    async history(spec, run) {
+      return readHistory(await runDir(spec, run))
     },
     runs: (spec) => listRuns(root, spec),
-    async exportRun(run, path) {
-      await writeFile(path, exportText(await readHistory(await runDir(run))))
+    async exportRun(spec, run, path) {
+      await writeFile(path, exportText(await readHistory(await runDir(spec, run))))
     },
     subscribe(onEvent) {
       eventListeners.add(onEvent)

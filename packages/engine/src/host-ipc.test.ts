@@ -108,16 +108,16 @@ function scriptedEngine() {
       calls.push(["closeDecision", spec, id, answer])
       throw new NotFound(`Spec #${spec}'s lane has no decision ${id}.`)
     },
-    async history(run) {
-      calls.push(["history", run])
+    async history(spec, run) {
+      calls.push(["history", spec, run])
       return HISTORY
     },
     async runs(spec) {
       calls.push(["runs", spec])
       return RUNS
     },
-    async exportRun(run, path) {
-      calls.push(["exportRun", run, path])
+    async exportRun(spec, run, path) {
+      calls.push(["exportRun", spec, run, path])
     },
     subscribe(onEvent) {
       events.add(onEvent)
@@ -185,9 +185,9 @@ describe("the IPC adapter", () => {
     expect(await client.stopRun(RUN)).toBeUndefined()
     expect(await client.stopWorker(RUN, 3)).toBeUndefined()
     expect(await client.instruct(RUN, 3, "use the fake clock")).toBeUndefined()
-    expect(await client.history(RUN)).toEqual(HISTORY)
+    expect(await client.history(7, RUN)).toEqual(HISTORY)
     expect(await client.runs(7)).toEqual(RUNS)
-    expect(await client.exportRun(RUN, "/tmp/run.log")).toBeUndefined()
+    expect(await client.exportRun(7, RUN, "/tmp/run.log")).toBeUndefined()
 
     expect(calls).toEqual([
       ["plan", 7],
@@ -197,9 +197,9 @@ describe("the IPC adapter", () => {
       ["stopRun", RUN],
       ["stopWorker", RUN, 3],
       ["instruct", RUN, 3, "use the fake clock"],
-      ["history", RUN],
+      ["history", 7, RUN],
       ["runs", 7],
-      ["exportRun", RUN, "/tmp/run.log"]
+      ["exportRun", 7, RUN, "/tmp/run.log"]
     ])
   })
 
