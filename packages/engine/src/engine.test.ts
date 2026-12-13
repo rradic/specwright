@@ -1382,7 +1382,11 @@ describe("the project's overview (#38)", () => {
           await writeFile(join(root, "specs/0001-ticket-graph/spec.md"), SPEC.replace('"Ticket graph"', '"Ticket DAG"'))
           expect(updates.at(-1)).toEqual({
             ok: true,
-            overview: { source: "local", base: "main", specs: [{ number: 1, title: "Ticket DAG", open: true, tickets: 1, lane: "spec-1-ticket-dag" }] }
+            overview: {
+              source: "local",
+              base: "main",
+              specs: [{ number: 1, title: "Ticket DAG", open: true, tickets: 1, lane: "spec-1-ticket-dag" }]
+            }
           })
         },
         { timeout: 5000, interval: 200 }

@@ -36,8 +36,8 @@ export {
   type EngineOptions,
   type ImageBuilt,
   type Overview,
-  type OverviewUpdate,
   type OverviewSpec,
+  type OverviewUpdate,
   type Started,
   type WorkerOutput
 } from "./build/engine.js"

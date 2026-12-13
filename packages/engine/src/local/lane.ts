@@ -38,7 +38,11 @@ async function laneBranches(root: string, spec: number, merged?: string): Promis
  * branch when exactly one matches, `fresh(spec)` (the name a first run creates) when none does, and
  * `undefined` when two do, as `findLane` refuses them.
  */
-export async function lanesOf(root: string, specs: readonly number[], fresh: (spec: number) => string): Promise<Map<number, string | undefined>> {
+export async function lanesOf(
+  root: string,
+  specs: readonly number[],
+  fresh: (spec: number) => string
+): Promise<Map<number, string | undefined>> {
   const out = await git("list the lanes", () => simpleGit(root).raw(["for-each-ref", "--format=%(refname:short)", "refs/heads/spec-*"]))
   const branches = out.split("\n").filter((b) => b !== "")
   return new Map(

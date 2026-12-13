@@ -6,7 +6,7 @@ import { BridgeProvider } from "../bridge/BridgeProvider"
 import { createFakeBridge, type FakeBridge } from "../bridge/fakeBridge"
 import { ProjectWindow } from "../projects/ProjectWindow"
 import type { ScreenDefinition } from "../screens/registry"
-import { useUiStore } from "../ui/store"
+import { initialUiState, useUiStore } from "../ui/store"
 
 const overview: ScreenDefinition = { id: "overview", label: "screen.overview", icon: () => null, component: () => null }
 
@@ -105,7 +105,7 @@ function fakeMain(options: { setUp?: boolean; gh?: boolean; ghImport?: ConnectGi
 const githubQuestion = () => screen.findByRole("group", { name: "GitHub account" })
 
 beforeEach(() => {
-  useUiStore.setState({ activeScreen: undefined })
+  useUiStore.setState(initialUiState)
 })
 
 describe("connecting GitHub in onboarding (#42)", () => {

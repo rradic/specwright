@@ -222,7 +222,13 @@ describe("appState tabs (#47)", () => {
 
   it("replaces a project's tabs on save, closing those left out, and keeps no active tab when none is", () => {
     const state = openAppState(dbFile())
-    state.saveTabs("/repos/a", { tabs: [{ kind: "spec", ref: "35" }, { kind: "spec", ref: "12" }], active: { kind: "spec", ref: "35" } })
+    state.saveTabs("/repos/a", {
+      tabs: [
+        { kind: "spec", ref: "35" },
+        { kind: "spec", ref: "12" }
+      ],
+      active: { kind: "spec", ref: "35" }
+    })
     state.saveTabs("/repos/a", { tabs: [{ kind: "spec", ref: "12" }] })
 
     expect(state.tabs("/repos/a")).toEqual({ tabs: [{ kind: "spec", ref: "12" }] })

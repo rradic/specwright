@@ -20,7 +20,10 @@ export type FakeBridge = Bridge & {
 }
 
 const defaults: FakeBridgeImpl = {
-  appVersion: async () => "0.0.0-fake"
+  appVersion: async () => "0.0.0-fake",
+  // A project window with no saved tabs, whose changes save.
+  tabs: async () => ({ tabs: [] }),
+  saveTabs: async () => undefined
 }
 
 /**
