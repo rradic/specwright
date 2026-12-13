@@ -19,6 +19,7 @@ function fakeSpawn() {
         refresh: async () => {},
         pause: async () => {},
         resume: async () => {},
+        start: async () => ({ ok: true, run: "run-1" }),
         subscribeOverview: (l) => {
           listeners.set(path, l)
           return () => listeners.delete(path)

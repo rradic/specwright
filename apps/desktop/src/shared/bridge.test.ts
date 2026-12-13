@@ -7,6 +7,7 @@ import {
   type OverviewUpdate,
   type ProjectOverview,
   registerHandlers,
+  type Started,
   sendEvent
 } from "./bridge"
 
@@ -54,7 +55,8 @@ function fakeEngine(calls: string[] = []) {
     },
     resume: async () => {
       calls.push("resume")
-    }
+    },
+    start: async (): Promise<Started> => ({ ok: true, run: "run-1" })
   }
 }
 
@@ -70,6 +72,12 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
     apply: async () => {}
   },
   engines: { get: () => fakeEngine() },
+  credentials: {
+    list: () => [],
+    saveClaude: async () => ({ kind: "claude", label: "oauthToken", lastFour: "0000" }),
+    remove: () => {},
+    read: async () => ({})
+  },
   ...overrides
 })
 
@@ -94,7 +102,11 @@ describe("the typed bridge", () => {
       "specwright:overview",
       "specwright:refresh",
       "specwright:pausePolling",
-      "specwright:resumePolling"
+      "specwright:resumePolling",
+      "specwright:credentials",
+      "specwright:saveClaudeCredential",
+      "specwright:removeCredential",
+      "specwright:start"
     ])
   })
 
@@ -141,6 +153,47 @@ describe("the typed bridge", () => {
 
     expect(asked).toEqual(["/repos/app", "/repos/app", "/repos/app", "/repos/app"])
     expect(calls).toEqual(["refresh", "pause", "resume"])
+  })
+
+  it("decrypts the credentials only when a run starts, hands them to that project's engine and returns only the run (#41)", async () => {
+    let stored = "sk-ant-oat01-first1111"
+    let reads = 0
+    const handed: unknown[] = []
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          credentials: {
+            list: () => [{ kind: "claude", label: "oauthToken", lastFour: stored.slice(-4) }],
+            saveClaude: async (secret) => {
+              stored = secret
+              return { kind: "claude", label: "oauthToken", lastFour: secret.slice(-4) }
+            },
+            remove: () => {},
+            read: async () => {
+              reads++
+              return { claude: stored }
+            }
+          },
+          engines: {
+            get: () => ({
+              ...fakeEngine(),
+              start: async (spec, options) => {
+                handed.push({ spec, ...options })
+                return { ok: true, run: "spec-7-run-1" }
+              }
+            })
+          }
+        })
+      )
+    )
+
+    expect(await bridge.credentials()).toEqual([{ kind: "claude", label: "oauthToken", lastFour: "1111" }])
+    await bridge.saveClaudeCredential("sk-ant-oat01-second2222")
+    expect(reads).toBe(0)
+
+    expect(await bridge.start({ project: "/repos/app", spec: 7 })).toEqual({ ok: true, run: "spec-7-run-1" })
+    expect(reads).toBe(1)
+    expect(handed).toEqual([{ spec: 7, credentials: { claude: "sk-ant-oat01-second2222" } }])
   })
 
   it("rejects the renderer's call with the reason main's handler failed with, unwrapped", async () => {

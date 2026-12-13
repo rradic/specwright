@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useState } from "react"
 import { useBridge } from "../bridge/BridgeProvider"
 import { orderScreens, type ScreenDefinition } from "../screens/registry"
+import { Settings } from "../settings/Settings"
 import { colors, fonts } from "../theme/tokens"
 import { useUiStore } from "../ui/store"
 import { ActivityBar } from "./ActivityBar"
@@ -13,7 +14,7 @@ export interface ShellProps {
   readonly slots?: TopBarSlots & { readonly statusStart?: ReactNode; readonly statusEnd?: ReactNode }
   /** Open decisions in the project; the top bar's counter is hidden at zero. */
   readonly decisionsWaiting?: number
-  /** Shown instead of the active screen, e.g. onboarding before the project is set up. */
+  /** Shown instead of the active screen, e.g. onboarding before the project is set up; Settings still opens over it. */
   readonly content?: ReactNode
 }
 
@@ -36,7 +37,8 @@ export function Shell({ screens, slots = {}, decisionsWaiting = 0, content }: Sh
     }
   }, [bridge])
 
-  const Body = ordered.find((s) => s.id === active)?.component
+  // Settings is pinned outside the registry and opens over `content` too.
+  const Body = active === "settings" ? Settings : ordered.find((s) => s.id === active)?.component
 
   return (
     <div
@@ -52,7 +54,7 @@ export function Shell({ screens, slots = {}, decisionsWaiting = 0, content }: Sh
       <TopBar slots={slots} decisionsWaiting={decisionsWaiting} />
       <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
         <ActivityBar screens={ordered} active={active} onSelect={setActive} />
-        <main style={{ flex: 1, minWidth: 0, overflow: "auto" }}>{content ?? (Body ? <Body /> : null)}</main>
+        <main style={{ flex: 1, minWidth: 0, overflow: "auto" }}>{Body && (active === "settings" || !content) ? <Body /> : content}</main>
       </div>
       <StatusBar start={slots.statusStart} end={slots.statusEnd} version={version} />
     </div>

@@ -20,5 +20,7 @@ export function reasonText(reason: Reason): string {
       return t("onboarding.reason.createdLater")
     case "skeleton":
       return t("onboarding.reason.skeleton")
+    case "subscription":
+      return t("onboarding.reason.subscription")
   }
 }

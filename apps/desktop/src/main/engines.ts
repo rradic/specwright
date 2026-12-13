@@ -47,5 +47,5 @@ export function createProjectEngines(spawn: (path: string, onExit: (code: number
 /** Calls reject with the tag `engineExited` and the exit code as the message; the renderer words it. */
 function exitedEngine(code: number): EngineProcess["engine"] {
   const fail = () => Promise.reject(Object.assign(new Error(String(code)), { _tag: ENGINE_EXITED }))
-  return { overview: fail, refresh: fail, pause: fail, resume: fail, subscribeOverview: () => () => {} }
+  return { overview: fail, refresh: fail, pause: fail, resume: fail, start: fail, subscribeOverview: () => () => {} }
 }
