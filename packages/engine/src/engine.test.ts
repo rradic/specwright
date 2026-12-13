@@ -1893,6 +1893,17 @@ describe("knowledge in build prompts (#76, ADR 0008)", () => {
     expect(promptOf(h2, "reviewer")).toContain("We store runs in SQLite.")
   })
 
+  test("a mentioned ADR reaches a prompt when the ticket's body names it", async () => {
+    const named = await knowing("  docs/adr/0014-use-sqlite.md: { include: mentioned, roles: [implementer, reviewer] }\n", {
+      "specs/0001-ticket-graph/tickets/0002-read-the-dag.md": TICKET.replace("A hello file.", "A hello file, per ADR 0014.")
+    })
+    const h = await host(named.root, {}, { home: named.home })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    await h.finished
+    expect(promptOf(h, "implementer")).toContain("We store runs in SQLite.")
+    expect(promptOf(h, "reviewer")).toContain("We store runs in SQLite.")
+  })
+
   test("a global item from local.yaml arrives", async () => {
     const { root, home } = await knowing("")
     await mkdir(join(home, ".specwright/knowledge"), { recursive: true })

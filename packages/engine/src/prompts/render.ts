@@ -11,6 +11,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { AgentRole, ProjectConfig } from "../config.js"
 import { NO_GATES, PROJECT_DIR } from "../config.js"
+import type { KnowledgeEntry } from "../library/inclusion.js"
 
 /** The folder holding the engine's default prompts and `rules.md`. */
 export const DEFAULT_PROMPTS = fileURLToPath(new URL("./defaults/", import.meta.url))
@@ -22,13 +23,6 @@ export const DEFAULT_PROMPTS = fileURLToPath(new URL("./defaults/", import.meta.
 export type PromptRun = RoleRun & {
   /** The knowledge documents and agent rules the role gets for the ticket (ADR 0008); none when absent. */
   readonly knowledge?: ReadonlyArray<KnowledgeEntry>
-}
-
-/** One item `{{KNOWLEDGE}}` gives the role: its title, path and text. */
-export interface KnowledgeEntry {
-  readonly title: string
-  readonly path: string
-  readonly content: string
 }
 
 type RoleRun =
@@ -136,12 +130,13 @@ function runValues(run: PromptRun): Record<string, string> {
   }
 }
 
+/** A value for a double-quoted attribute: its double quotes become single ones. */
+const attr = (value: string): string => value.replaceAll('"', "'")
+
 /** `{{KNOWLEDGE}}`'s text: a short heading and each item in its own block; empty when there are none. */
 function renderKnowledge(items: ReadonlyArray<KnowledgeEntry>): string {
   if (items.length === 0) return ""
-  const blocks = items.map(
-    (i) => `<knowledge title="${i.title.replaceAll('"', "'")}" path="${i.path}">\n\n${i.content.trim()}\n\n</knowledge>`
-  )
+  const blocks = items.map((i) => `<knowledge title="${attr(i.title)}" path="${attr(i.path)}">\n\n${i.content.trim()}\n\n</knowledge>`)
   return [
     "# KNOWLEDGE",
     "",

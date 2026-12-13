@@ -109,7 +109,7 @@ export interface IncludedItem extends InclusionItem {
 }
 
 /** A knowledge document or agent rule given to an agent: its title, where it is, and its text. */
-export interface IncludedKnowledge {
+export interface KnowledgeEntry {
   readonly title: string
   /** Relative to the project root for a project item; `~/.specwright/<name>` for a global one. */
   readonly path: string
@@ -136,7 +136,7 @@ export async function includedItems(source: KnowledgeSource): Promise<IncludedIt
  * Library's items, with the settings the working tree's `project.yaml` and `local.yaml` hold now,
  * committed or not (ADR 0008). An item whose file can no longer be read is left out.
  */
-export async function includedFor(source: KnowledgeSource, role: InclusionRole, text: string): Promise<IncludedKnowledge[]> {
+export async function includedFor(source: KnowledgeSource, role: InclusionRole, text: string): Promise<KnowledgeEntry[]> {
   const included = resolveInclusion(await withInclusion(source), role, text)
   const read = await Promise.all(
     included.map(async ({ item }) => {
