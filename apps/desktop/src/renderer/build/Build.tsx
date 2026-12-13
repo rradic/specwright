@@ -19,13 +19,14 @@ import { Terminal } from "@xterm/xterm"
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import type { OutputBlock } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
+import { useTakeOver } from "../chat/useTakeOver"
 import { useBuildPlan, useLaneRun, useRunStream } from "../data/build"
 import { useProject } from "../data/ProjectData"
 import { type MessageKey, t } from "../i18n/t"
 import { colors, fonts, radius, statusColors, target } from "../theme/tokens"
 import { useUiStore } from "../ui/store"
 import { BuildSpec } from "./BuildDialog"
-import { secondary } from "./buttons"
+import { primary, secondary } from "./buttons"
 import { PlanBody } from "./Plan"
 import { RunLog } from "./RunLog"
 import { InstructionCard, InstructionField, type InstructionState, PastRuns, RunBanner, StopRun } from "./Steering"
@@ -66,6 +67,7 @@ function RunScreen({ spec, run, live }: { spec: number; run: string; live: boole
   }, [focus, spec, run])
   /** The instructions this screen sent, by ticket, until the run tells what became of them. */
   const [sent, setSent] = useState<ReadonlyMap<number, readonly SentInstruction[]>>(new Map())
+  const takeOver = useTakeOver()
   if (error) return <Note text={t("build.history.notRead", { reason: reasonOf(error) })} />
   if (stream === undefined) return <Note text={t("build.loading")} />
   // A run that told its `run.finish` is over even before main's live list catches up.
@@ -120,6 +122,9 @@ function RunScreen({ spec, run, live }: { spec: number; run: string; live: boole
             queued={queuedInstructions(worker.instructions, sent.get(worker.ticket) ?? [])}
             refusal={instructionRefusal(worker, isLive)}
             onStop={canStopWorker(worker, isLive) ? () => bridge.stopWorker({ project, run, ticket: worker.ticket }) : undefined}
+            onTakeOver={
+              canStopWorker(worker, isLive) && worker.steps.merge !== "active" ? () => takeOver(spec, run, worker.ticket) : undefined
+            }
             onInstruct={(text) => instruct(worker, text)}
           />
         ) : (
@@ -242,6 +247,7 @@ function WorkerPane({
   queued,
   refusal,
   onStop,
+  onTakeOver,
   onInstruct
 }: {
   worker: RunWorker
@@ -249,9 +255,13 @@ function WorkerPane({
   queued: readonly string[]
   refusal: InstructionRefusal | undefined
   onStop: (() => Promise<void>) | undefined
+  /** "Take over in chat" (#64); resolves with why it failed, if it did. */
+  onTakeOver: (() => Promise<string | undefined>) | undefined
   onInstruct: (text: string) => Promise<void>
 }) {
   const [stopError, setStopError] = useState<string>()
+  const [takeOverNotice, setTakeOverNotice] = useState<string>()
+  const [takingOver, setTakingOver] = useState(false)
   const groups = [
     ...groupGateOutput(blocks, worker.instructions),
     ...queued.map((text, i): Group => ({ kind: "instruction", key: `queued-${i}`, text, state: { kind: "queued" } }))
@@ -273,6 +283,22 @@ function WorkerPane({
             </li>
           ))}
         </ol>
+        {onTakeOver ? (
+          <button
+            type="button"
+            disabled={takingOver}
+            onClick={() => {
+              setTakingOver(true)
+              void onTakeOver().then((notice) => {
+                setTakeOverNotice(notice)
+                setTakingOver(false)
+              })
+            }}
+            style={primary(takingOver)}
+          >
+            {t("build.takeOver")}
+          </button>
+        ) : null}
         {onStop ? (
           <button
             type="button"
@@ -288,6 +314,7 @@ function WorkerPane({
           </button>
         ) : null}
       </header>
+      {takeOverNotice ? <p style={{ ...note, padding: "8px 16px" }}>{takeOverNotice}</p> : null}
       {stopError ? <p style={{ ...note, padding: "8px 16px" }}>{t("build.stopWorker.failed", { reason: stopError })}</p> : null}
       {worker.reason ? <p style={{ ...note, padding: "8px 16px" }}>{t("build.worker.failedBecause", { reason: worker.reason })}</p> : null}
       <div style={{ flex: 1, overflow: "auto", padding: 16, display: "flex", flexDirection: "column", gap: 8 }}>

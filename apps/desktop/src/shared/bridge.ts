@@ -315,6 +315,14 @@ export type PermissionMode = "default" | "acceptEdits" | "plan"
 /** The human's answer to an approval card (the engine's `ApprovalAnswer`). */
 export type ApprovalAnswer = "once" | "session" | "deny"
 
+/** A ticket taken over (the engine's `TakeOver`, #64): its branch, its worktree and its session's first context. */
+export interface TakeOver {
+  readonly ticket: number
+  readonly branch: string
+  readonly worktree: string
+  readonly context: string
+}
+
 /** A chat session as stored (the engine's `SessionRecord`). */
 export interface SessionRecord {
   readonly id: string
@@ -693,6 +701,15 @@ export const channels = {
   chatMoveClashes: channel<{ readonly session: string; readonly folder: string }, readonly string[]>(),
   /** Moves the session into the project: its files (a clash replaced only when in `replace`), its transcript and its project (#63). */
   chatMove: channel<{ readonly session: string; readonly folder: string; readonly replace: readonly string[] }, SessionRecord>(),
+  /** Starts a take-over's session in its worktree, its first message `text` with the take-over's `context` attached as `label` (#64). */
+  chatStartTakeOver: channel<
+    { readonly project: string; readonly ticket: number; readonly label: string; readonly context: string; readonly text: string },
+    SessionRecord
+  >(),
+  /** Asks a take-over session's agent for a commit message, in a turn; empty when it gave none (#64). */
+  chatProposeCommit: channel<string, string>(),
+  /** Ends a session's take-over once its worktree is handed back or discarded: it goes on at the project root (#64). */
+  chatEndTakeOver: channel<string, SessionRecord>(),
   /** Sends a message, or queues it while the session's turn is on. */
   chatSend: channel<{ readonly session: string; readonly text: string; readonly chips?: readonly Chip[] }, undefined>(),
   /** The skills and commands the session's agent loads, for the "/" menu. */
@@ -746,6 +763,17 @@ export const channels = {
   stopWorker: channel<RunRequest & { readonly ticket: number }, undefined>(),
   /** Queues an instruction for a worker; the run tells `instruction.delivered` or `instruction.dropped`. */
   instruct: channel<RunRequest & { readonly ticket: number; readonly text: string }, undefined>(),
+  /**
+   * "Take over in chat" (#64): stops the worker, its ticket failed as "taken over", and opens
+   * `issue-<n>` in the take-over worktree; the session is then started with `chatStartTakeOver`.
+   */
+  takeOver: channel<RunRequest & { readonly spec: number; readonly ticket: number }, TakeOver>(),
+  /** Commits the take-over's changes on `issue-<n>` with `message` and removes its worktree (#64). */
+  handBack: channel<{ readonly project: string; readonly ticket: number; readonly message: string }, undefined>(),
+  /** Removes the take-over worktree, leaving `issue-<n>` as it was (#64). */
+  discardTakeOver: channel<{ readonly project: string; readonly ticket: number }, undefined>(),
+  /** Puts a failed ticket back in its live run's frontier; without one, the next start takes it anyway. */
+  retry: channel<{ readonly project: string; readonly ticket: number }, undefined>(),
   /** Asks where to save a file, offering `name` in the user's downloads; `null` when the dialog is cancelled (#53). */
   chooseSavePath: channel<{ readonly name: string }, string | null>(),
   /** Writes a run's events and worker output, in `seq` order, as one text file at `path` (the engine's `exportRun`, #53). */

@@ -1287,6 +1287,95 @@ describe("stop, crash and instructions", () => {
   })
 })
 
+describe("taking a ticket over (#64)", () => {
+  const HARD = { severity: "hard", where: "hello.txt", finding: "No fix.txt.", source: "ticket: A hello file." }
+  const TREE = (root: string) => join(root, ".specwright/worktrees/takeover-2")
+
+  /** #2's implementer commits hello.txt, its review asks for fix.txt, and its fixer leaves half of it, then is taken over. */
+  async function takenOver() {
+    const root = await project({}, GREEN())
+    let arrived = () => {}
+    const fixing = new Promise<void>((r) => {
+      arrived = r
+    })
+    const h = await host(root, {
+      // The real agent's answer streams as text blocks; the fake's must say it.
+      reviewer: async ({ say }) => {
+        const answer = `<review>\n${JSON.stringify({ findings: [HARD] })}\n</review>\n${COMPLETE}`
+        say(answer)
+        return answer
+      },
+      fixer: async ({ exec, say, signal }) => {
+        say("adding fix.txt\n")
+        await exec("echo half > fix.txt")
+        arrived()
+        await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)))
+        return COMPLETE
+      }
+    })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    await fixing
+    const taken = await h.engine.takeOver(1, RUN_ID, 2)
+    const events = await h.finished
+    return { root, h, taken, events }
+  }
+
+  test("stops the worker, fails the ticket as taken over, and opens its branch in a take-over worktree with its context", async () => {
+    const { root, h, taken, events } = await takenOver()
+
+    expect(events.flatMap((e) => (e.kind === "worker.failed" ? [[e.ticket, e.reason]] : []))).toEqual([[2, "taken over"]])
+    expect(events.at(-1)).toMatchObject({ kind: "run.finish", reason: "nothing-ready" })
+    expect(taken).toMatchObject({ ticket: 2, branch: "issue-2", worktree: TREE(root) })
+    expect((await git(TREE(root), ["branch", "--show-current"])).trim()).toBe("issue-2")
+    // The fixer's half-done work came along as the WIP commit on issue-2.
+    expect(await readFile(join(TREE(root), "fix.txt"), "utf8")).toBe("half\n")
+    expect(await git(root, ["log", "-1", "--format=%s", "issue-2"])).toMatch(/^WIP: taken over/)
+    // The ticket, the spec, the branch's diff against the lane, the worker's last blocks and the review's finding.
+    expect(taken.context).toContain("A hello file.")
+    expect(taken.context).toContain("Nothing reads the graph.")
+    expect(taken.context).toMatch(/\+hello/)
+    expect(taken.context).toContain("adding fix.txt")
+    expect(taken.context).toContain("No fix.txt.")
+
+    const plan = await h.engine.plan(1)
+    expect(plan.goes).toEqual([])
+    expect(plan.waiting?.map((w) => [w.ticket.number, w.reasons])).toEqual([
+      [2, [{ kind: "taken-over", sentence: "taken over in a session" }]]
+    ])
+  })
+
+  test("refuses a ticket with no live worker and opens nothing", async () => {
+    const { root, h } = await takenOver()
+    await h.engine.discardTakeOver(2)
+    await expect(h.engine.takeOver(1, RUN_ID, 2)).rejects.toMatchObject({ _tag: "Invalid" })
+    expect(await exists(TREE(root))).toBe(false)
+  })
+
+  test("Hand back commits the take-over's changes on the branch with the confirmed message and removes the worktree", async () => {
+    const { root, h } = await takenOver()
+    await writeFile(join(TREE(root), "fix.txt"), "fixed by hand\n")
+
+    await h.engine.handBack(2, "Finish fix.txt by hand (#2)")
+
+    expect(await git(root, ["log", "-1", "--format=%s", "issue-2"])).toBe("Finish fix.txt by hand (#2)\n")
+    expect(await git(root, ["show", "issue-2:fix.txt"])).toBe("fixed by hand\n")
+    expect(await exists(TREE(root))).toBe(false)
+    expect((await h.engine.plan(1)).goes.map((g) => g.ticket.number)).toEqual([2])
+  })
+
+  test("Discard take-over removes the worktree and leaves the branch as it was", async () => {
+    const { root, h } = await takenOver()
+    const before = await git(root, ["rev-parse", "issue-2"])
+    await writeFile(join(TREE(root), "fix.txt"), "thrown away\n")
+
+    await h.engine.discardTakeOver(2)
+
+    expect(await git(root, ["rev-parse", "issue-2"])).toBe(before)
+    expect(await exists(TREE(root))).toBe(false)
+    expect((await h.engine.plan(1)).waiting).toEqual([])
+  })
+})
+
 describe("worker output, seq and the run's history (#51)", () => {
   /** An implementer that speaks, calls a tool and reads its result before committing. */
   const talker: FakeAgent = async (turn) => {

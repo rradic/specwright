@@ -74,7 +74,7 @@ export interface ProjectTabs {
   readonly active?: Tab
 }
 
-/** A session as stored (#57): the SDK's session id once its first turn started, the take-over ticket once spec #50's take-over sets it. */
+/** A session as stored (#57): the SDK's session id once its first turn started, the take-over ticket while it is a take-over's (#64). */
 export interface SessionRecord {
   readonly id: string
   /** The project's root; `null` for a session without a project. */
@@ -95,9 +95,9 @@ export interface SessionRecord {
 
 export type NewSession = Pick<SessionRecord, "id" | "project" | "title" | "model" | "permissionMode" | "created">
 
-export type SessionChange = Partial<
-  Pick<SessionRecord, "project" | "title" | "model" | "permissionMode" | "sdkSessionId" | "takeoverTicket">
-> & {
+export type SessionChange = Partial<Pick<SessionRecord, "project" | "title" | "model" | "permissionMode" | "sdkSessionId">> & {
+  /** The take-over's ticket; `null` once the take-over is handed back or discarded (#64). */
+  readonly takeoverTicket?: number | null
   /** ISO 8601. */
   readonly updated: string
 }

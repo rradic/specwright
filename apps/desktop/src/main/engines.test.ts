@@ -55,7 +55,13 @@ function fakeSpawn() {
           stoppedRuns.push(`${path} ${run}`)
         },
         stopWorker: async () => {},
-        instruct: async () => {}
+        instruct: async () => {},
+        retry: async () => {},
+        takeOver: async () => {
+          throw new Error("no take-over in this test")
+        },
+        handBack: async () => {},
+        discardTakeOver: async () => {}
       },
       stop: () => {
         stopped.push(path)

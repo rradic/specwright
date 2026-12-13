@@ -645,3 +645,73 @@ describe("proposal cards (#62)", () => {
     expect(await within(card).findByText("Saved as #3")).toBeTruthy()
   })
 })
+
+describe("a take-over session (#64)", () => {
+  const takeover = { ...session, takeoverTicket: 51 }
+  const view: SessionView = { session: takeover, status: { working: false, queued: [] }, events: [] }
+
+  it("Hand back asks the agent for the message, commits it once confirmed, ends the take-over and offers Retry", async () => {
+    const asked: unknown[] = []
+    renderChat(view, {
+      chatProposeCommit: async (id) => {
+        asked.push(["propose", id])
+        return "Finish the login form (#51)"
+      },
+      handBack: async (request) => void asked.push(["handBack", request]),
+      chatEndTakeOver: async (id) => {
+        asked.push(["end", id])
+        return session
+      },
+      retry: async (request) => void asked.push(["retry", request])
+    })
+    await screen.findByText("Taken over: #51")
+    fireEvent.click(screen.getByRole("button", { name: "Hand back" }))
+
+    const message = (await screen.findByRole("textbox", { name: "Commit message" })) as HTMLTextAreaElement
+    expect(message.value).toBe("Finish the login form (#51)")
+    expect(asked).toEqual([["propose", "s-1"]])
+    fireEvent.change(message, { target: { value: "Finish the login form by hand (#51)" } })
+    fireEvent.click(screen.getByRole("button", { name: "Commit and hand back" }))
+
+    const retry = await screen.findByRole("button", { name: "Retry #51" })
+    expect(screen.queryByRole("button", { name: "Hand back" })).toBeNull()
+    fireEvent.click(retry)
+    await screen.findByText("#51 goes back to the lane's builds.")
+    expect(asked).toEqual([
+      ["propose", "s-1"],
+      ["handBack", { project: PROJECT, ticket: 51, message: "Finish the login form by hand (#51)" }],
+      ["end", "s-1"],
+      ["retry", { project: PROJECT, ticket: 51 }]
+    ])
+  })
+
+  it("Discard take-over asks first, then removes the worktree and ends the take-over without Retry", async () => {
+    const asked: unknown[] = []
+    renderChat(view, {
+      discardTakeOver: async (request) => void asked.push(["discard", request]),
+      chatEndTakeOver: async (id) => {
+        asked.push(["end", id])
+        return session
+      }
+    })
+    fireEvent.click(await screen.findByRole("button", { name: "Discard take-over" }))
+    const confirm = screen.getByRole("alertdialog", { name: "Discard the take-over?" })
+    expect(asked).toEqual([])
+    fireEvent.click(within(confirm).getByRole("button", { name: "Discard take-over" }))
+
+    await waitFor(() =>
+      expect(asked).toEqual([
+        ["discard", { project: PROJECT, ticket: 51 }],
+        ["end", "s-1"]
+      ])
+    )
+    expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull()
+  })
+
+  it("shows no take-over actions on a session that is not one", async () => {
+    renderChat({ session, status: { working: false, queued: [] }, events: [] })
+    await screen.findByRole("heading", { name: "Fix login" })
+    expect(screen.queryByRole("button", { name: "Hand back" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Discard take-over" })).toBeNull()
+  })
+})

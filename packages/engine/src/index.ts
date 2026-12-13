@@ -45,6 +45,7 @@ export {
   type RunSummary,
   type Started,
   type StartOptions,
+  type TakeOver,
   type WorkerOutput
 } from "./build/engine.js"
 export { containerImages, DEFAULT_DOCKERFILE, effectiveImage, type Image, type Images } from "./build/image.js"
@@ -58,11 +59,13 @@ export {
   type ChatOptions,
   type ChatTracker,
   type ChatUpdate,
+  COMMIT_REQUEST,
   createChat,
   FILE_TOOLS,
   type NewSessionRequest,
   SCRATCH,
   type SessionStatus,
+  type TakeOverRequest,
   TITLE_LENGTH,
   titleFrom
 } from "./chat/chat.js"

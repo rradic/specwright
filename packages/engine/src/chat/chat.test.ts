@@ -645,3 +645,58 @@ describe("making a project from a session without one (#63)", () => {
     expect(existsSync(join(project, "idea.md"))).toBe(false)
   })
 })
+
+describe("a take-over session (#64)", () => {
+  const PROJECT = "/repos/app"
+  const TREE = "/repos/app/.specwright/worktrees/takeover-7"
+  const takeOver = () => {
+    const setup = setUp()
+    const session = setup.chat.startTakeOver({
+      project: PROJECT,
+      ticket: 7,
+      label: "Take-over of #7",
+      context: "## Ticket #7\n\nA hello file.",
+      text: "Continue #7 where the worker stopped."
+    })
+    return { ...setup, session }
+  }
+
+  it("records the ticket on the session, runs in the take-over worktree and sends the context first", () => {
+    const { agent, chat, session } = takeOver()
+
+    expect(chat.session(session.id)).toMatchObject({ project: PROJECT, takeoverTicket: 7 })
+    expect(agent.last().options).toMatchObject({ cwd: TREE, settingSources: ["project", "user"] })
+    expect(agent.last().sent).toEqual([
+      '<attachment label="Take-over of #7">\n## Ticket #7\n\nA hello file.\n</attachment>\n\nContinue #7 where the worker stopped.'
+    ])
+    expect(state.sessionEvents(session.id).map((e) => e.block)).toEqual([
+      { kind: "attachment", chip: { kind: "ticket", number: 7 }, label: "Take-over of #7", content: "## Ticket #7\n\nA hello file." },
+      { kind: "user", text: "Continue #7 where the worker stopped." }
+    ])
+  })
+
+  it("asks the agent for a commit message once its turn is over, and resolves with what it answers", async () => {
+    const { agent, chat, session } = takeOver()
+    agent.last().emit({ kind: "turn-end", reason: "done" })
+
+    const proposed = chat.proposeCommitMessage(session.id)
+    expect(agent.last().sent.at(-1)).toMatch(/commit message/)
+    agent.last().emit({ kind: "block", block: { kind: "text", text: "Finish the hello file (#7)\n" } })
+    agent.last().emit({ kind: "turn-end", reason: "done" })
+
+    expect(await proposed).toBe("Finish the hello file (#7)")
+  })
+
+  it("ends the take-over: the session leaves the ticket, and goes on at the project root from its transcript", async () => {
+    const { agent, chat, session } = takeOver()
+    agent.last().emit({ kind: "session", id: "sdk-7" })
+    agent.last().emit({ kind: "turn-end", reason: "done" })
+
+    const ended = await chat.endTakeOver(session.id)
+
+    expect(ended.takeoverTicket).toBeUndefined()
+    expect(agent.hasTranscript(PROJECT, "sdk-7")).toBe(true)
+    chat.send(session.id, "Thanks")
+    expect(agent.last().options).toMatchObject({ cwd: PROJECT, resume: "sdk-7" })
+  })
+})

@@ -82,12 +82,14 @@ import {
   type RunLock,
   RunLog,
   type RunSummary,
+  readBlocks,
   readHistory,
   releaseLock,
   runIdOf,
   specLogDir
 } from "./run-log.js"
 import type { Sandbox, SandboxSession } from "./sandbox.js"
+import { discardTakeOver, handBack, openTakeOver, TAKEN_OVER, type TakeOver, takenOver, takeOverContext } from "./takeover.js"
 
 /** What the host hands in on `start`; the engine never reads the keychain or the environment. */
 export interface Credentials {
@@ -98,7 +100,7 @@ export interface Credentials {
 /** One block of a worker's agent or gate output (GLOSSARY: Worker output): never a `RunEvent`, never in `events.jsonl`. */
 export type WorkerOutput = OutputBlock
 
-export type { ImageBuilt, RunHistory, RunSummary }
+export type { ImageBuilt, RunHistory, RunSummary, TakeOver }
 
 export type Started = { readonly ok: true; readonly run: string } | { readonly ok: false; readonly reason: string }
 
@@ -138,6 +140,16 @@ export interface Engine {
   stopRun(run: string): Promise<void>
   /** Stops one worker at once, its work kept as WIP on `issue-<n>` and its ticket released and failed; the run goes on. Nothing when no worker builds the ticket. */
   stopWorker(run: string, ticket: number): Promise<void>
+  /**
+   * "Take over in chat" (#64): stops the ticket's worker as `stopWorker` does, its ticket failed as
+   * "taken over", then opens `issue-<n>` in the take-over worktree on the host, with the session's
+   * first context. The ticket waits in the frontier while that worktree exists.
+   */
+  takeOver(spec: number, run: string, ticket: number): Promise<TakeOver>
+  /** Commits the take-over's changes on `issue-<n>` with `message`, then removes its worktree; Retry takes it from there. */
+  handBack(ticket: number, message: string): Promise<void>
+  /** Removes the take-over worktree and its uncommitted changes, leaving `issue-<n>` as it was. */
+  discardTakeOver(ticket: number): Promise<void>
   /**
    * Queues an instruction for the ticket's worker, delivered at its next step boundary: the
    * implementer's session is resumed with it before the merge, or a fix pass gets it as a finding.
@@ -281,9 +293,14 @@ export function createEngine(options: EngineOptions): Engine {
   const live = new Map<string, Run>()
 
   const planFor = async (spec: number, skip: ReadonlySet<number>) => {
-    const [{ value: tickets }, done, me] = await Promise.all([tracker.tickets(spec), tracker.done(spec), tracker.me()])
+    const [{ value: tickets }, done, me, taken] = await Promise.all([
+      tracker.tickets(spec),
+      tracker.done(spec),
+      tracker.me(),
+      takenOver(root)
+    ])
     // Another's ticket waits as `owned`; an unowned one is claimed when its worker starts.
-    const { ready, waiting } = frontier({ tickets, done, me, skip })
+    const { ready, waiting } = frontier({ tickets, done, me, skip, takenOver: taken })
     const plan = planRound({ ready, priorities: prioritize(tickets), maxParallel: config.build.maxParallel })
     return { plan, waiting }
   }
@@ -445,6 +462,10 @@ export function createEngine(options: EngineOptions): Engine {
     readonly signal: AbortSignal
     /** Instructions not yet delivered, oldest first. */
     readonly instructions: string[]
+    /** Resolves once the worker has failed or merged and cleaned up its worktree. */
+    readonly settled: Promise<void>
+    /** Set once the worker failed its ticket as "taken over": `takeOver` opens a session only then. */
+    takenOver: boolean
   }
 
   /** The log folder of `run` on the spec's lane; `NotFound` when it has none. */
@@ -456,6 +477,8 @@ export function createEngine(options: EngineOptions): Engine {
 
   /** The text every `stop*` aborts with; a killed call rejects with it. */
   const stopped = () => new Error(STOPPED)
+  /** What `takeOver` aborts a worker with: its ticket fails as "taken over". */
+  class TakenOver extends Error {}
 
   /**
    * After a run that died: ends its log, then commits each leftover worktree's work as WIP on its
@@ -642,7 +665,11 @@ export function createEngine(options: EngineOptions): Engine {
     const tree = join(root, ".specwright", "worktrees", branch)
     const laneGit = new Git(laneTree)
     const stop = new AbortController()
-    const w: Worker = { stop, signal: AbortSignal.any([r.stop.signal, stop.signal]), instructions: [] }
+    let settle = () => {}
+    const settled = new Promise<void>((resolve) => {
+      settle = resolve
+    })
+    const w: Worker = { stop, signal: AbortSignal.any([r.stop.signal, stop.signal]), instructions: [], settled, takenOver: false }
     r.workers.set(n, w)
     emit({ kind: "worker.start", ...common() })
     let box: SandboxSession | undefined
@@ -681,9 +708,10 @@ export function createEngine(options: EngineOptions): Engine {
       if (merged || landedLocally) throw e
       if (w.signal.aborted) {
         // Stopped (GLOSSARY: Failed): the killed agent's work survives as WIP, and the ticket is let go.
+        const reason = w.signal.reason instanceof TakenOver ? TAKEN_OVER : STOPPED
         let saved = true
         if (treeAdded) {
-          saved = await commitWip(tree, `WIP: ${STOPPED} (#${n})`, run).then(
+          saved = await commitWip(tree, `WIP: ${reason} (#${n})`, run).then(
             () => true,
             () => false
           )
@@ -691,8 +719,9 @@ export function createEngine(options: EngineOptions): Engine {
           if (!saved) treeAdded = false
         }
         await tracker.release(n).catch(() => undefined)
+        if (reason === TAKEN_OVER && saved) w.takenOver = true
         await fail(
-          saved ? STOPPED : `${STOPPED}. Its uncommitted work could not be committed and was not saved on ${branch}; it is left in ${tree}.`
+          saved ? reason : `${reason}. Its uncommitted work could not be committed and was not saved on ${branch}; it is left in ${tree}.`
         )
       } else await fail(why(e) || "The worker failed unexpectedly.")
     } finally {
@@ -701,6 +730,7 @@ export function createEngine(options: EngineOptions): Engine {
       await box?.close().catch(() => undefined)
       if (treeAdded) await removeWorktree(tree).catch(() => undefined)
       if (merged || landedLocally) await onLane(() => new Git(root).raw(["branch", "-D", branch])).catch(() => undefined)
+      settle()
     }
     return merged
   }
@@ -1195,6 +1225,23 @@ export function createEngine(options: EngineOptions): Engine {
     async stopWorker(run, ticket) {
       liveRun(run).workers.get(ticket)?.stop.abort(stopped())
     },
+    async takeOver(spec, run, ticket) {
+      const w = live.get(run)?.workers.get(ticket)
+      if (!w) throw new Invalid(`#${ticket} has no worker in run ${run}: it can't be taken over.`)
+      w.stop.abort(new TakenOver(TAKEN_OVER))
+      await w.settled
+      if (!w.takenOver) throw new Invalid(`#${ticket} was not stopped as taken over (its worker was merging or finished first).`)
+      const [{ value: item }, { value: specItem }] = await Promise.all([tracker.item(ticket), tracker.spec(spec)])
+      const lane = laneName(spec, specItem.ticket.title)
+      const opened = await openTakeOver(root, ticket, lane)
+      const diff = await new Git(root).raw(["diff", `${lane}...${opened.branch}`]).catch(() => "")
+      const dir = await findRunDir(root, spec, run)
+      const blocks = dir === undefined ? [] : (await readBlocks(dir)).filter((b) => b.ticket === ticket)
+      const context = takeOverContext({ ticket, ...opened, lane, issue: item.body, spec: specItem.body, diff, blocks })
+      return { ticket, ...opened, context }
+    },
+    handBack: (ticket, message) => handBack(root, ticket, message),
+    discardTakeOver: (ticket) => discardTakeOver(root, ticket),
     async instruct(run, ticket, text) {
       if (text.trim() === "") throw new Error("An instruction needs some text.")
       const r = liveRun(run)

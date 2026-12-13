@@ -92,6 +92,16 @@ function scriptedEngine() {
     async stopWorker(run, ticket) {
       calls.push(["stopWorker", run, ticket])
     },
+    async takeOver(spec, run, ticket) {
+      calls.push(["takeOver", spec, run, ticket])
+      return { ticket, branch: `issue-${ticket}`, worktree: `/repo/.specwright/worktrees/takeover-${ticket}`, context: "" }
+    },
+    async handBack(ticket, message) {
+      calls.push(["handBack", ticket, message])
+    },
+    async discardTakeOver(ticket) {
+      calls.push(["discardTakeOver", ticket])
+    },
     async instruct(run, ticket, text) {
       calls.push(["instruct", run, ticket, text])
     },
