@@ -12,8 +12,8 @@ import { sandboxText } from "../sandbox/runtime"
 import { SandboxAction } from "../sandbox/SandboxAction"
 import { colors, radius, target } from "../theme/tokens"
 import { useUiStore } from "../ui/store"
+import { primary, secondary, secondaryOf } from "./buttons"
 import { emptyPlanText, PlanBody } from "./Plan"
-import { primary, secondary, secondaryOf } from "./Steering"
 
 /**
  * "Build spec N…" (spec #50, ticket #54), on the Build screen's empty state and its run tab: opens
@@ -21,25 +21,32 @@ import { primary, secondary, secondaryOf } from "./Steering"
  */
 export function BuildSpec({ spec, filled = false }: { spec: number; filled?: boolean }) {
   const project = useProject()
-  const { data: live } = useLiveRuns(project)
+  const { data: live, error: liveError } = useLiveRuns(project)
   const [open, setOpen] = useState(false)
   const reasonId = useId()
   const running = live === undefined ? undefined : liveRunOf(live, spec)
   const disabled = live === undefined || running !== undefined
+  const reason = running
+    ? t("build.start.live", { lane: running.lane })
+    : liveError
+      ? t("build.start.liveFailed", { reason: reasonOf(liveError) })
+      : live === undefined
+        ? t("build.start.checking")
+        : undefined
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-start" }}>
       <button
         type="button"
         disabled={disabled}
-        aria-describedby={running ? reasonId : undefined}
+        aria-describedby={reason ? reasonId : undefined}
         onClick={() => setOpen(true)}
         style={filled ? primary(disabled) : secondaryOf(disabled)}
       >
         {t("build.start.open", { spec })}
       </button>
-      {running ? (
+      {reason ? (
         <p id={reasonId} style={note}>
-          {t("build.start.live", { lane: running.lane })}
+          {reason}
         </p>
       ) : null}
       {open && !running ? <BuildDialog spec={spec} onClose={() => setOpen(false)} /> : null}
@@ -85,7 +92,7 @@ function BuildDialog({ spec, onClose }: { spec: number; onClose: () => void }) {
     sandbox: sandbox.data,
     sandboxError: sandbox.error,
     credentials: credentials.data,
-    needsGithub: needsGithub(settings.data),
+    settings: settings.error ? { error: settings.error } : settings.data,
     connect: (
       <button type="button" onClick={connect} style={secondary}>
         {t("build.ready.connect")}
@@ -211,14 +218,14 @@ function readiness({
   sandbox,
   sandboxError,
   credentials,
-  needsGithub,
+  settings,
   connect,
   sandboxFix
 }: {
   sandbox: SandboxStatus | undefined
   sandboxError: Error | null
   credentials: readonly CredentialSummary[] | undefined
-  needsGithub: boolean
+  settings: ProjectSettingsView | { error: Error } | undefined
   connect: ReactNode
   sandboxFix: (status: SandboxStatus) => ReactNode
 }): readonly Check[] | undefined {
@@ -232,7 +239,7 @@ function readiness({
           text: sandboxText(sandbox),
           fix: sandboxFix(sandbox)
         }
-  if (sandboxCheck === undefined || credentials === undefined) return undefined
+  if (sandboxCheck === undefined || credentials === undefined || settings === undefined) return undefined
   const claude = credentials.find((c) => c.kind === "claude")
   const github = credentials.find((c) => c.kind === "github")
   const checks: Check[] = [
@@ -241,7 +248,9 @@ function readiness({
       ? { key: "claude", ok: true, text: t("build.ready.claude") }
       : { key: "claude", ok: false, text: t("build.ready.claude.missing"), fix: withFix(t("build.ready.claude.missing"), connect) }
   ]
-  if (needsGithub) {
+  if ("error" in settings) {
+    checks.push({ key: "settings", ok: false, text: t("build.ready.settings.failed", { reason: settings.error.message }) })
+  } else if (needsGithub(settings)) {
     const missing =
       github === undefined ? t("build.ready.github.missing") : github.reconnect ? t("build.ready.github.reconnect") : undefined
     checks.push(

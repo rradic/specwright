@@ -8,6 +8,7 @@ import { createFakeBridge, type FakeBridgeImpl } from "../bridge/fakeBridge"
 import { ProjectData } from "../data/ProjectData"
 import { activeScreenOf, initialUiState, useUiStore } from "../ui/store"
 import { Build } from "./Build"
+import { BuildSpec } from "./BuildDialog"
 
 const PROJECT = "/work/shop"
 const at = "2026-12-13T10:00:00.000Z"
@@ -35,7 +36,7 @@ const PLAN: RoundPlan = {
       reason: { kind: "touches", clashes: [{ key: "desktop:build", ticket: 51 }], sentence: "touches desktop:build like #51" }
     }
   ],
-  waiting: [{ ticket: ticket(53, "Banner"), reasons: [{ kind: "blocked", blockers: [51], sentence: "blocked by #51 (not merged)" }] }],
+  waiting: [{ ticket: ticket(53, "Banner"), reasons: [{ kind: "blocked", blockers: [51], sentence: "Blocked by #51" }] }],
   slots: { free: 1, empty: [{ kind: "touches", tickets: [51], sentence: "the rest touch what #51 touches" }] }
 }
 
@@ -104,7 +105,7 @@ describe("Build spec N… dialog (#54)", () => {
     expect(within(waits).getByText("#52 Export")).toBeTruthy()
     expect(within(waits).getByText("Shares desktop:build with #51")).toBeTruthy()
     expect(within(waits).getByText("#53 Banner")).toBeTruthy()
-    expect(within(waits).getByText("blocked by #51 (not merged)")).toBeTruthy()
+    expect(within(waits).getByText("Blocked by #51")).toBeTruthy()
 
     const slots = within(dialog).getByRole("list", { name: "Empty slots: 1" })
     expect(within(slots).getByText("The rest share Touches with #51")).toBeTruthy()
@@ -176,7 +177,7 @@ describe("Build spec N… dialog (#54)", () => {
     const dialog = await openDialog()
 
     expect(await within(dialog).findByText("#53 Banner")).toBeTruthy()
-    expect(within(dialog).getByText("blocked by #51 (not merged)")).toBeTruthy()
+    expect(within(dialog).getByText("Blocked by #51")).toBeTruthy()
     const reason = within(dialog).getByText("Nothing can start now.", {
       selector: `#${startButton(dialog).getAttribute("aria-describedby")}`
     })
@@ -235,6 +236,34 @@ describe("Build spec N… dialog (#54)", () => {
     await waitFor(() => expect(startButton(dialog).disabled).toBe(false))
     fireEvent.click(startButton(dialog))
     expect(await within(dialog).findByText("Couldn't start the run: No git user.name")).toBeTruthy()
+  })
+
+  it("a failed settings read is a failed check that disables the button", async () => {
+    renderBuild({
+      projectSettings: async () => {
+        throw new Error("no settings")
+      }
+    })
+    const dialog = await openDialog()
+    expect(await within(dialog).findAllByText("Couldn't read the project settings: no settings")).not.toHaveLength(0)
+    expect(startButton(dialog).disabled).toBe(true)
+  })
+
+  it("Build says why it is disabled when the live runs can't be read", async () => {
+    const bridge = createFakeBridge({
+      liveRuns: async () => {
+        throw new Error("offline")
+      }
+    })
+    render(
+      <BridgeProvider bridge={bridge}>
+        <ProjectData project={PROJECT} client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <BuildSpec spec={50} />
+        </ProjectData>
+      </BridgeProvider>
+    )
+    expect(await screen.findByText("Couldn't check for a live run: offline")).toBeTruthy()
+    expect((screen.getByRole("button", { name: "Build spec #50…" }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it("Cancel closes the dialog without starting", async () => {

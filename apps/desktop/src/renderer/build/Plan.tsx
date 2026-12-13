@@ -3,7 +3,6 @@ import type { CSSProperties } from "react"
 import type { RoundPlan } from "../../shared/bridge"
 import { t } from "../i18n/t"
 import { colors, radius } from "../theme/tokens"
-import { waitText } from "./Steering"
 
 /** Why an empty plan sends nothing, in words; `undefined` when a ticket goes (core's `emptyPlan`). */
 export function emptyPlanText(plan: RoundPlan): string | undefined {
@@ -57,7 +56,7 @@ export function PlanBody({ plan, emptyId }: { plan: RoundPlan; emptyId?: string 
             {waiting.map(({ ticket, reasons }) => (
               <li key={ticket.number} style={row}>
                 <span>{t("build.plan.ticket", { ticket: ticket.number, title: ticket.title })}</span>
-                <span style={muted}>{reasons.map((r) => r.sentence).join("; ")}</span>
+                <span style={muted}>{reasons.map(frontierText).join("; ")}</span>
               </li>
             ))}
           </ul>
@@ -79,8 +78,33 @@ export function PlanBody({ plan, emptyId }: { plan: RoundPlan; emptyId?: string 
   )
 }
 
+/** Why a ticket waits for the round, in words (the round plan's reasons). */
+function waitText(reason: RoundPlan["waits"][number]["reason"]): string {
+  switch (reason.kind) {
+    case "limit":
+      return t("build.plan.wait.limit")
+    case "runs-alone":
+      return t("build.plan.wait.runsAlone")
+    case "after-alone":
+      return t("build.plan.wait.afterAlone", { ticket: reason.ticket })
+    case "touches":
+      return reason.clashes.map((c) => t("build.plan.wait.touches", { key: c.key, ticket: c.ticket })).join("; ")
+  }
+}
+
 const touchesText = (touches: ReadonlySet<string> | undefined) =>
   touches === undefined || touches.size === 0 ? t("build.plan.touches.none") : t("build.plan.touches", { keys: [...touches].join(", ") })
+
+function frontierText(reason: NonNullable<RoundPlan["waiting"]>[number]["reasons"][number]): string {
+  switch (reason.kind) {
+    case "not-ready":
+      return t("build.plan.waiting.notReady")
+    case "owned":
+      return t("build.plan.waiting.owned", { owner: reason.owner })
+    case "blocked":
+      return t("build.plan.waiting.blocked", { blockers: reason.blockers.map((n) => `#${n}`).join(", ") })
+  }
+}
 
 function slotText(reason: RoundPlan["slots"]["empty"][number]): string {
   switch (reason.kind) {

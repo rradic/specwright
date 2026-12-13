@@ -25,8 +25,9 @@ import { type MessageKey, t } from "../i18n/t"
 import { colors, fonts, radius, statusColors, target } from "../theme/tokens"
 import { useUiStore } from "../ui/store"
 import { BuildSpec } from "./BuildDialog"
+import { secondary } from "./buttons"
 import { PlanBody } from "./Plan"
-import { InstructionCard, InstructionField, type InstructionState, PastRuns, RunBanner, StopRun, secondary } from "./Steering"
+import { InstructionCard, InstructionField, type InstructionState, PastRuns, RunBanner, StopRun } from "./Steering"
 
 /**
  * The Build screen (spec #50, ticket #52): a lane's live or latest run, drawn from its run events
