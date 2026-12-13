@@ -27,6 +27,8 @@ function fakeSpawn() {
         pause: async () => {},
         resume: async () => {},
         start: async () => ({ ok: true, run: "run-1" }),
+        chipChoices: async () => ({ specs: [], adrs: [] }),
+        attachments: async () => [],
         subscribeOverview: (l) => {
           listeners.set(path, l)
           return () => listeners.delete(path)

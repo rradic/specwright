@@ -259,7 +259,12 @@ void app.whenReady().then(async () => {
   })
 
   // Chat runs here, not in a project's engine, because a session can exist without a project (spec #50).
-  const chat = createChat({ agent: sdkChatAgent(), state: appState })
+  // A chip is read in its project's engine, where the tracker is, when its message is sent (#60).
+  const chat = createChat({
+    agent: sdkChatAgent(),
+    state: appState,
+    attach: async (project, chips) => [...(await engines.get(project).attachments(chips))]
+  })
   forwardChatUpdates(chat, (project, update) =>
     project === null ? windows.broadcast(eventChannel("chatUpdated"), update) : windows.send(project, eventChannel("chatUpdated"), update)
   )

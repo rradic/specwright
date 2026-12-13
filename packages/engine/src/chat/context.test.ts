@@ -21,7 +21,10 @@ const put = async (path: string, text: string) => {
 
 describe("slash commands (#60)", () => {
   it("lists the project's and the user's skills and commands with their descriptions, the project's winning a clash", async () => {
-    await put("app/.claude/skills/to-spec/SKILL.md", "---\nname: to-spec\ndescription: Turn the conversation into a spec.\n---\n\n# To spec\n")
+    await put(
+      "app/.claude/skills/to-spec/SKILL.md",
+      "---\nname: to-spec\ndescription: Turn the conversation into a spec.\n---\n\n# To spec\n"
+    )
     await put("app/.claude/commands/release.md", "---\ndescription: Cut a release\n---\nBump the version.\n")
     await put("app/.claude/commands/notes.md", "Summarise the session as notes.\n")
     await put("home/.claude/skills/grill-with-docs/SKILL.md", "---\ndescription: 'Grill me, with the docs at hand.'\n---\nBody\n")

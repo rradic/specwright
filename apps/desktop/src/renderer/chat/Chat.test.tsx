@@ -157,3 +157,96 @@ describe("Chat (#57)", () => {
     expect(await screen.findByRole("heading", { name: "Untitled session" })).toBeTruthy()
   })
 })
+
+describe("slash commands and chips (#60)", () => {
+  const idle = { session, status: { working: false, queued: [] }, events: [] } satisfies SessionView
+
+  it('lists the skills and commands with their descriptions on "/", and choosing one puts it in the composer', async () => {
+    renderChat(idle, {
+      chatCommands: async () => [
+        { name: "grill-with-docs", description: "Grill me with the docs", source: "user" },
+        { name: "to-spec", description: "Turn the talk into a spec", source: "project" },
+        { name: "to-tickets", description: "Cut tickets", source: "project" }
+      ]
+    })
+    const box = await screen.findByRole("textbox", { name: "Message" })
+
+    fireEvent.change(box, { target: { value: "/to" } })
+
+    const menu = await screen.findByRole("listbox", { name: "Skills and commands" })
+    expect(
+      within(menu)
+        .getAllByRole("option")
+        .map((o) => o.textContent)
+    ).toEqual(["/to-specTurn the talk into a spec", "/to-ticketsCut tickets"])
+    fireEvent.click(within(menu).getByRole("option", { name: /to-tickets/ }))
+
+    expect((box as HTMLTextAreaElement).value).toBe("/to-tickets ")
+    expect(screen.queryByRole("listbox", { name: "Skills and commands" })).toBeNull()
+  })
+
+  it("adds chips from the composer, removes one, and sends the rest with the message", async () => {
+    const { calls } = renderChat(idle, {
+      chipChoices: async () => ({
+        specs: [{ number: 50, title: "Build, chat and terminal", tickets: [{ number: 60, title: "Chat sidebar" }] }],
+        adrs: ["docs/adr/0007-tracker-tools.md"],
+        glossary: "GLOSSARY.md"
+      })
+    })
+
+    fireEvent.click(await screen.findByRole("button", { name: "Attach" }))
+    fireEvent.click(await screen.findByRole("menuitem", { name: "#60 Chat sidebar" }))
+    fireEvent.click(screen.getByRole("button", { name: "Attach" }))
+    fireEvent.click(await screen.findByRole("menuitem", { name: "GLOSSARY.md" }))
+    fireEvent.click(screen.getByRole("button", { name: "Attach" }))
+    fireEvent.click(await screen.findByRole("menuitem", { name: "#50 Build, chat and terminal" }))
+
+    const chips = screen.getByRole("list", { name: "Attached" })
+    expect(
+      within(chips)
+        .getAllByRole("listitem")
+        .map((c) => c.textContent?.replace("×", ""))
+    ).toEqual(["#60 Chat sidebar", "GLOSSARY.md", "#50 Build, chat and terminal"])
+    fireEvent.click(screen.getByRole("button", { name: "Remove GLOSSARY.md" }))
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "Plan it" } })
+    fireEvent.click(screen.getByRole("button", { name: "Send" }))
+
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        name: "send",
+        payload: {
+          session: "s-1",
+          text: "Plan it",
+          chips: [
+            { kind: "ticket", number: 60 },
+            { kind: "spec", number: 50 }
+          ]
+        }
+      })
+    )
+    expect(screen.queryByRole("list", { name: "Attached" })).toBeNull()
+  })
+
+  it("offers no chips in a session without a project", async () => {
+    renderChat({ ...idle, session: { ...session, project: null } })
+    await screen.findByRole("textbox", { name: "Message" })
+    expect(screen.queryByRole("button", { name: "Attach" })).toBeNull()
+  })
+
+  it("shows an attachment as a chip above the message in the transcript, its content opened on click", async () => {
+    renderChat({
+      ...idle,
+      events: [
+        event(1, { kind: "attachment", chip: { kind: "glossary" }, label: "GLOSSARY.md", content: "GLOSSARY.md\n\n**Lane**: a branch" }),
+        event(2, { kind: "user", text: "Is lane right?" })
+      ]
+    })
+
+    const chip = await screen.findByRole("button", { name: "Attached GLOSSARY.md" })
+    expect(screen.queryByText(/\*\*Lane\*\*/)).toBeNull()
+    fireEvent.click(chip)
+    expect(screen.getByText(/\*\*Lane\*\*: a branch/)).toBeTruthy()
+    expect(screen.getByText("Is lane right?")).toBeTruthy()
+  })
+})

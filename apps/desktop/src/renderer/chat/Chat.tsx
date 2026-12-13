@@ -1,6 +1,6 @@
-import { useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { type CSSProperties, useId, useState } from "react"
-import type { SessionBlock, SessionEvent, SessionRecord, SessionView } from "../../shared/bridge"
+import type { Chip, ChipChoices, SessionBlock, SessionEvent, SessionRecord, SessionView } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 import { chatSessionKey, useChatSession } from "../data/chat"
 import { useProject } from "../data/ProjectData"
@@ -79,7 +79,7 @@ function SessionPane({ id }: { id: string }) {
     <>
       <Header view={data} />
       <Transcript events={data.events} queued={data.status.queued} />
-      <Composer id={id} working={data.status.working} />
+      <Composer id={id} working={data.status.working} project={data.session.project} />
     </>
   )
 }
@@ -205,6 +205,9 @@ function Transcript({ events, queued }: { events: readonly SessionEvent[]; queue
 
 function Block({ block, result }: { block: SessionBlock; result: ToolResult | undefined }) {
   switch (block.kind) {
+    case "attachment": {
+      return <AttachmentChip block={block} />
+    }
     case "user": {
       return <div style={userMessage}>{block.text}</div>
     }
@@ -289,20 +292,174 @@ function ToolPill({ call, result }: { call: ToolCall; result: ToolResult | undef
   )
 }
 
-/** The message field with Send, and Stop while the agent works; a message sent during a turn waits for it. */
-function Composer({ id, working }: { id: string; working: boolean }) {
+/** A chip's content as it was sent, above its message: collapsed to its label, opened on click. */
+function AttachmentChip({ block }: { block: SessionBlock & { kind: "attachment" } }) {
+  const [open, setOpen] = useState(false)
+  const detail = useId()
+  return (
+    <div style={{ alignSelf: "flex-end", maxWidth: "80%", display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={detail}
+        aria-label={t("chat.chip.attached", { label: block.label })}
+        onClick={() => setOpen((o) => !o)}
+        style={chipStyle}
+      >
+        <span aria-hidden="true">{t("chat.chip.mark")}</span>
+        {block.label}
+      </button>
+      {open ? (
+        <pre id={detail} style={{ ...code, alignSelf: "stretch" }}>
+          {block.content}
+        </pre>
+      ) : null}
+    </div>
+  )
+}
+
+/** A chip in the composer: what it points at and the label it shows. */
+interface PendingChip {
+  readonly chip: Chip
+  readonly label: string
+}
+
+const sameChip = (a: Chip, b: Chip) => JSON.stringify(a) === JSON.stringify(b)
+
+/** What the attach menu offers, in order: each spec then its tickets, the ADRs, the glossary. */
+function choicesOf(choices: ChipChoices): PendingChip[] {
+  return [
+    ...choices.specs.flatMap((spec) => [
+      { chip: { kind: "spec", number: spec.number } as const, label: `#${spec.number} ${spec.title}` },
+      ...spec.tickets.map((ticket) => ({
+        chip: { kind: "ticket", number: ticket.number } as const,
+        label: `#${ticket.number} ${ticket.title}`
+      }))
+    ]),
+    ...choices.adrs.map((path) => ({ chip: { kind: "adr", path } as const, label: path })),
+    ...(choices.glossary === undefined ? [] : [{ chip: { kind: "glossary" } as const, label: choices.glossary }])
+  ]
+}
+
+/** The "/" menu's filter: what follows a leading "/" before any space; undefined when the text isn't a command being typed. */
+const commandQuery = (text: string): string | undefined => /^\/(\S*)$/.exec(text)?.[1]
+
+/** The skills and commands matching what follows "/", each with its description; choosing one fills the composer. */
+function CommandMenu({
+  session,
+  query,
+  highlight,
+  onPick
+}: {
+  session: string
+  query: string
+  highlight: number
+  onPick: (name: string) => void
+}) {
+  const commands = useCommands(session, query)
+  if (commands.error) return <p style={menuNote}>{t("chat.commands.notRead", { reason: reasonOf(commands.error) })}</p>
+  if (commands.matches === undefined) return <p style={menuNote}>{t("chat.commands.loading")}</p>
+  if (commands.matches.length === 0) return <p style={menuNote}>{t("chat.commands.none")}</p>
+  return (
+    <div role="listbox" aria-label={t("chat.commands.label")} style={menu}>
+      {commands.matches.map((c, i) => (
+        <div
+          key={c.name}
+          role="option"
+          tabIndex={-1}
+          aria-selected={i === highlight}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => onPick(c.name)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") onPick(c.name)
+          }}
+          style={{ ...menuItem, background: i === highlight ? colors.raised : "transparent" }}
+        >
+          <span style={{ fontFamily: fonts.mono, fontWeight: 600 }}>/{c.name}</span>
+          <span style={{ color: colors.textMuted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {c.description}
+          </span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function useCommands(session: string, query: string | undefined) {
+  const bridge = useBridge()
+  const { data, error } = useQuery({
+    queryKey: ["chatCommands", session],
+    queryFn: () => bridge.chatCommands(session),
+    enabled: query !== undefined
+  })
+  const matches = query === undefined ? undefined : data?.filter((c) => c.name.startsWith(query))
+  return { matches, error }
+}
+
+/** The attach menu: everything the project offers as a chip, those already added left out. */
+function AttachMenu({ project, added, onPick }: { project: string; added: readonly PendingChip[]; onPick: (chip: PendingChip) => void }) {
+  const bridge = useBridge()
+  const { data, error } = useQuery({ queryKey: ["chipChoices", project], queryFn: () => bridge.chipChoices(project) })
+  if (error) return <p style={menuNote}>{t("chat.chips.notRead", { reason: reasonOf(error) })}</p>
+  if (data === undefined) return <p style={menuNote}>{t("chat.chips.loading")}</p>
+  const offered = choicesOf(data).filter((c) => !added.some((a) => sameChip(a.chip, c.chip)))
+  if (offered.length === 0) return <p style={menuNote}>{t("chat.chips.none")}</p>
+  return (
+    <div role="menu" aria-label={t("chat.chips.menu")} style={menu}>
+      {offered.map((c) => (
+        <button
+          key={JSON.stringify(c.chip)}
+          type="button"
+          role="menuitem"
+          onClick={() => onPick(c)}
+          style={{
+            ...menuItem,
+            border: "none",
+            textAlign: "left",
+            font: "inherit",
+            color: colors.text,
+            paddingLeft: c.chip.kind === "ticket" ? 24 : 10
+          }}
+        >
+          {c.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * The message field with Send, and Stop while the agent works; a message sent during a turn waits
+ * for it. "/" opens the skills and commands; in a project, Attach adds chips whose content is read
+ * when the message is sent.
+ */
+function Composer({ id, working, project }: { id: string; working: boolean; project: string | null }) {
   const bridge = useBridge()
   const [text, setText] = useState("")
+  const [chips, setChips] = useState<readonly PendingChip[]>([])
+  const [attaching, setAttaching] = useState(false)
+  const [highlight, setHighlight] = useState(0)
   const [notice, setNotice] = useState<string>()
   const empty = text.trim() === ""
+  const query = commandQuery(text)
+  const commands = useCommands(id, query)
+  const pickCommand = (name: string) => {
+    setText(`/${name} `)
+    setHighlight(0)
+  }
   const send = () => {
     if (empty) return
     const message = text
+    const attached = chips
     setText("")
-    bridge.chatSend({ session: id, text: message }).then(
+    setChips([])
+    const payload =
+      attached.length === 0 ? { session: id, text: message } : { session: id, text: message, chips: attached.map((c) => c.chip) }
+    bridge.chatSend(payload).then(
       () => setNotice(undefined),
       (e: unknown) => {
         setText(message)
+        setChips(attached)
         setNotice(t("chat.send.failed", { reason: reasonOf(e) }))
       }
     )
@@ -318,13 +475,63 @@ function Composer({ id, working }: { id: string; working: boolean }) {
       }}
       style={{ display: "flex", flexDirection: "column", gap: 8, padding: "10px 16px 14px", borderTop: `1px solid ${colors.border}` }}
     >
+      {query === undefined ? null : <CommandMenu session={id} query={query} highlight={highlight} onPick={pickCommand} />}
+      {attaching && project !== null ? (
+        <AttachMenu
+          project={project}
+          added={chips}
+          onPick={(chip) => {
+            setChips((c) => [...c, chip])
+            setAttaching(false)
+          }}
+        />
+      ) : null}
+      {chips.length > 0 ? (
+        <ul
+          aria-label={t("chat.chips.label")}
+          style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexWrap: "wrap", gap: 6 }}
+        >
+          {chips.map((c) => (
+            <li key={JSON.stringify(c.chip)} style={chipStyle}>
+              {c.label}
+              <button
+                type="button"
+                aria-label={t("chat.chips.remove", { label: c.label })}
+                onClick={() => setChips((all) => all.filter((a) => !sameChip(a.chip, c.chip)))}
+                style={{ border: "none", background: "transparent", color: colors.textMuted, font: "inherit", minWidth: 24, minHeight: 24 }}
+              >
+                {t("chat.chips.removeMark")}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <textarea
         aria-label={t("chat.composer.label")}
         placeholder={t(working ? "chat.composer.placeholder.working" : "chat.composer.placeholder")}
         value={text}
         rows={3}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value)
+          setHighlight(0)
+        }}
         onKeyDown={(e) => {
+          const matches = commands.matches ?? []
+          if (matches.length > 0) {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault()
+              const step = e.key === "ArrowDown" ? 1 : -1
+              setHighlight((h) => (h + step + matches.length) % matches.length)
+              return
+            }
+            const picked = matches[highlight]
+            if ((e.key === "Enter" || e.key === "Tab") && picked !== undefined) {
+              e.preventDefault()
+              pickCommand(picked.name)
+              return
+            }
+          }
+          if (e.key === "Escape" && query !== undefined) setText("")
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault()
             send()
@@ -333,6 +540,16 @@ function Composer({ id, working }: { id: string; working: boolean }) {
         style={{ ...field, resize: "vertical", minHeight: 64, padding: 10 }}
       />
       <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "flex-end" }}>
+        {project === null ? null : (
+          <button
+            type="button"
+            aria-expanded={attaching}
+            onClick={() => setAttaching((a) => !a)}
+            style={{ ...secondaryButton(), marginRight: "auto" }}
+          >
+            {t("chat.chips.attach")}
+          </button>
+        )}
         {notice ? (
           <span role="alert" style={{ ...note, marginRight: "auto" }}>
             {notice}
@@ -384,6 +601,41 @@ function primaryButton(disabled: boolean): CSSProperties {
   }
 }
 
+const chipStyle: CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 6,
+  minHeight: 28,
+  padding: "0 10px",
+  borderRadius: 999,
+  border: `1px solid ${colors.border}`,
+  background: colors.surface,
+  color: colors.text,
+  font: "inherit",
+  fontSize: 12.5
+}
+const menu: CSSProperties = {
+  display: "flex",
+  flexDirection: "column",
+  maxHeight: 240,
+  overflow: "auto",
+  padding: 4,
+  borderRadius: radius.control,
+  border: `1px solid ${colors.border}`,
+  background: colors.surface
+}
+const menuItem: CSSProperties = {
+  display: "flex",
+  alignItems: "baseline",
+  gap: 10,
+  minHeight: target,
+  padding: "0 10px",
+  borderRadius: radius.control,
+  background: "transparent",
+  cursor: "pointer",
+  fontSize: 13
+}
+const menuNote: CSSProperties = { margin: 0, fontSize: 12.5, color: colors.textMuted, padding: "4px 0" }
 const slot: CSSProperties = { flex: 1, minHeight: 0, overflow: "auto", padding: 16 }
 const note: CSSProperties = { margin: 0, fontSize: 12.5, color: colors.textMuted }
 const field: CSSProperties = {

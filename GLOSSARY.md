@@ -129,3 +129,7 @@ _Avoid_: document, editor (for the open context)
 **Artifact**:
 A file, spec or ticket an agent wrote or proposed in a session, shown as a card the human accepts or discards. A file is already on disk and discarding restores it; a spec or ticket is only a proposal until accepted, then written to the source.
 _Avoid_: attachment, output, document
+
+**Chip**:
+A spec, ticket, ADR or the glossary attached to a chat message from the composer. Its content is read when the message is sent, not when the chip is added, and goes above the message; the transcript shows it as a chip.
+_Avoid_: context file, mention

@@ -51,7 +51,6 @@ export type { AgentOutput, AgentRequest, AgentResult, ExecResult, OpenSandbox, S
 export { type SandcastleRun, type SandcastleSandboxOptions, sandcastleSandbox } from "./build/sandcastle.js"
 export type { AgentConnection, AgentEvent, AgentOptions, ChatAgent, SettingSource } from "./chat/agent.js"
 export type { Chip, PermissionMode, SessionBlock, SessionEvent, TurnEnd } from "./chat/blocks.js"
-export { type Attachment, type ChipChoices, type ChipTracker, chipChoices, readAttachments, type SlashCommand, slashCommands } from "./chat/context.js"
 export {
   type Chat,
   type ChatOptions,
@@ -63,6 +62,15 @@ export {
   TITLE_LENGTH,
   titleFrom
 } from "./chat/chat.js"
+export {
+  type Attachment,
+  type ChipChoices,
+  type ChipTracker,
+  chipChoices,
+  readAttachments,
+  type SlashCommand,
+  slashCommands
+} from "./chat/context.js"
 export { agentEvents, type QueryFn, sdkChatAgent } from "./chat/sdk-agent.js"
 export { captureSetupToken, maskSetupToken, maskSetupTokenOutput, watchSetupToken } from "./claude-auth/setup-token.js"
 export {
