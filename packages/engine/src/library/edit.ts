@@ -12,9 +12,10 @@ import { basename, dirname, join } from "node:path"
 import { deleteInclusionSetting, PROJECT_DIR } from "../config.js"
 import { Invalid } from "../tracker.js"
 import { contentHash } from "./hash.js"
+import { listed } from "./inclusion.js"
 import { CLAUDE_CODE_LAYOUT } from "./layout.js"
-import { GLOBAL_KNOWLEDGE, type KnowledgeSource, type LibraryScope, listKnowledge } from "./library.js"
-import { AGENT_RULES, listRules, type RuleScope } from "./rules.js"
+import { GLOBAL_KNOWLEDGE, type KnowledgeSource, type LibraryScope } from "./library.js"
+import { AGENT_RULES, listRules, listSkills, type RuleScope } from "./rules.js"
 
 /** The Library tabs whose items can be edited. */
 export type EditableTab = "knowledge" | "rules"
@@ -42,23 +43,16 @@ async function editable(
 ): Promise<{ file: string; deletable: boolean; settingKey?: string }> {
   const { root, home } = source
   if (scope === "engine") throw new Invalid("The engine's default prompts are not edited in the Library.")
+  const item = (await listed(source)).find((i) => i.tab === tab && i.scope === scope && i.path === path)
   if (tab === "knowledge") {
-    const listed = (await listKnowledge(source)).items.some((i) => i.scope === scope && i.path === path)
-    if (!listed) throw new Invalid(`${path} is not knowledge in the Library.`)
-    return scope === "project"
-      ? { file: join(root, path), deletable: true, settingKey: path }
-      : { file: join(home, GLOBAL_KNOWLEDGE, path), deletable: true, settingKey: `knowledge/${path}` }
+    if (item === undefined) throw new Invalid(`${path} is not knowledge in the Library.`)
+    return { file: item.file, deletable: true, settingKey: item.key }
   }
   const rule = (await listRules({ root, home })).find((r) => r.scope === scope && r.path === path)
   if (rule === undefined) throw new Invalid(`${path} is not a rule in the Library.`)
-  const file = join(scope === "project" ? root : home, path)
-  if (rule.group === "build") return { file, deletable: false }
-  if (rule.group === "claude") return { file, deletable: true }
-  return {
-    file,
-    deletable: true,
-    settingKey: scope === "project" ? path : path.slice(`${PROJECT_DIR}/`.length)
-  }
+  if (rule.group === "build") return { file: join(scope === "project" ? root : home, path), deletable: false }
+  if (rule.group === "claude") return { file: join(scope === "project" ? root : home, path), deletable: true }
+  return { file: join(scope === "project" ? root : home, path), deletable: true, settingKey: item?.key }
 }
 
 /** Writes `content` when the file still hashes to `hash`; otherwise answers theirs and leaves the file alone. */
@@ -71,7 +65,10 @@ export async function saveDocument(
   hash: string
 ): Promise<SaveDocumentResult> {
   const { file } = await editable(source, tab, scope, path)
-  const theirs = await readFile(file, "utf8")
+  const theirs = await readFile(file, "utf8").catch((e: NodeJS.ErrnoException) => {
+    if (e.code === "ENOENT") throw new Invalid(`${path} was deleted outside the app; copy your text before closing the editor.`)
+    throw e
+  })
   const current = contentHash(theirs)
   if (current !== hash) return { ok: false, theirs, hash: current }
   await writeFile(file, content)
@@ -146,10 +143,17 @@ const isDirectory = (path: string) =>
   )
 
 /** The folders the Library reads, each watched with everything below it, and the folders whose own `.md` files it reads. */
-function watchedFolders({ root, home, paths }: KnowledgeSource): { bases: string[]; folders: string[] } {
+async function watchedFolders(source: KnowledgeSource): Promise<{ bases: string[]; folders: string[] }> {
+  const { root, home, paths } = source
   const { project, global } = CLAUDE_CODE_LAYOUT
+  // What the Library lists outside those folders: nested CLAUDE.md files, what they import, plugin skills.
+  const [rules, skills] = await Promise.all([listRules({ root, home }), listSkills({ root, home })])
+  const listedDirs = [
+    ...rules.flatMap((r) => (r.group === "claude" ? [dirname(join(r.scope === "project" ? root : home, r.path))] : [])),
+    ...skills.flatMap((s) => (s.scope === "plugin" ? [dirname(join(home, s.path))] : []))
+  ]
   return {
-    bases: [root, dirname(join(root, paths.glossary)), join(home, dirname(global.instructions))],
+    bases: [root, join(root, PROJECT_DIR), dirname(join(root, paths.glossary)), join(home, dirname(global.instructions)), ...listedDirs],
     folders: [
       join(root, paths.adr),
       ...paths.knowledge.map((k) => join(root, k)),
@@ -174,7 +178,6 @@ function watchedFolders({ root, home, paths }: KnowledgeSource): { bases: string
  * a function that closes every watcher.
  */
 export async function watchLibrary(source: KnowledgeSource, onChange: () => void): Promise<() => void> {
-  const { bases, folders } = watchedFolders(source)
   const watchers: FSWatcher[] = []
   let timer: NodeJS.Timeout | undefined
   let closed = false
@@ -206,6 +209,7 @@ export async function watchLibrary(source: KnowledgeSource, onChange: () => void
     }
   }
   const arm = async () => {
+    const { bases, folders } = await watchedFolders(source)
     const targets: { path: string; recursive: boolean; accept: (name: string | null) => boolean }[] = []
     const markdown = (name: string | null) => name === null || name.toLowerCase().endsWith(".md")
     for (const base of new Set(bases)) if (await isDirectory(base)) targets.push({ path: base, recursive: false, accept: markdown })

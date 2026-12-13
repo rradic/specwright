@@ -1,10 +1,10 @@
 import { QueryClient } from "@tanstack/react-query"
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import type { InclusionView, KnowledgeDocument, KnowledgeList, RuleItem, SkillItem } from "../../shared/bridge"
 import { BridgeProvider } from "../bridge/BridgeProvider"
 import { createFakeBridge, type FakeBridgeImpl } from "../bridge/fakeBridge"
-import { useComposerInbox } from "../chat/composerInbox"
+import { Chat } from "../chat/Chat"
 import { ProjectData } from "../data/ProjectData"
 import { useUiStore } from "../ui/store"
 import { Library } from "./Library"
@@ -719,8 +719,11 @@ describe("Library: editing in place (#73)", () => {
 
   it("“Elaborate with /grill-with-docs” on an ADR opens a new session with the ADR as a chip and the command typed, not sent", async () => {
     const sent: unknown[] = []
-    renderLibrary({
-      chatCreate: async ({ project }) => ({ id: "s-adr", project, title: "", permissionMode: "default", created: "t", updated: "t" }),
+    const session = { id: "s-adr", project: PROJECT, title: "", permissionMode: "default", created: "t", updated: "t" } as const
+    const { bridge, client } = renderLibrary({
+      chatCreate: async () => session,
+      chatSession: async () => ({ session, status: { working: false, queued: [] }, events: [] }),
+      chatSessions: async () => [],
       chatSend: async (p) => {
         sent.push(p)
         return undefined
@@ -731,10 +734,19 @@ describe("Library: editing in place (#73)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Elaborate with /grill-with-docs" }))
 
     await waitFor(() => expect(useUiStore.getState().activeTab).toEqual({ kind: "session", ref: "s-adr" }))
-    expect(useComposerInbox.getState().drafts["s-adr"]).toBe("/grill-with-docs ")
-    expect(useComposerInbox.getState().waiting["s-adr"]).toEqual([
-      { chip: { kind: "adr", path: "docs/adr/0008-knowledge-by-injection.md" }, label: "docs/adr/0008-knowledge-by-injection.md" }
-    ])
+    // The window then shows the new session: its composer holds the chip and the typed command.
+    cleanup()
+    render(
+      <BridgeProvider bridge={bridge}>
+        <ProjectData project={PROJECT} client={client}>
+          <Chat />
+        </ProjectData>
+      </BridgeProvider>
+    )
+    const chips = await screen.findByRole("list", { name: "Attached" })
+    expect(within(chips).getByText("docs/adr/0008-knowledge-by-injection.md")).toBeTruthy()
+    const box = (await screen.findByRole("textbox", { name: "Message" })) as HTMLTextAreaElement
+    await waitFor(() => expect(box.value).toBe("/grill-with-docs "))
     expect(sent).toEqual([])
   })
 

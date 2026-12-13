@@ -804,7 +804,6 @@
   "library.footer.estimate": "Always tokens (estimated): {roles}",
   "library.footer.role": "{role} ~{tokens}",
   "library.footer.warning": "⚠ {message}",
-  "library.edit.mode": "View",
   "library.edit.preview": "Preview",
   "library.edit.edit": "Edit",
   "library.edit.editor": "Edit {path}",

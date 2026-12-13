@@ -196,4 +196,27 @@ describe("watchLibrary", () => {
       stop()
     }
   })
+
+  it("notifies when the customized build rules or a nested CLAUDE.md change", async () => {
+    await put(root, ".specwright/rules.md", "# Rules\n")
+    await put(root, "packages/app/CLAUDE.md", "# App\n")
+    const onChange = vi.fn()
+    const stop = await watchLibrary(source(), onChange)
+    try {
+      await writeFile(join(root, ".specwright/rules.md"), "# Rules\n\nEdited.\n")
+      await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(1), { timeout: 3000 })
+      await writeFile(join(root, "packages/app/CLAUDE.md"), "# App\n\nEdited.\n")
+      await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(2), { timeout: 3000 })
+    } finally {
+      stop()
+    }
+  })
+})
+
+describe("saveDocument on a file deleted outside", () => {
+  it("says so instead of failing on the missing file", async () => {
+    await put(root, "docs/brief.md", "# Brief\n")
+    await rm(join(root, "docs/brief.md"))
+    await expect(saveDocument(source(), "knowledge", "project", "docs/brief.md", "x", sha("# Brief\n"))).rejects.toThrow(Invalid)
+  })
 })
