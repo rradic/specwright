@@ -99,3 +99,37 @@ describe("sdkChatAgent (#57)", () => {
     connection.close()
   })
 })
+
+describe("sdkChatAgent's tool hooks (#61)", () => {
+  it("calls the chat around file tools through the SDK's PreToolUse and PostToolUse hooks", async () => {
+    const { run, calls } = fakeQuery(() => [])
+    const seen: string[] = []
+    sdkChatAgent(run).open(
+      {
+        cwd: "/repos/app",
+        permissionMode: "default",
+        settingSources: ["project"],
+        tools: {
+          before: async (call) => void seen.push(`before ${call.id} ${call.name} ${JSON.stringify(call.input)}`),
+          after: async (call) => void seen.push(`after ${call.id} ${call.name}`)
+        }
+      },
+      () => undefined
+    )
+    type Hooks = Record<string, { matcher?: string; hooks: ((input: unknown, id: string | undefined, o: unknown) => Promise<unknown>)[] }[]>
+    const hooks = (calls[0] as { options: { hooks: Hooks } }).options.hooks
+    const signal = { signal: new AbortController().signal }
+    const pre = hooks.PreToolUse?.[0]
+    const post = hooks.PostToolUse?.[0]
+    expect(pre?.matcher).toBe("Write|Edit|MultiEdit")
+    expect(post?.matcher).toBe("Write|Edit|MultiEdit")
+
+    const input = { tool_name: "Edit", tool_input: { file_path: "a.ts" }, tool_use_id: "t1" }
+    expect(await pre?.hooks[0]?.({ hook_event_name: "PreToolUse", ...input }, "t1", signal)).toEqual({ continue: true })
+    expect(await post?.hooks[0]?.({ hook_event_name: "PostToolUse", ...input, tool_response: {} }, "t1", signal)).toEqual({
+      continue: true
+    })
+
+    expect(seen).toEqual(['before t1 Edit {"file_path":"a.ts"}', "after t1 Edit"])
+  })
+})

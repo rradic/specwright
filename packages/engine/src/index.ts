@@ -50,12 +50,14 @@ export { containerImages, DEFAULT_DOCKERFILE, effectiveImage, type Image, type I
 export type { AgentOutput, AgentRequest, AgentResult, ExecResult, OpenSandbox, Sandbox, SandboxSession } from "./build/sandbox.js"
 export { type SandcastleRun, type SandcastleSandboxOptions, sandcastleSandbox } from "./build/sandcastle.js"
 export type { AgentConnection, AgentEvent, AgentOptions, ChatAgent, SettingSource } from "./chat/agent.js"
-export type { Chip, PermissionMode, SessionBlock, SessionEvent, TurnEnd } from "./chat/blocks.js"
+export type { ArtifactDecision, Chip, PermissionMode, SessionBlock, SessionEvent, TurnEnd } from "./chat/blocks.js"
 export {
+  type ArtifactView,
   type Chat,
   type ChatOptions,
   type ChatUpdate,
   createChat,
+  FILE_TOOLS,
   type NewSessionRequest,
   SCRATCH,
   type SessionStatus,
@@ -71,6 +73,7 @@ export {
   type SlashCommand,
   slashCommands
 } from "./chat/context.js"
+export { type ItemTracker, type ItemView, readItem, type SaveItemResult, saveItem } from "./chat/items.js"
 export { agentEvents, type QueryFn, sdkChatAgent } from "./chat/sdk-agent.js"
 export { captureSetupToken, maskSetupToken, maskSetupTokenOutput, watchSetupToken } from "./claude-auth/setup-token.js"
 export {

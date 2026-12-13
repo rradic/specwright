@@ -5,11 +5,12 @@
  * after a restart through the agent's `resume` with the stored id.
  */
 import { mkdirSync } from "node:fs"
+import { readFile, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import type { AppState, SessionRecord } from "../app-state/app-state.js"
-import type { AgentConnection, AgentEvent, ChatAgent } from "./agent.js"
-import type { Chip, PermissionMode, SessionBlock, SessionEvent } from "./blocks.js"
+import type { AgentConnection, AgentEvent, ChatAgent, ToolUse } from "./agent.js"
+import type { ArtifactDecision, Chip, PermissionMode, SessionBlock, SessionEvent } from "./blocks.js"
 import { type Attachment, type SlashCommand, slashCommands } from "./context.js"
 
 /** Where sessions without a project run, one folder each. */
@@ -27,10 +28,24 @@ export interface SessionStatus {
   readonly queued: readonly string[]
 }
 
+/** The tools whose file becomes an artifact card (#61); every other tool stays a pill. */
+export const FILE_TOOLS: ReadonlySet<string> = new Set(["Write", "Edit", "MultiEdit"])
+
+/** An artifact card's file: as the turn found it, as it is now (`null`: absent), and the human's decision once made. */
+export interface ArtifactView {
+  readonly id: string
+  readonly path: string
+  readonly before: string | null
+  readonly after: string | null
+  readonly decision?: ArtifactDecision
+}
+
 export type ChatUpdate =
   | { readonly kind: "event"; readonly event: SessionEvent }
   | { readonly kind: "status"; readonly session: string; readonly status: SessionStatus }
   | { readonly kind: "session"; readonly session: SessionRecord }
+  /** The agent wrote an artifact's file (#61), its first edit in the turn or a later one. */
+  | { readonly kind: "artifact"; readonly session: string; readonly id: string; readonly path: string }
 
 export interface NewSessionRequest {
   readonly project: string | null
@@ -56,6 +71,14 @@ export interface Chat {
   /** Stops the session's turn, if one is on. */
   interrupt(session: string): Promise<void>
   rename(session: string, title: string): SessionRecord
+  /** An artifact card's file now, against its snapshot (#61); fails for an unknown card. */
+  artifact(session: string, id: string): Promise<ArtifactView>
+  /** Keeps the card's file as it is: nothing changes on disk. Fails once the card is decided. */
+  accept(session: string, id: string): Promise<void>
+  /** Restores the card's file from its snapshot, or deletes it when the turn created it. Fails once the card is decided. */
+  discard(session: string, id: string): Promise<void>
+  /** Writes the card's file with the artifact panel's text. */
+  saveFile(session: string, id: string, content: string): Promise<void>
   subscribe(listener: (update: ChatUpdate) => void): () => void
   /** Closes every connection. */
   close(): void
@@ -84,6 +107,26 @@ interface Live {
   connection?: AgentConnection
   working: boolean
   queued: Message[]
+  /** This turn's cards by their file's absolute path. */
+  cards: Map<string, string>
+  /** Files snapshotted before an edit whose card is not made yet, by absolute path. */
+  snapshots: Map<string, string | null>
+}
+
+const readOrNull = async (path: string): Promise<string | null> => {
+  try {
+    return await readFile(path, "utf8")
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null
+    throw e
+  }
+}
+
+/** The file a Write, Edit or MultiEdit call names, absolute; `undefined` for any other tool. */
+const fileOf = (call: ToolUse, cwd: string): string | undefined => {
+  if (!FILE_TOOLS.has(call.name)) return undefined
+  const path = (call.input as { file_path?: unknown } | null)?.file_path
+  return typeof path === "string" ? resolve(cwd, path) : undefined
 }
 
 const escapeAttr = (s: string): string =>
@@ -114,7 +157,7 @@ export function createChat({
   const liveOf = (id: string): Live => {
     let l = live.get(id)
     if (l === undefined) {
-      l = { working: false, queued: [] }
+      l = { working: false, queued: [], cards: new Map(), snapshots: new Map() }
       live.set(id, l)
     }
     return l
@@ -151,7 +194,26 @@ export function createChat({
         permissionMode: session.permissionMode,
         settingSources: session.project === null ? ["user"] : ["project", "user"],
         ...(session.model === undefined ? {} : { model: session.model }),
-        ...(session.sdkSessionId === undefined ? {} : { resume: session.sdkSessionId })
+        ...(session.sdkSessionId === undefined ? {} : { resume: session.sdkSessionId }),
+        tools: {
+          before: async (call) => {
+            const path = fileOf(call, cwd)
+            if (path === undefined || l.cards.has(path) || l.snapshots.has(path)) return
+            l.snapshots.set(path, await readOrNull(path))
+          },
+          after: async (call) => {
+            const path = fileOf(call, cwd)
+            if (path === undefined) return
+            if (!l.cards.has(path)) {
+              const before = l.snapshots.get(path)
+              if (before === undefined) return
+              l.snapshots.delete(path)
+              l.cards.set(path, call.id)
+              append(session.id, { kind: "artifact", id: call.id, path, before })
+            }
+            publish({ kind: "artifact", session: session.id, id: l.cards.get(path) ?? call.id, path })
+          }
+        }
       },
       (event) => onAgent(session.id, event)
     )
@@ -199,12 +261,30 @@ export function createChat({
           delete l.connection
         }
         l.working = false
+        l.cards.clear()
+        l.snapshots.clear()
         const next = l.queued.shift()
         if (next === undefined) publishStatus(id)
         else startTurn(id, next)
         return
       }
     }
+  }
+
+  const card = (id: string, artifact: string) => {
+    let block: (SessionBlock & { kind: "artifact" }) | undefined
+    let decision: ArtifactDecision | undefined
+    for (const { block: b } of state.sessionEvents(id)) {
+      if (b.kind === "artifact" && b.id === artifact) block = b
+      else if (b.kind === "artifact-decision" && b.id === artifact) decision = b.decision
+    }
+    if (block === undefined) throw new Error(`No artifact ${artifact} in session ${id}`)
+    return { block, decision }
+  }
+  const undecided = (id: string, artifact: string) => {
+    const found = card(id, artifact)
+    if (found.decision !== undefined) throw new Error(`The artifact ${found.block.path} was already ${found.decision}.`)
+    return found.block
   }
 
   return {
@@ -262,6 +342,24 @@ export function createChat({
       if (l?.working && l.connection) await l.connection.interrupt()
     },
     rename: (id, title) => update(id, { title: title.trim() }),
+    artifact: async (id, artifact) => {
+      const { block, decision } = card(id, artifact)
+      const view = { id: block.id, path: block.path, before: block.before, after: await readOrNull(block.path) }
+      return decision === undefined ? view : { ...view, decision }
+    },
+    accept: async (id, artifact) => {
+      undecided(id, artifact)
+      append(id, { kind: "artifact-decision", id: artifact, decision: "accepted" })
+    },
+    discard: async (id, artifact) => {
+      const { path, before } = undecided(id, artifact)
+      if (before === null) await rm(path, { force: true })
+      else await writeFile(path, before)
+      append(id, { kind: "artifact-decision", id: artifact, decision: "discarded" })
+    },
+    saveFile: async (id, artifact, content) => {
+      await writeFile(card(id, artifact).block.path, content)
+    },
     subscribe: (listener) => {
       listeners.add(listener)
       return () => listeners.delete(listener)

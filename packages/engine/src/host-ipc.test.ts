@@ -139,6 +139,14 @@ function scriptedEngine() {
       calls.push(["attachments", chips])
       return chips.map((chip) => ({ chip, label: "GLOSSARY.md", content: "GLOSSARY.md\n\n# Glossary\n" }))
     },
+    async item(number) {
+      calls.push(["item", number])
+      return { number, title: "Login", body: "Body\n", hash: "h1" }
+    },
+    async saveItem(number, body, hash) {
+      calls.push(["saveItem", number, body, hash])
+      return { ok: false, theirs: "Theirs\n", hash: "h2" }
+    },
     subscribeOverview(onUpdate) {
       overviews.add(onUpdate)
       return () => overviews.delete(onUpdate)
@@ -196,6 +204,8 @@ describe("the IPC adapter", () => {
     expect(await client.history(7, RUN)).toEqual(HISTORY)
     expect(await client.runs(7)).toEqual(RUNS)
     expect(await client.exportRun(7, RUN, "/tmp/run.log")).toBeUndefined()
+    expect(await client.item(12)).toEqual({ number: 12, title: "Login", body: "Body\n", hash: "h1" })
+    expect(await client.saveItem(12, "Mine\n", "h1")).toEqual({ ok: false, theirs: "Theirs\n", hash: "h2" })
 
     expect(calls).toEqual([
       ["plan", 7],
@@ -207,7 +217,9 @@ describe("the IPC adapter", () => {
       ["instruct", RUN, 3, "use the fake clock"],
       ["history", 7, RUN],
       ["runs", 7],
-      ["exportRun", 7, RUN, "/tmp/run.log"]
+      ["exportRun", 7, RUN, "/tmp/run.log"],
+      ["item", 12],
+      ["saveItem", 12, "Mine\n", "h1"]
     ])
   })
 

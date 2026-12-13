@@ -15,12 +15,31 @@ export interface AgentOptions {
   /** The agent's own session id to go on from. */
   readonly resume?: string
   readonly settingSources: readonly SettingSource[]
+  /** Called around each tool the agent runs (#61): the chat snapshots a file before its first edit in a turn. */
+  readonly tools?: ToolHooks
+}
+
+/** A tool the agent is about to run, or ran: `id` is its tool use id, `input` as the agent gave it. */
+export interface ToolUse {
+  readonly id: string
+  readonly name: string
+  readonly input: unknown
+}
+
+export interface ToolHooks {
+  /** Before the tool runs; the tool waits for it. */
+  before(call: ToolUse): Promise<void>
+  /** After the tool ran without failing. */
+  after(call: ToolUse): Promise<void>
 }
 
 /** What the agent tells the chat: its session id, a block to show, or that the turn ended. */
 export type AgentEvent =
   | { readonly kind: "session"; readonly id: string }
-  | { readonly kind: "block"; readonly block: Exclude<SessionBlock, { kind: "user" | "attachment" | "turn-end" }> }
+  | {
+      readonly kind: "block"
+      readonly block: Exclude<SessionBlock, { kind: "user" | "attachment" | "turn-end" | "artifact" | "artifact-decision" }>
+    }
   | { readonly kind: "turn-end"; readonly reason: TurnEnd; readonly message?: string }
 
 /** A live connection to the agent for one session. */

@@ -27,8 +27,18 @@ export type SessionBlock =
   | { readonly kind: "tool-call"; readonly id: string; readonly name: string; readonly input: string }
   /** What the tool gave back to the agent. */
   | { readonly kind: "tool-result"; readonly id: string; readonly output: string; readonly isError: boolean }
+  /**
+   * A file the agent wrote or edited in a turn (#61), one per file per turn: `id` is the first
+   * edit's tool use id, `path` absolute, `before` the file as the turn found it (`null`: the turn
+   * created it). Later edits in the turn change the file, not the block.
+   */
+  | { readonly kind: "artifact"; readonly id: string; readonly path: string; readonly before: string | null }
+  /** The human kept the artifact's file as it is, or discarded it back to `before`. */
+  | { readonly kind: "artifact-decision"; readonly id: string; readonly decision: ArtifactDecision }
   /** The turn ended; `message` says why when it failed. */
   | { readonly kind: "turn-end"; readonly reason: TurnEnd; readonly message?: string }
+
+export type ArtifactDecision = "accepted" | "discarded"
 
 /** A block as stored: its session, its place in the session (from 1) and when it was shown. */
 export interface SessionEvent {
@@ -49,7 +59,10 @@ export function searchableText(block: SessionBlock): string {
       return block.text
     case "tool-call":
       return block.name
+    case "artifact":
+      return block.path
     case "tool-result":
+    case "artifact-decision":
       return ""
     case "turn-end":
       return block.message ?? ""
