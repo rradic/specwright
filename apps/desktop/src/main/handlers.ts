@@ -1,4 +1,21 @@
-import type { BridgeHandlers, OnboardingAnswers, OnboardingView, ProjectOverview, ProjectSummary, RecentProject } from "../shared/bridge"
+import type {
+  BridgeHandlers,
+  CredentialKind,
+  CredentialSummary,
+  OnboardingAnswers,
+  OnboardingView,
+  ProjectOverview,
+  ProjectSummary,
+  RecentProject,
+  SaveCredentialResult,
+  Started
+} from "../shared/bridge"
+
+/** Secrets in clear, as the engine's `start` takes them (the engine's `Credentials`). */
+export interface Credentials {
+  readonly claude?: string
+  readonly github?: string
+}
 
 /** What a handler asks of a project's engine (`Engine`, over its IPC adapter). */
 export interface ProjectEngine {
@@ -6,6 +23,7 @@ export interface ProjectEngine {
   refresh(): Promise<void>
   pause(): Promise<void>
   resume(): Promise<void>
+  start(spec: number, options: { readonly credentials: Credentials }): Promise<Started>
 }
 
 export interface HandlerDeps {
@@ -21,6 +39,14 @@ export interface HandlerDeps {
   readonly setup: {
     view(project: string, answers: OnboardingAnswers): Promise<OnboardingView>
     apply(project: string, answers: OnboardingAnswers): Promise<void>
+  }
+  /** The user's credentials: app state's rows, sealed and opened with `safeStorage` (the engine's `storeClaudeCredential` and `readCredentials`). */
+  readonly credentials: {
+    list(): readonly CredentialSummary[]
+    saveClaude(secret: string): Promise<SaveCredentialResult>
+    remove(kind: CredentialKind): void
+    /** Decrypts every stored credential; called only as a run starts. */
+    read(): Promise<Credentials>
   }
   /** The engine of each open project (`createProjectEngines`); throws for a project with none. */
   readonly engines: { get(path: string): ProjectEngine }
@@ -57,6 +83,17 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     resumePolling: async (path) => {
       await deps.engines.get(path).resume()
       return undefined
+    },
+    credentials: () => deps.credentials.list(),
+    saveClaudeCredential: (secret) => deps.credentials.saveClaude(secret),
+    removeCredential: (kind) => {
+      deps.credentials.remove(kind)
+      return undefined
+    },
+    // Decrypted at this moment and only for the engine; the renderer gets back the run or the refusal.
+    start: async ({ project, spec }) => {
+      const engine = deps.engines.get(project)
+      return engine.start(spec, { credentials: await deps.credentials.read() })
     }
   }
 }

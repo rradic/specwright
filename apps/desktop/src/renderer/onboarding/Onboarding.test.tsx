@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
-import type { OnboardingAnswers, OnboardingView, Question, QuestionId, RepoScan } from "../../shared/bridge"
+import type { OnboardingAnswers, OnboardingView, Question, RepoScan } from "../../shared/bridge"
 import { BridgeProvider } from "../bridge/BridgeProvider"
 import { createFakeBridge } from "../bridge/fakeBridge"
 import { Onboarding } from "./Onboarding"
@@ -22,7 +22,7 @@ const scan: RepoScan = {
 }
 
 /** The engine's plan for a repo with no GitHub remote, as the fake bridge serves it. */
-const plan: Omit<Question, "answer">[] = [
+const plan: (Omit<Question, "answer" | "id"> & { id: keyof OnboardingAnswers })[] = [
   {
     id: "source",
     options: [{ value: "local" }, { value: "github", disabled: { kind: "noGithubRemote" } }],
@@ -41,8 +41,8 @@ const plan: Omit<Question, "answer">[] = [
 ]
 
 function view(answers: OnboardingAnswers): OnboardingView {
-  const value = (id: QuestionId) => ({ text: answers[id] ?? "", undecided: answers[id] === undefined })
-  const line = (prefix: string, id: QuestionId) => ({ ...value(id), text: `${prefix}${value(id).text}` })
+  const value = (id: keyof OnboardingAnswers) => ({ text: answers[id] ?? "", undecided: answers[id] === undefined })
+  const line = (prefix: string, id: keyof OnboardingAnswers) => ({ ...value(id), text: `${prefix}${value(id).text}` })
   return {
     scan,
     questions: plan.map((q) => (answers[q.id] === undefined ? q : { ...q, answer: answers[q.id] })),

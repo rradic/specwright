@@ -19,6 +19,7 @@ const titles: Record<QuestionId, MessageKey> = {
   source: "onboarding.question.source",
   pr: "onboarding.question.pr",
   base: "onboarding.question.base",
+  claude: "onboarding.question.claude",
   adr: "onboarding.question.adr",
   glossary: "onboarding.question.glossary"
 }

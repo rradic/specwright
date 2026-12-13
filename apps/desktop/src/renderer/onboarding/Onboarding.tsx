@@ -3,13 +3,14 @@ import type { OnboardingAnswers, OnboardingView, Question } from "../../shared/b
 import { useBridge } from "../bridge/BridgeProvider"
 import { t } from "../i18n/t"
 import { colors, fonts, radius, target } from "../theme/tokens"
+import { ClaudeQuestion } from "./ClaudeQuestion"
 import { FoundInRepo } from "./FoundInRepo"
 import { QuestionCard } from "./QuestionCard"
 
-/** Every open question answered with its recommendation, as "Skip, use defaults" does. */
+/** Every open question of `project.yaml` answered with its recommendation, as "Skip, use defaults" does; a credential has no default. */
 function withDefaults(questions: readonly Question[], answers: OnboardingAnswers): OnboardingAnswers {
   return Object.fromEntries([
-    ...questions.map((q) => [q.id, q.answer ?? q.recommended] as const),
+    ...questions.filter((q) => q.id !== "claude").map((q) => [q.id, q.answer ?? q.recommended] as const),
     ...Object.entries(answers).filter(([, value]) => value !== undefined)
   ]) as OnboardingAnswers
 }
@@ -24,7 +25,10 @@ export function Onboarding({ project, onCreated }: { project: string; onCreated:
   const [view, setView] = useState<OnboardingView>()
   const [error, setError] = useState<string>()
   const [creating, setCreating] = useState(false)
+  // Bumped when a credential is saved, so the plan is read again with it.
+  const [accounts, setAccounts] = useState(0)
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `accounts` only triggers a fresh read once a credential is saved.
   useEffect(() => {
     let live = true
     bridge.onboarding({ project, answers }).then(
@@ -38,7 +42,7 @@ export function Onboarding({ project, onCreated }: { project: string; onCreated:
     return () => {
       live = false
     }
-  }, [bridge, project, answers])
+  }, [bridge, project, answers, accounts])
 
   if (!view) return error ? <p role="alert">{error}</p> : null
 
@@ -75,9 +79,13 @@ export function Onboarding({ project, onCreated }: { project: string; onCreated:
           <h1 style={{ margin: 0, fontSize: 20, fontWeight: 600 }}>{t("onboarding.title", { name })}</h1>
           <p style={{ margin: 0, color: colors.textMuted, fontSize: 13 }}>{t("onboarding.lead")}</p>
         </header>
-        {view.questions.map((q) => (
-          <QuestionCard key={q.id} question={q} onAnswer={(value) => setAnswers((a) => ({ ...a, [q.id]: value }))} />
-        ))}
+        {view.questions.map((q) =>
+          q.id === "claude" ? (
+            <ClaudeQuestion key={q.id} question={q} onSaved={() => setAccounts((n) => n + 1)} />
+          ) : (
+            <QuestionCard key={q.id} question={q} onAnswer={(value) => setAnswers((a) => ({ ...a, [q.id]: value }))} />
+          )
+        )}
         {error ? (
           <p role="alert" style={{ margin: 0, fontSize: 13 }}>
             {error}

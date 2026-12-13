@@ -1,6 +1,18 @@
 import { join } from "node:path"
-import { applyOnboarding, connectEngine, describeProject, type Endpoint, onboardingView, openAppState } from "@specwright/engine"
-import { app, BrowserWindow, dialog, ipcMain, utilityProcess } from "electron"
+import {
+  applyOnboarding,
+  type Cipher,
+  connectEngine,
+  describeProject,
+  type Endpoint,
+  KeychainUnavailableError,
+  machineAccounts,
+  onboardingView,
+  openAppState,
+  readCredentials,
+  storeClaudeCredential
+} from "@specwright/engine"
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, utilityProcess } from "electron"
 import { toEngineArgs } from "../engine/args"
 import { registerHandlers } from "../shared/bridge"
 import { createProjectEngines, type EngineProcess } from "./engines"
@@ -37,6 +49,18 @@ function spawnEngine(root: string, onExit: (code: number) => void): EngineProces
       engine.close()
       child.kill()
     }
+  }
+}
+
+/** The OS keychain (`safeStorage`) seals and opens credentials; nothing is stored when it is unavailable. */
+const keychain: Cipher = {
+  async encrypt(plain) {
+    if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new KeychainUnavailableError()
+    return safeStorage.encryptStringAsync(plain)
+  },
+  async decrypt(blob) {
+    const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(Buffer.from(blob))
+    return { plain: result, reseal: shouldReEncrypt }
   }
 }
 
@@ -106,8 +130,14 @@ void app.whenReady().then(async () => {
       appState,
       describeProject,
       setup: {
-        view: (project, answers) => onboardingView(project, answers),
-        apply: (project, answers) => applyOnboarding(project, answers)
+        view: (project, answers) => onboardingView(project, answers, machineAccounts(appState)),
+        apply: (project, answers) => applyOnboarding(project, answers, machineAccounts(appState))
+      },
+      credentials: {
+        list: () => appState.credentials(),
+        saveClaude: (secret) => storeClaudeCredential(appState, keychain, secret),
+        remove: (kind) => appState.removeCredential(kind),
+        read: () => readCredentials(appState, keychain)
       },
       engines,
       windows: {

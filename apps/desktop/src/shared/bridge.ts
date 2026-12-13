@@ -44,7 +44,8 @@ export interface OnboardingAnswers {
   readonly glossary?: string
 }
 
-export type QuestionId = keyof OnboardingAnswers
+/** A question `project.yaml` answers, or Claude for builds, which the user's stored credential answers. */
+export type QuestionId = keyof OnboardingAnswers | "claude"
 
 /** Why an option is recommended or disabled, as data; the renderer words it from the locale. */
 export type Reason =
@@ -56,6 +57,7 @@ export type Reason =
   | { readonly kind: "found"; readonly path: string }
   | { readonly kind: "createdLater" }
   | { readonly kind: "skeleton" }
+  | { readonly kind: "subscription" }
 
 export interface Question {
   readonly id: QuestionId
@@ -123,6 +125,36 @@ export type OverviewUpdate =
   | { readonly ok: false; readonly reason: string }
   | { readonly ok: false; readonly kind: "engineExited"; readonly code: number }
 
+/** Whose credential: the Claude build credential, or the GitHub account (a later ticket). */
+export type CredentialKind = "claude" | "github"
+
+/**
+ * A stored credential as the renderer may see it (the engine's `CredentialSummary`): what names it,
+ * never the secret. Main seals the secret with `safeStorage` and decrypts it only for an engine's `start`.
+ */
+export interface CredentialSummary {
+  readonly kind: CredentialKind
+  /** For Claude, `oauthToken` or `apiKey`; for GitHub, the login. */
+  readonly label: string
+  readonly lastFour: string
+}
+
+/** Why a pasted credential was not stored; the renderer words it from its locale file. */
+export type CredentialRefusal = "empty" | "spaces" | "keychain"
+
+export type SaveCredentialResult =
+  | { readonly ok: true; readonly summary: CredentialSummary }
+  | { readonly ok: false; readonly refusal: CredentialRefusal }
+
+/** A run that started, or why the engine refused to start one (the engine's `Started`). */
+export type Started = { readonly ok: true; readonly run: string } | { readonly ok: false; readonly reason: string }
+
+export interface StartRequest {
+  /** The project's folder. */
+  readonly project: string
+  readonly spec: number
+}
+
 export const channels = {
   /** The running app's version, as packaged. */
   appVersion: channel<undefined, string>(),
@@ -144,7 +176,14 @@ export const channels = {
   refresh: channel<string, undefined>(),
   /** Pauses the project engine's polling (its window is hidden) until `resumePolling`. */
   pausePolling: channel<string, undefined>(),
-  resumePolling: channel<string, undefined>()
+  resumePolling: channel<string, undefined>(),
+  /** The user's stored credentials, global to every project: kind, label and last four only. */
+  credentials: channel<undefined, readonly CredentialSummary[]>(),
+  /** Stores a pasted Claude token or API key, sealed by the keychain, replacing the one before. */
+  saveClaudeCredential: channel<string, SaveCredentialResult>(),
+  removeCredential: channel<CredentialKind, undefined>(),
+  /** Starts a run on the spec; main hands the project's engine the credentials, decrypted only then. */
+  start: channel<StartRequest, Started>()
 }
 
 /** An event's payload type; the value carries no data at runtime. */

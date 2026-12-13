@@ -40,6 +40,23 @@ export interface WindowRecord {
   readonly bounds: Bounds
 }
 
+/** Whose credential: the Claude build credential, or the GitHub account (a later ticket). Global to the user, not per project. */
+export type CredentialKind = "claude" | "github"
+
+/** A credential as the app may show it: never the secret, only what names it. */
+export interface CredentialSummary {
+  readonly kind: CredentialKind
+  /** For Claude, `oauthToken` or `apiKey`; for GitHub, the login. */
+  readonly label: string
+  /** The secret's last four characters, so the user can tell two apart. */
+  readonly lastFour: string
+}
+
+/** A credential as stored: `blob` is the secret encrypted by main (`safeStorage`); the engine never sees it in clear here. */
+export interface StoredCredential extends CredentialSummary {
+  readonly blob: Uint8Array
+}
+
 export interface AppState {
   /** The highest migration applied. */
   schemaVersion(): number
@@ -59,6 +76,13 @@ export interface AppState {
   windowsOpenAtQuit(): readonly WindowRecord[]
   /** Where `project`'s window last was, open or not. */
   lastBounds(project: string): Bounds | undefined
+  /** Stores `credential`, replacing the one of its kind: one row per kind. */
+  saveCredential(credential: StoredCredential): void
+  /** The stored credential of `kind`, blob included. */
+  credential(kind: CredentialKind): StoredCredential | undefined
+  /** Every stored credential without its blob, by kind. */
+  credentials(): readonly CredentialSummary[]
+  removeCredential(kind: CredentialKind): void
   close(): void
 }
 
@@ -77,6 +101,12 @@ const MIGRATIONS: readonly string[] = [
      width INTEGER NOT NULL,
      height INTEGER NOT NULL,
      open_at_quit INTEGER NOT NULL DEFAULT 0
+   );`,
+  `CREATE TABLE credentials (
+     kind TEXT PRIMARY KEY CHECK (kind IN ('claude', 'github')),
+     blob BLOB NOT NULL,
+     label TEXT NOT NULL,
+     last_four TEXT NOT NULL
    );`
 ]
 
@@ -158,8 +188,26 @@ export function openAppState(file: string = APP_DB): AppState {
       const row = db.prepare("SELECT x, y, width, height FROM windows WHERE project = ?").get(project)
       return row === undefined ? undefined : toBounds(row)
     },
+    saveCredential: ({ kind, blob, label, lastFour }) => {
+      db.prepare(
+        `INSERT INTO credentials (kind, blob, label, last_four) VALUES (?, ?, ?, ?)
+         ON CONFLICT (kind) DO UPDATE SET blob = excluded.blob, label = excluded.label, last_four = excluded.last_four`
+      ).run(kind, blob, label, lastFour)
+    },
+    credential: (kind) => {
+      const row = db.prepare("SELECT kind, blob, label, last_four FROM credentials WHERE kind = ?").get(kind)
+      return row === undefined ? undefined : { ...toSummary(row), blob: new Uint8Array(row.blob as Uint8Array) }
+    },
+    credentials: () => db.prepare("SELECT kind, label, last_four FROM credentials ORDER BY kind").all().map(toSummary),
+    removeCredential: (kind) => {
+      db.prepare("DELETE FROM credentials WHERE kind = ?").run(kind)
+    },
     close: () => db.close()
   }
+}
+
+function toSummary(r: Record<string, unknown>): CredentialSummary {
+  return { kind: r.kind as CredentialKind, label: String(r.label), lastFour: String(r.last_four) }
 }
 
 /** A folder as the project picker shows it: its folder name and the source its `project.yaml` names. */
