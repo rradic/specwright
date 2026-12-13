@@ -283,14 +283,35 @@ export interface HandlerDeps {
     /** Restarts the project's engine so it reads its config again. */
     reload(path: string): void
   }
+  /**
+   * The Welcome window's Library (the engine's `noProjectLibrary`, #80): the user's global items and
+   * their inclusion for sessions without a project, kept in `app.db`. The Library channels reach it for `null`.
+   */
+  readonly noProjectLibrary: Pick<ProjectEngine, NoProjectLibraryCall>
   /** The chat sessions of every window (the engine's `createChat` over `sdkChatAgent`). */
   readonly chat: ChatSessions
   /** Opens a session in its own window (`createSessionOpener`, #81). */
   readonly sessions: { open(session: SessionToOpen): Promise<void>; take(window: string | null): SessionToOpen | null }
 }
 
+/** The Library calls a window without a project makes (#80). */
+export type NoProjectLibraryCall =
+  | "knowledge"
+  | "knowledgeDocument"
+  | "rules"
+  | "ruleDocument"
+  | "skills"
+  | "skillDocument"
+  | "inclusion"
+  | "setInclusion"
+  | "skillInclusion"
+  | "setSkillInclusion"
+
 /** One handler per bridge channel; a channel without a handler fails typecheck. */
 export function createHandlers(deps: HandlerDeps): BridgeHandlers {
+  /** The project's Library, in its engine, or the Welcome window's for `null` (#80). */
+  const library = (project: string | null): Pick<ProjectEngine, NoProjectLibraryCall> =>
+    project === null ? deps.noProjectLibrary : deps.engines.get(project)
   /** A connected account reaches every engine and window before the result goes back. */
   const connected = async (attempt: Promise<ConnectGitHubResult>): Promise<ConnectGitHubResult> => {
     const result = await attempt
@@ -527,15 +548,15 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     },
     problems: (project) => deps.engines.get(project).problems(),
     projectFile: ({ project, path }) => deps.engines.get(project).projectFile(path),
-    knowledge: (project) => deps.engines.get(project).knowledge(),
-    knowledgeDocument: ({ project, scope, path }) => deps.engines.get(project).knowledgeDocument(scope, path),
-    rules: (project) => deps.engines.get(project).rules(),
-    ruleDocument: ({ project, scope, path }) => deps.engines.get(project).ruleDocument(scope, path),
-    skills: (project) => deps.engines.get(project).skills(),
-    skillDocument: ({ project, scope, path }) => deps.engines.get(project).skillDocument(scope, path),
-    inclusion: (project) => deps.engines.get(project).inclusion(),
+    knowledge: (project) => library(project).knowledge(),
+    knowledgeDocument: ({ project, scope, path }) => library(project).knowledgeDocument(scope, path),
+    rules: (project) => library(project).rules(),
+    ruleDocument: ({ project, scope, path }) => library(project).ruleDocument(scope, path),
+    skills: (project) => library(project).skills(),
+    skillDocument: ({ project, scope, path }) => library(project).skillDocument(scope, path),
+    inclusion: (project) => library(project).inclusion(),
     async setInclusion({ project, tab, scope, path, inclusion }) {
-      await deps.engines.get(project).setInclusion(tab, scope, path, inclusion)
+      await library(project).setInclusion(tab, scope, path, inclusion)
       return undefined
     },
     rolesMap: (project) => deps.engines.get(project).rolesMap(),
@@ -547,9 +568,9 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       await deps.engines.get(project).addRolesImport()
       return undefined
     },
-    skillInclusion: (project) => deps.engines.get(project).skillInclusion(),
+    skillInclusion: (project) => library(project).skillInclusion(),
     async setSkillInclusion({ project, scope, path, inclusion }) {
-      await deps.engines.get(project).setSkillInclusion(scope, path, inclusion)
+      await library(project).setSkillInclusion(scope, path, inclusion)
       return undefined
     },
     saveDocument: ({ project, tab, scope, path, content, hash }) => deps.engines.get(project).saveDocument(tab, scope, path, content, hash),

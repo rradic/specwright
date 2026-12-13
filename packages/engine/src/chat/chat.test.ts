@@ -1131,14 +1131,40 @@ describe("skills in chat sessions (#78)", () => {
 
     expect(agent.last().options.skills).toEqual(["grill-with-docs", "tdd"])
   })
+})
 
-  it("leaves a session without a project the agent's own skills", async () => {
-    const { agent, chat, asked } = withSkills()
+describe("the Library in sessions without a project (#80)", () => {
+  it("gives a session without a project the no-project Library's Always items and skill allowlist", async () => {
+    const agent = fakeChatAgent()
+    const asked: (string | null)[] = []
+    const scratchRule = {
+      scope: "global",
+      kind: "rule",
+      path: ".specwright/agent-rules/notes.md",
+      where: "~/.specwright/agent-rules/notes.md",
+      title: "Scratch notes",
+      inclusion: { include: "always", roles: ["chat"] },
+      content: "Keep it short."
+    } as const
+    const chat = createChat({
+      agent,
+      state,
+      scratch: join(dir, "scratch"),
+      now: () => at,
+      newId: () => "s-1",
+      knowledge: async (project) => {
+        asked.push(project)
+        return project === null ? [scratchRule] : []
+      },
+      skills: async (project) => (project === null ? ["tdd"] : ["grill-with-docs"])
+    })
     const session = chat.create({ project: null })
 
     await chat.send(session.id, "Hello")
 
-    expect(asked).toEqual([])
-    expect(agent.last().options.skills).toBeUndefined()
+    expect(asked).toEqual([null])
+    expect(agent.last().options.appendSystemPrompt).toContain("Keep it short.")
+    expect(agent.last().options.skills).toEqual(["tdd"])
+    expect(agent.last().sent).toEqual(["Hello"])
   })
 })

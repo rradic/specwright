@@ -7,7 +7,7 @@
  */
 import { dirname, join } from "node:path"
 import { defaultSkillInclusion, type Inclusion, type InclusionRole, skillIncluded } from "@specwright/core"
-import { readSkillSettings, writeSkillSetting } from "../config.js"
+import { type InclusionSettings, readSkillSettings, writeSkillSetting } from "../config.js"
 import { Invalid } from "../tracker.js"
 import { CLAUDE_CODE_LAYOUT } from "./layout.js"
 import { type AgentFilesSource, listSkills, type SkillItem, type SkillScope } from "./rules.js"
@@ -29,10 +29,14 @@ const storedAt = (skill: SkillItem) =>
 const sameInclusion = (a: Inclusion, b: Inclusion) =>
   a.include === b.include && a.roles.length === b.roles.length && a.roles.every((r) => b.roles.includes(r))
 
-async function withSkillInclusion(source: AgentFilesSource): Promise<(SkillItem & { readonly inclusion: Inclusion })[]> {
+/** Every listed skill with its inclusion: from `given` (a session without a project's, #80), else `local.yaml`'s now. */
+async function withSkillInclusion(
+  source: AgentFilesSource,
+  given?: InclusionSettings
+): Promise<(SkillItem & { readonly inclusion: Inclusion })[]> {
   const [skills, settings] = await Promise.all([
     listSkills(source),
-    readSkillSettings(source.root, (scope) => defaultSkillInclusion(scope))
+    given ?? readSkillSettings(source.root, (scope) => defaultSkillInclusion(scope))
   ])
   return skills.map((skill) => {
     const { scope, key } = storedAt(skill)
@@ -41,16 +45,29 @@ async function withSkillInclusion(source: AgentFilesSource): Promise<(SkillItem 
 }
 
 /** Every listed skill's inclusion, the default where none is set, read from the working tree now. */
-export async function listSkillInclusion(source: AgentFilesSource): Promise<SkillInclusionEntry[]> {
-  return (await withSkillInclusion(source)).map(({ scope, path, inclusion }) => ({ scope, path, inclusion }))
+export async function listSkillInclusion(source: AgentFilesSource, settings?: InclusionSettings): Promise<SkillInclusionEntry[]> {
+  return (await withSkillInclusion(source, settings)).map(({ scope, path, inclusion }) => ({ scope, path, inclusion }))
+}
+
+/**
+ * Where a listed skill's setting is stored and what to store: `undefined` when `inclusion` is the
+ * default, so the entry is dropped. `Invalid` for a skill not listed.
+ */
+export async function skillSetting(
+  source: AgentFilesSource,
+  scope: SkillScope,
+  path: string,
+  inclusion: Inclusion
+): Promise<{ readonly scope: "project" | "global"; readonly key: string; readonly value: Inclusion | undefined }> {
+  const skill = (await listSkills(source)).find((s) => s.scope === scope && s.path === path)
+  if (skill === undefined) throw new Invalid(`${path} is not a skill in the Library.`)
+  return { ...storedAt(skill), value: sameInclusion(inclusion, defaultSkillInclusion(scope)) ? undefined : inclusion }
 }
 
 /** Sets a listed skill's inclusion in `local.yaml`, dropping the entry when it is the default; `Invalid` for a skill not listed. */
 export async function setSkillInclusion(source: AgentFilesSource, scope: SkillScope, path: string, inclusion: Inclusion): Promise<void> {
-  const skill = (await listSkills(source)).find((s) => s.scope === scope && s.path === path)
-  if (skill === undefined) throw new Invalid(`${path} is not a skill in the Library.`)
-  const at = storedAt(skill)
-  await writeSkillSetting(source.root, at.scope, at.key, sameInclusion(inclusion, defaultSkillInclusion(scope)) ? undefined : inclusion)
+  const at = await skillSetting(source, scope, path, inclusion)
+  await writeSkillSetting(source.root, at.scope, at.key, at.value)
 }
 
 /** The global and plugin skills `local.yaml` sets that this machine does not list, by name, in the file's order. */
@@ -64,8 +81,14 @@ export async function missingGlobalSkills(source: AgentFilesSource): Promise<str
 }
 
 /** The names of the skills included for any of `roles`, in the Library's order: a chat session's allowlist. */
-export async function skillAllowlist(source: AgentFilesSource, roles: readonly InclusionRole[]): Promise<string[]> {
-  const names = (await withSkillInclusion(source)).filter((s) => roles.some((role) => skillIncluded(s.inclusion, role))).map(agentName)
+export async function skillAllowlist(
+  source: AgentFilesSource,
+  roles: readonly InclusionRole[],
+  settings?: InclusionSettings
+): Promise<string[]> {
+  const names = (await withSkillInclusion(source, settings))
+    .filter((s) => roles.some((role) => skillIncluded(s.inclusion, role)))
+    .map(agentName)
   return [...new Set(names)]
 }
 

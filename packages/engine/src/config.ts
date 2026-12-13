@@ -280,7 +280,7 @@ const readOptional = (file: string) =>
   })
 
 /** One entry as written, with the defaults where it says nothing usable; an unknown role is dropped. */
-function inclusionOf(value: unknown, fallback: Inclusion = DEFAULT_INCLUSION): Inclusion {
+export function inclusionOf(value: unknown, fallback: Inclusion = DEFAULT_INCLUSION): Inclusion {
   const entry = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {}
   const include = INCLUSION_MODES.find((m) => m === entry.include) ?? fallback.include
   const roles = Array.isArray(entry.roles) ? INCLUSION_ROLES.filter((r) => (entry.roles as unknown[]).includes(r)) : fallback.roles

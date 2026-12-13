@@ -1027,27 +1027,34 @@ export const channels = {
   problems: channel<string, readonly Problem[]>(),
   /** A project file for the artifact panel, `path` relative to the root (#67). */
   projectFile: channel<{ readonly project: string; readonly path: string }, ProjectFile>(),
-  /** The Library's knowledge: the project's ADRs, glossary and docs and the user's global knowledge (#71). */
-  knowledge: channel<string, KnowledgeList>(),
+  /**
+   * The Library's knowledge: the project's ADRs, glossary and docs and the user's global knowledge (#71).
+   * For these Library reads and switches, `null` is the Welcome window's Library: global items only, their
+   * inclusion for sessions without a project kept in `app.db` (#80).
+   */
+  knowledge: channel<string | null, KnowledgeList>(),
   /** A knowledge document with an ADR's metadata, for the Library's Preview (#71). */
-  knowledgeDocument: channel<{ readonly project: string; readonly scope: LibraryScope; readonly path: string }, KnowledgeDocument>(),
+  knowledgeDocument: channel<{ readonly project: string | null; readonly scope: LibraryScope; readonly path: string }, KnowledgeDocument>(),
   /** The Library's rules: what Claude Code always loads, the agent rules and the build prompts (#72). */
-  rules: channel<string, readonly RuleItem[]>(),
+  rules: channel<string | null, readonly RuleItem[]>(),
   /** A listed rule's text, for the Library's Preview (#72). */
   ruleDocument: channel<
-    { readonly project: string; readonly scope: RuleScope; readonly path: string },
+    { readonly project: string | null; readonly scope: RuleScope; readonly path: string },
     { readonly content: string; readonly hash: string }
   >(),
   /** The Library's skills and commands: the project's, the user's and the plugins' (#72). */
-  skills: channel<string, readonly SkillItem[]>(),
+  skills: channel<string | null, readonly SkillItem[]>(),
   /** A listed skill's text, for the Library's Preview (#72). */
-  skillDocument: channel<{ readonly project: string; readonly scope: SkillScope; readonly path: string }, { readonly content: string }>(),
+  skillDocument: channel<
+    { readonly project: string | null; readonly scope: SkillScope; readonly path: string },
+    { readonly content: string }
+  >(),
   /** Every knowledge document's and agent rule's inclusion and each role's Always tokens (#75). */
-  inclusion: channel<string, InclusionView>(),
+  inclusion: channel<string | null, InclusionView>(),
   /** Sets one document's or agent rule's inclusion: the project's in `project.yaml`, a global one in `local.yaml` (#75). */
   setInclusion: channel<
     {
-      readonly project: string
+      readonly project: string | null
       readonly tab: InclusionTab
       readonly scope: LibraryScope
       readonly path: string
@@ -1062,10 +1069,10 @@ export const channels = {
   /** "Add to CLAUDE.md" (#79): appends `@.specwright/roles.md` to the project's `CLAUDE.md`, once. */
   addRolesImport: channel<string, undefined>(),
   /** Every skill's inclusion, the default where none is set (#78). */
-  skillInclusion: channel<string, readonly SkillInclusionEntry[]>(),
+  skillInclusion: channel<string | null, readonly SkillInclusionEntry[]>(),
   /** Includes a skill or not, and for which roles, in `local.yaml` (#78); the skill is never changed. */
   setSkillInclusion: channel<
-    { readonly project: string; readonly scope: SkillScope; readonly path: string; readonly inclusion: Inclusion },
+    { readonly project: string | null; readonly scope: SkillScope; readonly path: string; readonly inclusion: Inclusion },
     undefined
   >(),
   /** Saves an edited doc or rule to the working tree, refused with theirs when it changed since `hash` (#73). */

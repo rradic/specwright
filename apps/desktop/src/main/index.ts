@@ -20,6 +20,7 @@ import {
   KeychainUnavailableError,
   loginShellPath,
   machineAccounts,
+  noProjectLibrary,
   type OnboardingAnswers,
   onboardingView,
   onPath,
@@ -341,14 +342,17 @@ void app.whenReady().then(async () => {
 
   // Chat runs here, not in a project's engine, because a session can exist without a project (spec #50).
   // A chip is read in its project's engine, where the tracker is, when its message is sent (#60).
+  // The Library of sessions without a project: global items only, their inclusion in app.db (#80).
+  const welcomeLibrary = noProjectLibrary({ home: homedir(), state: appState })
   const chat = createChat({
     agent: sdkChatAgent(),
     state: appState,
     attach: async (project, chips) => [...(await engines.get(project).attachments(chips))],
-    // The Library is read in the project's engine too, from the working tree (ADR 0008, #77).
-    knowledge: (project) => engines.get(project).includedItems(),
-    // So are its skill switches, a project session's allowlist (#78).
-    skills: (project, roles) => engines.get(project).skillAllowlist(roles),
+    // The Library is read in the project's engine too, from the working tree (ADR 0008, #77);
+    // a session without a project reads the Welcome window's, its settings in app.db (#80).
+    knowledge: (project) => (project === null ? welcomeLibrary.includedItems() : engines.get(project).includedItems()),
+    // So are its skill switches, a session's allowlist (#78).
+    skills: (project, roles) => (project === null ? welcomeLibrary.skillAllowlist(roles) : engines.get(project).skillAllowlist(roles)),
     // The tracker tools run in the project's engine too, where its tracker is (ADR 0007, #62).
     tracker: (project) => ({
       trackerTool: (name, input) => engines.get(project).trackerTool(name, input),
@@ -369,6 +373,7 @@ void app.whenReady().then(async () => {
     createHandlers({
       version: app.getVersion(),
       appState,
+      noProjectLibrary: welcomeLibrary,
       describeProject,
       setup: {
         view: async (project, answers) => onboardingView(project, answers, await machine(project, answers)),

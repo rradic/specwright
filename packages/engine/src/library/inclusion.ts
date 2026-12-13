@@ -16,7 +16,7 @@ import {
   type RoleEstimate,
   resolveInclusion
 } from "@specwright/core"
-import { PROJECT_DIR, readInclusionSettings, writeInclusionSetting } from "../config.js"
+import { type InclusionSettings, PROJECT_DIR, readInclusionSettings, writeInclusionSetting } from "../config.js"
 import { Invalid } from "../tracker.js"
 import { GLOBAL_KNOWLEDGE, type KnowledgeSource, type LibraryScope, listKnowledge } from "./library.js"
 import { listRules } from "./rules.js"
@@ -92,9 +92,15 @@ export async function listed(source: KnowledgeSource): Promise<Listed[]> {
   return [...docs, ...agentRules]
 }
 
-/** Every listed item with its inclusion, the default where none is set, read from the working tree now. */
-export async function withInclusion(source: KnowledgeSource): Promise<(Listed & { readonly inclusion: Inclusion })[]> {
-  const [items, settings] = await Promise.all([listed(source), readInclusionSettings(source.root)])
+/**
+ * Every listed item with its inclusion, the default where none is set: from `settings` when given
+ * (a session without a project's, kept in `app.db`, #80), else read from the working tree now.
+ */
+export async function withInclusion(
+  source: KnowledgeSource,
+  given?: InclusionSettings
+): Promise<(Listed & { readonly inclusion: Inclusion })[]> {
+  const [items, settings] = await Promise.all([listed(source), given ?? readInclusionSettings(source.root)])
   return items.map((i) => ({
     ...i,
     inclusion: (i.scope === "project" ? settings.project : settings.global)[i.key] ?? DEFAULT_INCLUSION
@@ -120,9 +126,9 @@ export interface KnowledgeEntry {
  * Every document and agent rule with its inclusion and its content, read now from the working
  * tree (ADR 0008), for core's `resolveInclusion` to pick from; a file gone since the scan is left out.
  */
-export async function includedItems(source: KnowledgeSource): Promise<IncludedItem[]> {
+export async function includedItems(source: KnowledgeSource, settings?: InclusionSettings): Promise<IncludedItem[]> {
   const read = await Promise.all(
-    (await withInclusion(source)).map(async ({ scope, kind, path, title, inclusion, file }) => {
+    (await withInclusion(source, settings)).map(async ({ scope, kind, path, title, inclusion, file }) => {
       const content = await readFile(file, "utf8").catch(() => undefined)
       const where = scope === "project" ? path : `~/${relative(source.home, file)}`
       return content === undefined ? [] : [{ scope, kind, path, title, inclusion, where, content }]
@@ -149,8 +155,8 @@ export async function includedFor(source: KnowledgeSource, role: InclusionRole, 
 }
 
 /** Every document's and agent rule's inclusion (the default where none is set) and each role's Always tokens. */
-export async function listInclusion(source: KnowledgeSource): Promise<InclusionView> {
-  const entries = await withInclusion(source)
+export async function listInclusion(source: KnowledgeSource, settings?: InclusionSettings): Promise<InclusionView> {
+  const entries = await withInclusion(source, settings)
   const always = await Promise.all(
     entries
       .filter((e) => e.inclusion.include === "always")
@@ -162,6 +168,13 @@ export async function listInclusion(source: KnowledgeSource): Promise<InclusionV
   }
 }
 
+/** The key a listed document's or agent rule's setting is stored under; `Invalid` for anything else, a Claude-loaded rule included. */
+export async function inclusionKey(source: KnowledgeSource, tab: InclusionTab, scope: LibraryScope, path: string): Promise<string> {
+  const item = (await listed(source)).find((i) => i.tab === tab && i.scope === scope && i.path === path)
+  if (item === undefined) throw new Invalid(`${path} has no inclusion in the Library.`)
+  return item.key
+}
+
 /** Sets a listed document's or agent rule's inclusion; `Invalid` for anything else, a Claude-loaded rule included. */
 export async function setInclusion(
   source: KnowledgeSource,
@@ -170,9 +183,7 @@ export async function setInclusion(
   path: string,
   inclusion: Inclusion
 ): Promise<void> {
-  const item = (await listed(source)).find((i) => i.tab === tab && i.scope === scope && i.path === path)
-  if (item === undefined) throw new Invalid(`${path} has no inclusion in the Library.`)
-  await writeInclusionSetting(source.root, scope, item.key, inclusion)
+  await writeInclusionSetting(source.root, scope, await inclusionKey(source, tab, scope, path), inclusion)
 }
 
 /** The global items `local.yaml` sets that are not on this machine, by name, in the file's order. */
