@@ -6,8 +6,17 @@
 import { access, mkdir, readFile, writeFile } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { Document, isMap, parseDocument } from "yaml"
-import { CONFIG_FILE, DEFAULT_AGENTS, DEFAULT_MAX_PARALLEL, DEFAULT_SPECS } from "../config.js"
-import { type MachineAccounts, type OnboardingAnswers, onboardingPlan, type Question, type QuestionId } from "./plan.js"
+import { type AgentRole, CONFIG_FILE, DEFAULT_AGENTS, DEFAULT_MAX_PARALLEL, DEFAULT_SPECS } from "../config.js"
+import {
+  type MachineAccounts,
+  MODELS,
+  type OnboardingAnswers,
+  onboardingPlan,
+  type Question,
+  type QuestionId,
+  READY_BY,
+  type ReadyBy
+} from "./plan.js"
 import { type RepoScan, type ScanOptions, scanRepo } from "./scan.js"
 
 /** The line `.gitignore` gains, so run logs never land in a commit. */
@@ -22,13 +31,16 @@ export interface YamlLine {
 /** Stands in for an undecided value while the YAML is rendered; never written. */
 const UNDECIDED = "__specwright_undecided__"
 
+const DEFAULT_READY_BY: ReadyBy = "human"
+const ROLES: readonly AgentRole[] = ["implementer", "reviewer", "fixer"]
+
 /** The brief's defaults (docs/brief.md §8) for what "Skip, use defaults" settles; written only where the file has no value. */
 const DEFAULTS: ReadonlyArray<readonly [readonly string[], unknown, boolean?]> = [
   [["build", "max_parallel"], DEFAULT_MAX_PARALLEL],
   [["agents", "implementer"], DEFAULT_AGENTS.implementer, true],
   [["agents", "reviewer"], DEFAULT_AGENTS.reviewer, true],
   [["agents", "fixer"], DEFAULT_AGENTS.fixer, true],
-  [["triage", "ready_by"], "human"]
+  [["triage", "ready_by"], DEFAULT_READY_BY]
 ]
 
 /** The answers an existing `project.yaml` already holds; a value of the wrong type is not an answer. */
@@ -50,8 +62,16 @@ export function configAnswers(existing: string | undefined): OnboardingAnswers {
   if (base !== undefined) answers.base = base
   if (adr !== undefined) answers.adr = adr
   if (glossary !== undefined) answers.glossary = glossary
+  const maxParallel: unknown = doc.getIn(["build", "max_parallel"])
+  if (isCount(maxParallel)) answers.maxParallel = maxParallel
+  const readyBy = text("triage", "ready_by")
+  if (READY_BY.some((r) => r === readyBy)) answers.readyBy = readyBy as ReadyBy
+  const models = Object.fromEntries(ROLES.flatMap((role) => [[role, text("agents", role, "model")] as const].filter(([, m]) => m)))
+  if (Object.keys(models).length > 0) answers.models = models
   return answers
 }
+
+const isCount = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0
 
 /** `existing` with the answers set (over what it already holds): comments and keys it has are kept. */
 function projectDocument(existing: string | undefined, scan: RepoScan, given: OnboardingAnswers): Document {
@@ -67,6 +87,15 @@ function projectDocument(existing: string | undefined, scan: RepoScan, given: On
   if (!doc.hasIn(["paths", "specs"])) doc.setIn(["paths", "specs"], DEFAULT_SPECS)
   doc.setIn(["paths", "adr"], value(answers.adr))
   doc.setIn(["paths", "glossary"], value(answers.glossary))
+  if (answers.maxParallel !== undefined) doc.setIn(["build", "max_parallel"], answers.maxParallel)
+  if (answers.readyBy !== undefined) doc.setIn(["triage", "ready_by"], answers.readyBy)
+  for (const role of ROLES) {
+    const model = answers.models?.[role]
+    if (model === undefined) continue
+    // A role written as a map keeps its other keys, comments and style; a missing one is written whole.
+    if (isMap(doc.getIn(["agents", role]))) doc.setIn(["agents", role, "model"], model)
+    else doc.setIn(["agents", role], doc.createNode({ ...DEFAULT_AGENTS[role], model }, { flow: true }))
+  }
   for (const [path, fallback, flow] of DEFAULTS) {
     if (!doc.hasIn(path)) doc.setIn(path, flow ? doc.createNode(fallback, { flow: true }) : fallback)
   }
@@ -118,6 +147,80 @@ export async function applyOnboarding(
     .map((q) => q.id)
   if (open.length > 0) throw new Error(`Onboarding has open questions: ${open.join(", ")}`)
 
+  const glossaryFile = await writeProject(scan, existing, answers)
+  await ignoreLogs(scan.root)
+  await skeletonGlossary(scan.root, glossaryFile)
+}
+
+/** What Settings → Project shows: the project's questions (no account among them) and the values "Skip, use defaults" settled. */
+export interface ProjectSettingsView {
+  readonly questions: readonly Question[]
+  readonly settled: Settled
+  /** The models offered for each role, any the file holds included. */
+  readonly models: readonly string[]
+  readonly readyBy: readonly ReadyBy[]
+}
+
+/** The settled values in effect: the file's, or the brief's defaults where it has none. */
+export interface Settled {
+  readonly maxParallel: number
+  readonly readyBy: ReadyBy
+  readonly models: Readonly<Record<AgentRole, string>>
+}
+
+/** Settings → Project for a set-up project: the same plan onboarding asks, read from its `project.yaml`. */
+export async function projectSettingsView(root: string, options: ScanOptions = {}): Promise<ProjectSettingsView> {
+  const scan = await scanRepo(root, options)
+  return settingsView(scan, await configuredProject(scan))
+}
+
+/**
+ * Saves a change made in Settings → Project through onboarding's plan and `project.yaml` writer, so
+ * unknown keys and comments survive; nothing is committed. Only `project.yaml` is written: the
+ * logs line and the skeleton glossary are onboarding's. Returns the view as saved.
+ */
+export async function saveProjectSettings(
+  root: string,
+  answers: OnboardingAnswers,
+  options: ScanOptions = {}
+): Promise<ProjectSettingsView> {
+  const scan = await scanRepo(root, options)
+  const existing = await configuredProject(scan)
+  const open = settingsView(scan, existing, answers)
+    .questions.filter((q) => q.answer === undefined)
+    .map((q) => q.id)
+  if (open.length > 0) throw new Error(`The project's config has open questions: ${open.join(", ")}`)
+  await writeProject(scan, existing, answers)
+  return settingsView(scan, await configuredProject(scan))
+}
+
+async function configuredProject(scan: RepoScan): Promise<string> {
+  const existing = await readConfig(scan.root)
+  if (existing === undefined) throw new Error(`The project is not set up: it has no ${CONFIG_FILE}`)
+  return existing
+}
+
+function settingsView(scan: RepoScan, existing: string, answers: OnboardingAnswers = {}): ProjectSettingsView {
+  const config = configAnswers(existing)
+  const given = { ...config, ...answers, models: { ...config.models, ...answers.models } }
+  const models = Object.fromEntries(ROLES.map((role) => [role, given.models[role] ?? DEFAULT_AGENTS[role].model])) as Record<
+    AgentRole,
+    string
+  >
+  return {
+    // Claude for builds is an account, global to the user (Settings → Accounts), not project config.
+    questions: onboardingPlan(scan, config, answers, {}).filter((q) => q.id !== "claude"),
+    settled: { maxParallel: given.maxParallel ?? DEFAULT_MAX_PARALLEL, readyBy: given.readyBy ?? DEFAULT_READY_BY, models },
+    models: [...new Set([...MODELS, ...Object.values(models)])],
+    readyBy: READY_BY
+  }
+}
+
+/** Writes `project.yaml` from the answers over `existing`, after checking them; returns the glossary's absolute path. */
+async function writeProject(scan: RepoScan, existing: string | undefined, answers: OnboardingAnswers): Promise<string> {
+  if (answers.maxParallel !== undefined && !isCount(answers.maxParallel)) {
+    throw new Error(`The parallel limit must be a whole number above 0: ${answers.maxParallel}`)
+  }
   const glossary = { ...configAnswers(existing), ...answers }.glossary!
   const glossaryFile = resolve(scan.root, glossary)
   const outside = relative(scan.root, glossaryFile)
@@ -126,8 +229,7 @@ export async function applyOnboarding(
   const file = join(scan.root, CONFIG_FILE)
   await mkdir(dirname(file), { recursive: true })
   await writeFile(file, String(projectDocument(existing, scan, answers)))
-  await ignoreLogs(scan.root)
-  await skeletonGlossary(scan.root, glossaryFile)
+  return glossaryFile
 }
 
 async function readConfig(root: string): Promise<string | undefined> {

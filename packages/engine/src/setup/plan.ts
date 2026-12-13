@@ -3,11 +3,11 @@
  * recommends and why, and the answer given so far. The renderer turns each reason into text.
  */
 import type { ClaudeCredentialLabel } from "../app-state/credential-label.js"
-import { DEFAULT_ADR, DEFAULT_GLOSSARY } from "../config.js"
+import { type AgentRole, DEFAULT_ADR, DEFAULT_GLOSSARY } from "../config.js"
 import type { RepoScan } from "./scan.js"
 
-/** What a person answers in onboarding; a key is absent until it is answered. */
-export interface OnboardingAnswers {
+/** What a person answers with onboarding's questions; a key is absent until it is answered. */
+export interface QuestionAnswers {
   readonly source?: "local" | "github"
   readonly pr?: "github" | "none"
   readonly base?: string
@@ -15,13 +15,34 @@ export interface OnboardingAnswers {
   readonly glossary?: string
 }
 
+/** Who gives tickets `ready-for-agent` (`triage.ready_by`). */
+export type ReadyBy = "human" | "agent"
+export const READY_BY: readonly ReadyBy[] = ["human", "agent"]
+
+/**
+ * What "Skip, use defaults" settles without asking (agents per role, parallel limit, `ready_by`)
+ * and Settings → Project changes later; a key is absent while it keeps its value or default.
+ */
+export interface SettledAnswers {
+  readonly maxParallel?: number
+  readonly readyBy?: ReadyBy
+  /** The model each role's agent runs; the agent itself stays as written. */
+  readonly models?: Partial<Record<AgentRole, string>>
+}
+
+/** Everything onboarding and Settings → Project write to `project.yaml`. */
+export interface OnboardingAnswers extends QuestionAnswers, SettledAnswers {}
+
+/** The models Settings → Project offers each role; a value the file holds is offered too. */
+export const MODELS: readonly string[] = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+
 /** The credentials this machine already has, by what may be shown of them; global to the user, not the project. */
 export interface MachineAccounts {
   readonly claude?: ClaudeCredentialLabel
 }
 
 /** A question answered in `project.yaml`, or Claude for builds, answered by a credential stored for the user. */
-export type QuestionId = keyof OnboardingAnswers | "claude"
+export type QuestionId = keyof QuestionAnswers | "claude"
 
 /** Why an option is recommended or disabled, as data; the renderer words it. */
 export type Reason =
@@ -59,12 +80,7 @@ export { DEFAULT_ADR, DEFAULT_GLOSSARY }
  * Claude for builds is answered by the credential in `accounts`, never by the config, so a
  * configured repo on a fresh machine asks only for that.
  */
-export function onboardingPlan(
-  scan: RepoScan,
-  config: OnboardingAnswers,
-  answers: OnboardingAnswers,
-  accounts: MachineAccounts
-): Question[] {
+export function onboardingPlan(scan: RepoScan, config: QuestionAnswers, answers: QuestionAnswers, accounts: MachineAccounts): Question[] {
   const github: Reason = scan.github === undefined ? { kind: "noGithubRemote" } : { kind: "githubRemote", repo: scan.github }
   const githubOption: QuestionOption = scan.github === undefined ? { value: "github", disabled: github } : { value: "github" }
   const questions: ProjectQuestion[] = [
@@ -86,8 +102,10 @@ export function onboardingPlan(
   ]
   const asked: Question[] = questions.map((q) => {
     const answer = answers[q.id] ?? config[q.id]
-    const allowed = q.options.some((o) => o.value === answer && o.disabled === undefined) || (answer !== undefined && isFreeForm(q.id))
-    return allowed ? { ...q, answer } : q
+    if (q.options.some((o) => o.value === answer && o.disabled === undefined)) return { ...q, answer }
+    // A free-form value the scan did not propose (set in the file or in Settings) is offered as it stands.
+    if (answer !== undefined && isFreeForm(q.id)) return { ...q, options: [...q.options, { value: answer }], answer }
+    return q
   })
   const claude: Question = {
     id: "claude",
@@ -107,7 +125,7 @@ function isFreeForm(id: QuestionId): boolean {
 }
 
 /** A question `project.yaml` answers, before its answer is known. */
-type ProjectQuestion = Omit<Question, "answer" | "id"> & { readonly id: keyof OnboardingAnswers }
+type ProjectQuestion = Omit<Question, "answer" | "id"> & { readonly id: keyof QuestionAnswers }
 
 function base(scan: RepoScan): ProjectQuestion {
   const branches = [...new Set([scan.originHead, scan.currentBranch].filter((b) => b !== undefined))]

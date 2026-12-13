@@ -65,15 +65,29 @@ export { openProjectEngine, type ProjectHostOptions, serveProject } from "./host
 export { loginShellPath } from "./host/shell-path.js"
 export { type LocalTrackerOptions, localTracker } from "./local/tracker.js"
 export { type Prompt, type PromptRun, renderPrompt, type UnknownPlaceholder } from "./prompts/render.js"
-export { applyOnboarding, LOGS_IGNORE, type OnboardingView, onboardingView, onboardingYaml, type YamlLine } from "./setup/apply.js"
+export {
+  applyOnboarding,
+  LOGS_IGNORE,
+  type OnboardingView,
+  onboardingView,
+  onboardingYaml,
+  type ProjectSettingsView,
+  projectSettingsView,
+  type Settled,
+  saveProjectSettings,
+  type YamlLine
+} from "./setup/apply.js"
 export {
   type MachineAccounts,
   type OnboardingAnswers,
   onboardingPlan,
   type Question,
+  type QuestionAnswers,
   type QuestionId,
   type QuestionOption,
-  type Reason
+  type ReadyBy,
+  type Reason,
+  type SettledAnswers
 } from "./setup/plan.js"
 export { onPath, type Remote, type RepoScan, type ScanOptions, scanRepo } from "./setup/scan.js"
 export {
