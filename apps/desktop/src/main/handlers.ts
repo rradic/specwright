@@ -306,6 +306,8 @@ export type NoProjectLibraryCall =
   | "setInclusion"
   | "skillInclusion"
   | "setSkillInclusion"
+  | "saveDocument"
+  | "deleteDocument"
 
 /** One handler per bridge channel; a channel without a handler fails typecheck. */
 export function createHandlers(deps: HandlerDeps): BridgeHandlers {
@@ -573,10 +575,10 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       await library(project).setSkillInclusion(scope, path, inclusion)
       return undefined
     },
-    saveDocument: ({ project, tab, scope, path, content, hash }) => deps.engines.get(project).saveDocument(tab, scope, path, content, hash),
+    saveDocument: ({ project, tab, scope, path, content, hash }) => library(project).saveDocument(tab, scope, path, content, hash),
     createDocument: ({ project, scope, kind, name }) => deps.engines.get(project).createDocument(scope, kind, name),
     async deleteDocument({ project, tab, scope, path }) {
-      await deps.engines.get(project).deleteDocument(tab, scope, path)
+      await library(project).deleteDocument(tab, scope, path)
       return undefined
     },
     customizePrompt: ({ project, prompt }) => deps.engines.get(project).customizePrompt(prompt),

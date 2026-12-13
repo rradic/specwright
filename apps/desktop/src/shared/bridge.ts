@@ -1078,7 +1078,7 @@ export const channels = {
   /** Saves an edited doc or rule to the working tree, refused with theirs when it changed since `hash` (#73). */
   saveDocument: channel<
     {
-      readonly project: string
+      readonly project: string | null
       readonly tab: EditableTab
       readonly scope: RuleScope
       readonly path: string
@@ -1094,7 +1094,7 @@ export const channels = {
   >(),
   /** Deletes a doc or rule, a Claude-loaded one too (#73). */
   deleteDocument: channel<
-    { readonly project: string; readonly tab: EditableTab; readonly scope: RuleScope; readonly path: string },
+    { readonly project: string | null; readonly tab: EditableTab; readonly scope: RuleScope; readonly path: string },
     undefined
   >(),
   /** "Customize" (#74): copies the engine's default build prompt into the project; answers where the Library lists the copy. */

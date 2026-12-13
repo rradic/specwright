@@ -10,6 +10,7 @@ import { defaultSkillInclusion, type Inclusion, type InclusionRole } from "@spec
 import type { AppState } from "../app-state/app-state.js"
 import { DEFAULT_ADR, DEFAULT_GLOSSARY, DEFAULT_KNOWLEDGE, type InclusionSettings, inclusionOf, PROJECT_DIR } from "../config.js"
 import { Invalid } from "../tracker.js"
+import { deleteDocument, type EditableTab, type SaveDocumentResult, saveDocument, watchLibrary } from "./edit.js"
 import { type IncludedItem, type InclusionTab, type InclusionView, includedItems, inclusionKey, listInclusion } from "./inclusion.js"
 import type { AgentLayout } from "./layout.js"
 import {
@@ -45,6 +46,12 @@ export interface NoProjectLibrary {
   setInclusion(tab: InclusionTab, scope: LibraryScope, path: string, inclusion: Inclusion): Promise<void>
   skillInclusion(): Promise<SkillInclusionEntry[]>
   setSkillInclusion(scope: SkillScope, path: string, inclusion: Inclusion): Promise<void>
+  /** Saves an edited global document or rule, refused with theirs when it changed since `hash`. */
+  saveDocument(tab: EditableTab, scope: RuleScope, path: string, content: string, hash: string): Promise<SaveDocumentResult>
+  /** Deletes a global document or rule, and its inclusion for sessions without a project. */
+  deleteDocument(tab: EditableTab, scope: RuleScope, path: string): Promise<void>
+  /** Calls `onChange` when a global file changes, however it changed; resolves to the function that stops it. */
+  watch(onChange: () => void): Promise<() => void>
   /** Every global document and agent rule with its inclusion and content, for a session's knowledge (#77). */
   includedItems(): Promise<IncludedItem[]>
   /** The names of the skills included for any of `roles`: a session's allowlist (#78). */
@@ -127,9 +134,24 @@ export function noProjectLibrary({ home, state, layout }: NoProjectSource): NoPr
     setSkillInclusion: async (scope, path, inclusion) => {
       if (scope === "project") throw projectItem()
       const { key, value } = await skillSetting(source, scope, path, inclusion)
-      const { [key]: _, ...others } = read().skills
-      write({ ...read(), skills: value === undefined ? others : { ...others, [key]: value } })
+      const stored = read()
+      const { [key]: _, ...others } = stored.skills
+      write({ ...stored, skills: value === undefined ? others : { ...others, [key]: value } })
     },
+    saveDocument: (tab, scope, path, content, hash) => {
+      if (scope !== "global") return Promise.reject(projectItem())
+      return saveDocument(source, tab, scope, path, content, hash)
+    },
+    deleteDocument: async (tab, scope, path) => {
+      if (scope !== "global") throw projectItem()
+      // Only a listed document or agent rule has a key; a Claude-loaded rule has none.
+      const key = await inclusionKey(source, tab, scope, path).catch(() => undefined)
+      await deleteDocument(source, tab, scope, path)
+      if (key === undefined) return
+      const { [key]: _, ...others } = read().knowledge
+      write({ ...read(), knowledge: others })
+    },
+    watch: (onChange) => watchLibrary(source, onChange),
     includedItems: async () => (await includedItems(source, knowledgeSettings())).filter((i) => i.scope === "global"),
     skillAllowlist: (roles) => skillAllowlist(source, roles, skillSettings())
   }

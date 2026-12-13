@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -78,5 +78,31 @@ describe("the Library of sessions without a project (#80)", () => {
     const library = noProjectLibrary({ home, state: openAppState(db()) })
 
     await expect(library.setInclusion("knowledge", "project", "docs/a.md", { include: "always", roles: ["chat"] })).rejects.toThrow()
+  })
+
+  it("saves a global document against its hash and deletes it with its inclusion", async () => {
+    const state = openAppState(db())
+    const library = noProjectLibrary({ home, state })
+    const { hash } = await library.knowledgeDocument("global", "billing.md")
+
+    expect(await library.saveDocument("knowledge", "global", "billing.md", "# Billing\n\nWeekly.\n", hash)).toMatchObject({ ok: true })
+    expect(await readFile(join(home, ".specwright/knowledge/billing.md"), "utf8")).toBe("# Billing\n\nWeekly.\n")
+    expect(await library.saveDocument("knowledge", "global", "billing.md", "# Mine\n", hash)).toMatchObject({ ok: false })
+
+    await library.setInclusion("knowledge", "global", "billing.md", { include: "always", roles: ["chat"] })
+    await library.deleteDocument("knowledge", "global", "billing.md")
+    await expect(stat(join(home, ".specwright/knowledge/billing.md"))).rejects.toThrow()
+    expect(state.setting("library.noProjectInclusion")).not.toContain("billing.md")
+  })
+
+  it("tells a watcher when a global file changes", async () => {
+    const library = noProjectLibrary({ home, state: openAppState(db()) })
+    let changed = false
+    const stop = await library.watch(() => {
+      changed = true
+    })
+    await put(".specwright/knowledge/billing.md", "# Billing\n\nChanged by hand.\n")
+    await expect.poll(() => changed, { timeout: 3000 }).toBe(true)
+    stop()
   })
 })

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react"
-import type { BuildPrompt, KnowledgeItem, RuleItem, SkillItem, SkillScope } from "../../shared/bridge"
+import type { BuildPrompt, RuleItem, SkillItem, SkillScope } from "../../shared/bridge"
 import { Markdown } from "../artifacts/Markdown"
-import { useKnowledgeDocument, useRuleDocument, useSkillDocument } from "../data/library"
+import { useRuleDocument, useSkillDocument } from "../data/library"
 import { type MessageKey, t } from "../i18n/t"
 import { reasonOf } from "../reasonOf"
 import { colors, fonts } from "../theme/tokens"
@@ -158,16 +158,6 @@ export function RulePreview({ project, rule }: { project: string | null; rule: R
   const label = rule.group === "claude" ? t("library.rules.claude") : rule.group === "build" ? buildState(rule) : undefined
   return (
     <FilePreview path={rule.group === "build" && rule.state === "default" ? undefined : shownPath(rule.scope, rule.path)} label={label}>
-      <Body content={data?.content} error={error} />
-    </FilePreview>
-  )
-}
-
-/** A global knowledge document in the Welcome window's Preview (#80), read-only: it has no project to edit in. */
-export function KnowledgePreview({ item }: { item: KnowledgeItem }) {
-  const { data, error } = useKnowledgeDocument(null, item.scope, item.path)
-  return (
-    <FilePreview path={shownPath(item.scope, `${GLOBAL_KNOWLEDGE}/${item.path}`)} label={undefined}>
       <Body content={data?.content} error={error} />
     </FilePreview>
   )

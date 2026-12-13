@@ -344,6 +344,8 @@ void app.whenReady().then(async () => {
   // A chip is read in its project's engine, where the tracker is, when its message is sent (#60).
   // The Library of sessions without a project: global items only, their inclusion in app.db (#80).
   const welcomeLibrary = noProjectLibrary({ home: homedir(), state: appState })
+  // A global file changed by hand, by the agent or in a project window: the Welcome window's Library reads again.
+  void welcomeLibrary.watch(() => windows.send(null, eventChannel("libraryChanged"), null))
   const chat = createChat({
     agent: sdkChatAgent(),
     state: appState,

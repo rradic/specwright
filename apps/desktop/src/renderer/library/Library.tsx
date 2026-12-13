@@ -35,7 +35,7 @@ import { InclusionControl, InclusionFooter, inclusionSummary, SkillInclusionCont
 import { NewDialog } from "./NewDialog"
 import { badge, groupHeading, ItemGroup, ItemRow, note } from "./parts"
 import { RolesImport } from "./RolesImport"
-import { GLOBAL_KNOWLEDGE, KnowledgePreview, RuleGroups, RulePreview, SkillGroups, SkillPreview, shownPath } from "./RulesAndSkills"
+import { GLOBAL_KNOWLEDGE, RuleGroups, SkillGroups, SkillPreview, shownPath } from "./RulesAndSkills"
 
 type LibraryTab = "knowledge" | "rules" | "skills"
 type BuildRule = Extract<RuleItem, { group: "build" }>
@@ -75,8 +75,9 @@ export function Library() {
 }
 
 /**
- * The Welcome window's Library (#80; brief §7): only the user's global items, read-only, with
- * their inclusion for sessions without a project. No project groups, no build prompts, no "New".
+ * The Welcome window's Library (#80; brief §7): only the user's global items, with
+ * their inclusion for sessions without a project. Documents and rules are edited in place as in a
+ * project. No project groups, no build prompts, no "New".
  */
 export function WelcomeLibrary() {
   return <LibraryView project={null} />
@@ -234,13 +235,6 @@ function LibraryView({ project }: { project: string | null }) {
             <p style={note}>{t("library.preview.none")}</p>
           ) : shown.tab === "skills" ? (
             <SkillPreview key={`${shown.item.scope}:${shown.item.path}`} project={project} skill={shown.item} />
-          ) : project === null ? (
-            // The Welcome window previews its global items; it has no project to edit them in (#80).
-            shown.tab === "knowledge" ? (
-              <KnowledgePreview key={`${shown.item.scope}:${shown.item.path}`} item={shown.item} />
-            ) : (
-              <RulePreview key={`${shown.item.scope}:${shown.item.path}`} project={null} rule={shown.item} />
-            )
           ) : shown.tab === "knowledge" ? (
             <KnowledgePane
               key={`${shown.item.scope}:${shown.item.path}`}
@@ -250,7 +244,7 @@ function LibraryView({ project }: { project: string | null }) {
               onDeleted={() => setSelected(undefined)}
             />
           ) : shown.tab === "rules" ? (
-            shown.item.group === "build" ? (
+            shown.item.group === "build" && project !== null ? (
               shown.item.state === "default" ? (
                 <DefaultPrompt
                   key={`${shown.item.scope}:${shown.item.path}`}
@@ -377,19 +371,16 @@ function KnowledgePane({
   startInEdit,
   onDeleted
 }: {
-  project: string
+  project: string | null
   item: KnowledgeItem
   startInEdit: boolean
   onDeleted: () => void
 }) {
   const read = useKnowledgeDocument(project, item.scope, item.path)
-  const newSession = useNewSession()
   const [notice, setNotice] = useState<string>()
-  // A new session with the ADR as a chip and the command typed, not sent (#73).
-  const elaborate = async () =>
-    setNotice(await newSession("/grill-with-docs ", [{ chip: { kind: "adr", path: item.path }, label: item.path }]))
   return (
     <DocumentEditor
+      project={project}
       target={{ tab: "knowledge", scope: item.scope, path: item.path }}
       shownPath={item.scope === "global" ? shownPath("global", `${GLOBAL_KNOWLEDGE}/${item.path}`) : item.path}
       queryKey={knowledgeDocumentKey(project, item.scope, item.path)}
@@ -407,14 +398,22 @@ function KnowledgePane({
           )}
         </>
       }
-      actions={
-        item.kind === "adr" ? (
-          <button type="button" onClick={() => void elaborate()} style={secondaryButton()}>
-            {t("library.adr.elaborate")}
-          </button>
-        ) : null
-      }
+      actions={item.kind === "adr" ? <ElaborateButton path={item.path} onNotice={setNotice} /> : null}
     />
+  )
+}
+
+/** A new session with the ADR as a chip and the command typed, not sent (#73). Only an ADR has one, and only a project has ADRs. */
+function ElaborateButton({ path, onNotice }: { path: string; onNotice: (notice: string | undefined) => void }) {
+  const newSession = useNewSession()
+  return (
+    <button
+      type="button"
+      onClick={() => void newSession("/grill-with-docs ", [{ chip: { kind: "adr", path }, label: path }]).then(onNotice)}
+      style={secondaryButton()}
+    >
+      {t("library.adr.elaborate")}
+    </button>
   )
 }
 
@@ -425,7 +424,7 @@ function RuleEditor({
   startInEdit,
   onDeleted
 }: {
-  project: string
+  project: string | null
   rule: RuleItem
   startInEdit: boolean
   onDeleted: () => void
@@ -434,6 +433,7 @@ function RuleEditor({
   const label = rule.group === "claude" ? t("library.rules.claude") : undefined
   return (
     <DocumentEditor
+      project={project}
       target={{ tab: "rules", scope: rule.scope, path: rule.path }}
       shownPath={shownPath(rule.scope, rule.path)}
       queryKey={ruleDocumentKey(project, rule.scope, rule.path)}

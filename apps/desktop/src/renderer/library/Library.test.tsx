@@ -1037,6 +1037,8 @@ describe("the Welcome window's Library (#80)", () => {
   const renderWelcomeLibrary = () => {
     const asked: unknown[] = []
     const set: unknown[] = []
+    const saved: unknown[] = []
+    let billing = "# billing.md\n\nInvoices are monthly."
     const bridge = createFakeBridge({
       knowledge: async (project) => {
         asked.push(project)
@@ -1048,9 +1050,13 @@ describe("the Welcome window's Library (#80)", () => {
         items: [{ tab: "knowledge", scope: "global", path: "billing.md", inclusion: { include: "mentioned", roles: ["chat"] } }],
         estimate: INCLUSION.estimate
       }),
-      knowledgeDocument: async ({ project, path }) => {
+      knowledgeDocument: async ({ project }) => {
         asked.push(project)
-        return { content: `# ${path}\n\nInvoices are monthly.`, hash: "h" }
+        return { content: billing, hash: "h" }
+      },
+      saveDocument: async (payload) => {
+        saved.push(payload)
+        return { ok: true, hash: "h-next" }
       },
       setInclusion: async (change) => {
         set.push(change)
@@ -1064,7 +1070,7 @@ describe("the Welcome window's Library (#80)", () => {
         </QueryClientProvider>
       </BridgeProvider>
     )
-    return { asked, set }
+    return { asked, set, saved, bridge, changeOutside: (text: string) => (billing = text) }
   }
 
   it("shows only the global groups: no Project group, no build prompts, no project skills", async () => {
@@ -1089,7 +1095,6 @@ describe("the Welcome window's Library (#80)", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /Billing domain/ }))
     expect(await screen.findByText("Invoices are monthly.")).toBeTruthy()
-    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull()
     fireEvent.click(await screen.findByRole("radio", { name: "Always" }))
 
     await waitFor(() =>
@@ -1098,5 +1103,25 @@ describe("the Welcome window's Library (#80)", () => {
       ])
     )
     expect(asked.every((p) => p === null)).toBe(true)
+  })
+
+  it("edits a global document in place, with no project, and reads it again when it changes outside", async () => {
+    const { saved, bridge, changeOutside } = renderWelcomeLibrary()
+
+    fireEvent.click(await screen.findByRole("button", { name: /Billing domain/ }))
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }))
+    const editor = await screen.findByRole("textbox", { name: "Edit ~/.specwright/knowledge/billing.md" })
+    fireEvent.change(editor, { target: { value: "# Billing\n\nMine." } })
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    await waitFor(() =>
+      expect(saved).toEqual([
+        { project: null, tab: "knowledge", scope: "global", path: "billing.md", content: "# Billing\n\nMine.", hash: "h" }
+      ])
+    )
+    fireEvent.click(await screen.findByRole("button", { name: "Preview" }))
+
+    changeOutside("# billing.md\n\nChanged on disk.")
+    bridge.emit("libraryChanged", null)
+    expect(await screen.findByText("Changed on disk.")).toBeTruthy()
   })
 })
