@@ -1,10 +1,12 @@
 import { hasLiveRun, type LiveRun, nextLiveRuns, type OutputBlock, type RunEvent, type RunsInput } from "@specwright/core"
 import {
   type Chip,
+  type EditableTab,
   ENGINE_EXITED,
   type Inclusion,
   type InclusionTab,
   type LibraryScope,
+  type NewKind,
   type OverviewUpdate,
   type Proposal,
   type RuleScope,
@@ -19,6 +21,7 @@ export interface EngineProcess {
     subscribeOverview(onUpdate: (update: OverviewUpdate) => void): () => void
     subscribe(onEvent: (event: RunEvent) => void): () => void
     subscribeOutput(onOutput: (block: OutputBlock) => void): () => void
+    subscribeLibrary(onChange: () => void): () => void
   }
   /** Closes the connection and ends the process. */
   stop(): void
@@ -49,6 +52,8 @@ export interface ProjectEnginesOptions {
   readonly onRunEvent?: (project: string, event: RunEvent, run: LiveRun | undefined) => void
   /** A project's engine emitted a worker output block: main sends it to the project's window (#52). */
   readonly onOutput?: (project: string, block: OutputBlock) => void
+  /** A file under a project's Library folders changed outside the app: main tells its window (#73). */
+  readonly onLibraryChange?: (project: string) => void
 }
 
 /** The tag the engine's GitHub client fails a 401 with. */
@@ -129,6 +134,11 @@ export function createProjectEngines(
         engine.setInclusion(tab, scope, path, inclusion)
       ),
       includedItems: watch(() => engine.includedItems()),
+      saveDocument: watch((tab: EditableTab, scope: RuleScope, path: string, content: string, hash: string) =>
+        engine.saveDocument(tab, scope, path, content, hash)
+      ),
+      createDocument: watch((scope: LibraryScope, kind: NewKind, name: string) => engine.createDocument(scope, kind, name)),
+      deleteDocument: watch((tab: EditableTab, scope: RuleScope, path: string) => engine.deleteDocument(tab, scope, path)),
       saveItem: watch((number: number, body: string, hash: string) => engine.saveItem(number, body, hash)),
       markReady: watch((ticket: number) => engine.markReady(ticket)),
       trackerTool: watch((name: string, input: unknown) => engine.trackerTool(name, input)),
@@ -162,6 +172,9 @@ export function createProjectEngines(
       })
       started.engine.subscribeOutput((block) => {
         if (running.get(path) === started) options.onOutput?.(path, block)
+      })
+      started.engine.subscribeLibrary(() => {
+        if (running.get(path) === started) options.onLibraryChange?.(path)
       })
       running.set(path, started)
     },
@@ -230,6 +243,9 @@ function exitedEngine(code: number): EngineProcess["engine"] {
     inclusion: fail,
     setInclusion: fail,
     includedItems: fail,
+    saveDocument: fail,
+    createDocument: fail,
+    deleteDocument: fail,
     saveItem: fail,
     markReady: fail,
     trackerTool: fail,
@@ -243,6 +259,7 @@ function exitedEngine(code: number): EngineProcess["engine"] {
     discardTakeOver: fail,
     subscribeOverview: () => () => {},
     subscribe: () => () => {},
-    subscribeOutput: () => () => {}
+    subscribeOutput: () => () => {},
+    subscribeLibrary: () => () => {}
   }
 }

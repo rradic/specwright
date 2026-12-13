@@ -11,6 +11,7 @@ import { dirname, isAbsolute, join, relative, sep } from "node:path"
 import { parse } from "yaml"
 import { DEFAULT_PROMPTS, overridePath } from "../prompts/render.js"
 import { Invalid } from "../tracker.js"
+import { contentHash } from "./hash.js"
 import { type AgentLayout, CLAUDE_CODE_LAYOUT } from "./layout.js"
 import { type LibraryScope, markdownUnder, titleOf } from "./library.js"
 
@@ -172,11 +173,12 @@ export async function listRules(source: AgentFilesSource): Promise<RuleItem[]> {
 }
 
 /** A listed rule's text; `Invalid` for anything not listed, so no other file is read. */
-export async function readRule(source: AgentFilesSource, scope: RuleScope, path: string): Promise<{ content: string }> {
+export async function readRule(source: AgentFilesSource, scope: RuleScope, path: string): Promise<{ content: string; hash: string }> {
   const listed = (await listRules(source)).some((r) => r.scope === scope && r.path === path)
   if (!listed) throw new Invalid(`${path} is not a rule in the Library.`)
   const base = scope === "project" ? source.root : scope === "global" ? source.home : DEFAULT_PROMPTS
-  return { content: await readFile(join(base, path), "utf8") }
+  const content = await readFile(join(base, path), "utf8")
+  return { content, hash: contentHash(content) }
 }
 
 /** A file's frontmatter, or none when it has none or it doesn't parse. */

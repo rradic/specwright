@@ -166,7 +166,7 @@ describe("readKnowledge", () => {
       terms: []
     })
     const global = await readKnowledge(source, "global", "billing.md")
-    expect(global).toEqual({ content: "# Billing\n" })
+    expect(global).toMatchObject({ content: "# Billing\n" })
   })
 
   it("says why Cited by is unknown when the tracker can't be read", async () => {

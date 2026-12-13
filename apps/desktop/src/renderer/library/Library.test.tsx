@@ -1,11 +1,20 @@
 import { QueryClient } from "@tanstack/react-query"
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
-import { describe, expect, it } from "vitest"
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { describe, expect, it, vi } from "vitest"
 import type { InclusionView, KnowledgeDocument, KnowledgeList, RuleItem, SkillItem } from "../../shared/bridge"
 import { BridgeProvider } from "../bridge/BridgeProvider"
 import { createFakeBridge, type FakeBridgeImpl } from "../bridge/fakeBridge"
+import { Chat } from "../chat/Chat"
 import { ProjectData } from "../data/ProjectData"
+import { useUiStore } from "../ui/store"
 import { Library } from "./Library"
+
+// Monaco needs a real browser; a textarea stands in for it with the same props.
+vi.mock("../artifacts/Editor", () => ({
+  CodeEditor: (p: { value: string; readOnly: boolean; label: string; onChange?: (v: string) => void }) => (
+    <textarea aria-label={p.label} value={p.value} readOnly={p.readOnly} onChange={(e) => p.onChange?.(e.target.value)} />
+  )
+}))
 
 const PROJECT = "/repos/app"
 
@@ -30,6 +39,7 @@ const KNOWLEDGE: KnowledgeList = {
 const DOCUMENTS: Record<string, KnowledgeDocument> = {
   "docs/adr/0008-knowledge-by-injection.md": {
     content: "# Knowledge by injection\n\nEach **ticket** gets its knowledge.",
+    hash: "h-0008",
     adr: {
       status: "Accepted",
       citedBy: {
@@ -44,9 +54,10 @@ const DOCUMENTS: Record<string, KnowledgeDocument> = {
   },
   "docs/adr/0002-one-spec-per-lane.md": {
     content: "# One spec per lane\n\nA lane carries one spec.",
+    hash: "h-0002",
     adr: { citedBy: { ok: true, items: [] }, terms: [] }
   },
-  "docs/brief.md": { content: "# The brief\n\nWhat Specwright is." }
+  "docs/brief.md": { content: "# The brief\n\nWhat Specwright is.", hash: "h-brief" }
 }
 
 const RULES: RuleItem[] = [
@@ -98,7 +109,7 @@ function renderLibrary(overrides: FakeBridgeImpl = {}) {
     skills: async () => SKILLS,
     ruleDocument: async ({ scope, path }) => {
       asked.push(`rule ${scope}:${path}`)
-      return { content: `# ${path}\n\nThe rule's text.` }
+      return { content: `# ${path}\n\nThe rule's text.`, hash: `h-${path}` }
     },
     skillDocument: async ({ scope, path }) => {
       asked.push(`skill ${scope}:${path}`)
@@ -120,7 +131,7 @@ function renderLibrary(overrides: FakeBridgeImpl = {}) {
       </ProjectData>
     </BridgeProvider>
   )
-  return { asked }
+  return { asked, bridge, client }
 }
 
 const titles = (group: HTMLElement) =>
@@ -203,6 +214,7 @@ describe("Library", () => {
     renderLibrary({
       knowledgeDocument: async () => ({
         content: "# ADR",
+        hash: "h",
         adr: { citedBy: { ok: false, reason: "GitHub is down" }, terms: [] }
       })
     })
@@ -520,5 +532,228 @@ describe("Library: Inclusion (#75)", () => {
 
     const footer = await screen.findByRole("region", { name: "Inclusion estimate" })
     expect(within(footer).queryByRole("status")).toBeNull()
+  })
+})
+
+describe("Library: editing in place (#73)", () => {
+  const openBrief = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: /The brief/ }))
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }))
+    return screen.findByRole("textbox", { name: "Edit docs/brief.md" })
+  }
+
+  it("Edit opens the document in the editor; Save writes it against the hash read, then has nothing to save", async () => {
+    const saved: unknown[] = []
+    renderLibrary({
+      saveDocument: async (payload) => {
+        saved.push(payload)
+        return { ok: true, hash: "h-next" }
+      }
+    })
+
+    const editor = await openBrief()
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull()
+    fireEvent.change(editor, { target: { value: "# The brief\n\nMine." } })
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+
+    await waitFor(() =>
+      expect(saved).toEqual([
+        { project: PROJECT, tab: "knowledge", scope: "project", path: "docs/brief.md", content: "# The brief\n\nMine.", hash: "h-brief" }
+      ])
+    )
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).toBeNull())
+    expect((screen.getByRole("textbox", { name: "Edit docs/brief.md" }) as HTMLTextAreaElement).value).toBe("# The brief\n\nMine.")
+  })
+
+  it("a refused Save shows theirs against mine; Overwrite saves against their hash", async () => {
+    const hashes: string[] = []
+    renderLibrary({
+      saveDocument: async ({ hash }) => {
+        hashes.push(hash)
+        return hash === "h-brief" ? { ok: false, theirs: "# The brief\n\nTheirs.", hash: "h-theirs" } : { ok: true, hash: "h-mine" }
+      }
+    })
+
+    fireEvent.change(await openBrief(), { target: { value: "# The brief\n\nMine." } })
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+
+    const conflict = await screen.findByRole("region", { name: "docs/brief.md changed since you opened it" })
+    const diff = within(conflict).getByRole("list", { name: "Theirs against yours" })
+    expect(within(diff).getByText("Theirs.")).toBeTruthy()
+    expect(within(diff).getByText("Mine.")).toBeTruthy()
+    fireEvent.click(within(conflict).getByRole("button", { name: "Overwrite" }))
+
+    await waitFor(() => expect(hashes).toEqual(["h-brief", "h-theirs"]))
+    await waitFor(() => expect(screen.queryByRole("region", { name: /changed since you opened it/ })).toBeNull())
+  })
+
+  it("Load theirs replaces my text with theirs and writes nothing", async () => {
+    let saves = 0
+    renderLibrary({
+      saveDocument: async () => {
+        saves++
+        return { ok: false, theirs: "# The brief\n\nTheirs.", hash: "h-theirs" }
+      }
+    })
+
+    fireEvent.change(await openBrief(), { target: { value: "# The brief\n\nMine." } })
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    const conflict = await screen.findByRole("region", { name: "docs/brief.md changed since you opened it" })
+    fireEvent.click(within(conflict).getByRole("button", { name: "Load theirs" }))
+
+    await waitFor(() =>
+      expect((screen.getByRole("textbox", { name: "Edit docs/brief.md" }) as HTMLTextAreaElement).value).toBe("# The brief\n\nTheirs.")
+    )
+    expect(screen.queryByRole("region", { name: /changed since you opened it/ })).toBeNull()
+    expect(saves).toBe(1)
+  })
+
+  it("New asks scope, kind and name, creates it and opens it in Edit on its tab", async () => {
+    const created: unknown[] = []
+    renderLibrary({
+      createDocument: async (payload) => {
+        created.push(payload)
+        return { tab: "rules", scope: "global", path: ".specwright/agent-rules/solid.md" }
+      },
+      ruleDocument: async ({ path }) => ({ content: "# SOLID\n", hash: `h-${path}` })
+    })
+
+    fireEvent.click(await screen.findByRole("button", { name: "New" }))
+    const dialog = screen.getByRole("alertdialog", { name: "New document or rule" })
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Global" }))
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Rule" }))
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "SOLID" } })
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }))
+
+    await waitFor(() => expect(created).toEqual([{ project: PROJECT, scope: "global", kind: "rule", name: "SOLID" }]))
+    expect(await screen.findByRole("tab", { name: /^Rules/ })).toHaveProperty("ariaSelected", "true")
+    const editor = (await screen.findByRole("textbox", { name: "Edit ~/.specwright/agent-rules/solid.md" })) as HTMLTextAreaElement
+    expect(editor.value).toBe("# SOLID\n")
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+  })
+
+  it("New says why it couldn't create, and keeps the dialog", async () => {
+    renderLibrary({
+      createDocument: async () => {
+        throw new Error("docs/brief.md already exists.")
+      }
+    })
+
+    fireEvent.click(await screen.findByRole("button", { name: "New" }))
+    const dialog = screen.getByRole("alertdialog", { name: "New document or rule" })
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "brief" } })
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }))
+
+    expect(await within(dialog).findByText("Not created: docs/brief.md already exists.")).toBeTruthy()
+  })
+
+  it("Delete asks first; Cancel keeps the file, Delete removes a Claude-loaded rule", async () => {
+    const deleted: unknown[] = []
+    renderLibrary({
+      deleteDocument: async (payload) => {
+        deleted.push(payload)
+        return undefined
+      }
+    })
+    fireEvent.click(await screen.findByRole("tab", { name: /^Rules/ }))
+    fireEvent.click(await screen.findByRole("button", { name: /^Specwright/ }))
+
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }))
+    const dialog = screen.getByRole("alertdialog", { name: "Delete CLAUDE.md?" })
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }))
+    expect(deleted).toEqual([])
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }))
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "Delete CLAUDE.md?" })).getByRole("button", { name: "Delete" }))
+
+    await waitFor(() => expect(deleted).toEqual([{ project: PROJECT, tab: "rules", scope: "project", path: "CLAUDE.md" }]))
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+    expect(screen.getByText("Select an item to preview it.")).toBeTruthy()
+  })
+
+  it("a change outside the app refreshes the list and Preview at once", async () => {
+    let brief = "# The brief\n\nWhat Specwright is."
+    let items = KNOWLEDGE.items
+    const { bridge } = renderLibrary({
+      knowledge: async () => ({ ...KNOWLEDGE, items }),
+      knowledgeDocument: async () => ({ content: brief, hash: brief })
+    })
+    fireEvent.click(await screen.findByRole("button", { name: /The brief/ }))
+    expect(await screen.findByText("What Specwright is.")).toBeTruthy()
+
+    brief = "# The brief\n\nEdited by hand."
+    items = [...items, { scope: "project", kind: "doc", path: "docs/new.md", title: "Pulled in" }]
+    bridge.emit("libraryChanged", null)
+
+    expect(await screen.findByText("Edited by hand.")).toBeTruthy()
+    expect(await screen.findByRole("button", { name: /Pulled in/ })).toBeTruthy()
+  })
+
+  it("an editor with unsaved text shows “Changed outside” and keeps the text", async () => {
+    let brief = "# The brief\n\nWhat Specwright is."
+    const { bridge } = renderLibrary({ knowledgeDocument: async () => ({ content: brief, hash: brief }) })
+
+    fireEvent.change(await openBrief(), { target: { value: "# The brief\n\nMine, unsaved." } })
+    brief = "# The brief\n\nTheirs."
+    bridge.emit("libraryChanged", null)
+
+    expect(await screen.findByRole("status")).toHaveProperty("textContent", expect.stringMatching(/^Changed outside/))
+    expect((screen.getByRole("textbox", { name: "Edit docs/brief.md" }) as HTMLTextAreaElement).value).toBe("# The brief\n\nMine, unsaved.")
+  })
+
+  it("offers no Edit or Delete on a skill or an engine default prompt", async () => {
+    renderLibrary()
+    fireEvent.click(await screen.findByRole("tab", { name: /^Skills/ }))
+    fireEvent.click(await screen.findByRole("button", { name: /grill-with-docs/ }))
+    expect(await screen.findByText("The skill's text.")).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "New" })).toBeNull()
+
+    fireEvent.click(screen.getByRole("tab", { name: /^Rules/ }))
+    fireEvent.click(await screen.findByRole("button", { name: /^Implementer/ }))
+    expect(await screen.findByText("The rule's text.")).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull()
+  })
+
+  it("“Elaborate with /grill-with-docs” on an ADR opens a new session with the ADR as a chip and the command typed, not sent", async () => {
+    const sent: unknown[] = []
+    const session = { id: "s-adr", project: PROJECT, title: "", permissionMode: "default", created: "t", updated: "t" } as const
+    const { bridge, client } = renderLibrary({
+      chatCreate: async () => session,
+      chatSession: async () => ({ session, status: { working: false, queued: [] }, events: [] }),
+      chatSessions: async () => [],
+      chatSend: async (p) => {
+        sent.push(p)
+        return undefined
+      }
+    })
+    fireEvent.click(await screen.findByRole("button", { name: /Knowledge by injection/ }))
+
+    fireEvent.click(await screen.findByRole("button", { name: "Elaborate with /grill-with-docs" }))
+
+    await waitFor(() => expect(useUiStore.getState().activeTab).toEqual({ kind: "session", ref: "s-adr" }))
+    // The window then shows the new session: its composer holds the chip and the typed command.
+    cleanup()
+    render(
+      <BridgeProvider bridge={bridge}>
+        <ProjectData project={PROJECT} client={client}>
+          <Chat />
+        </ProjectData>
+      </BridgeProvider>
+    )
+    const chips = await screen.findByRole("list", { name: "Attached" })
+    expect(within(chips).getByText("docs/adr/0008-knowledge-by-injection.md")).toBeTruthy()
+    const box = (await screen.findByRole("textbox", { name: "Message" })) as HTMLTextAreaElement
+    await waitFor(() => expect(box.value).toBe("/grill-with-docs "))
+    expect(sent).toEqual([])
+  })
+
+  it("offers Elaborate only on an ADR", async () => {
+    renderLibrary()
+    fireEvent.click(await screen.findByRole("button", { name: /The brief/ }))
+    expect(await screen.findByText("What Specwright is.")).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "Elaborate with /grill-with-docs" })).toBeNull()
   })
 })

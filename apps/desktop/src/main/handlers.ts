@@ -11,6 +11,8 @@ import {
   type CredentialKind,
   type CredentialSummary,
   type DeviceCodeResult,
+  type DocumentRef,
+  type EditableTab,
   type GitHubClientId,
   type ImageBuilt,
   type IncludedItem,
@@ -22,6 +24,7 @@ import {
   type KnowledgeList,
   type LibraryScope,
   type LiveRun,
+  type NewKind,
   type OnboardingAnswers,
   type OnboardingView,
   type PermissionMode,
@@ -95,13 +98,16 @@ export interface ProjectEngine {
   knowledge(): Promise<KnowledgeList>
   knowledgeDocument(scope: LibraryScope, path: string): Promise<KnowledgeDocument>
   rules(): Promise<readonly RuleItem[]>
-  ruleDocument(scope: RuleScope, path: string): Promise<{ readonly content: string }>
+  ruleDocument(scope: RuleScope, path: string): Promise<{ readonly content: string; readonly hash: string }>
   skills(): Promise<readonly SkillItem[]>
   skillDocument(scope: SkillScope, path: string): Promise<{ readonly content: string }>
   inclusion(): Promise<InclusionView>
   setInclusion(tab: InclusionTab, scope: LibraryScope, path: string, inclusion: Inclusion): Promise<void>
   /** Every document and agent rule with its inclusion and content (the engine's `includedItems`), for chat sessions (#77). */
   includedItems(): Promise<readonly IncludedItem[]>
+  saveDocument(tab: EditableTab, scope: RuleScope, path: string, content: string, hash: string): Promise<SaveItemResult>
+  createDocument(scope: LibraryScope, kind: NewKind, name: string): Promise<DocumentRef>
+  deleteDocument(tab: EditableTab, scope: RuleScope, path: string): Promise<void>
   projectFile(path: string): Promise<ProjectFile>
   saveItem(number: number, body: string, hash: string): Promise<SaveItemResult>
   markReady(ticket: number): Promise<void>
@@ -515,6 +521,12 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     inclusion: (project) => deps.engines.get(project).inclusion(),
     async setInclusion({ project, tab, scope, path, inclusion }) {
       await deps.engines.get(project).setInclusion(tab, scope, path, inclusion)
+      return undefined
+    },
+    saveDocument: ({ project, tab, scope, path, content, hash }) => deps.engines.get(project).saveDocument(tab, scope, path, content, hash),
+    createDocument: ({ project, scope, kind, name }) => deps.engines.get(project).createDocument(scope, kind, name),
+    async deleteDocument({ project, tab, scope, path }) {
+      await deps.engines.get(project).deleteDocument(tab, scope, path)
       return undefined
     },
     item: ({ project, number }) => deps.engines.get(project).item(number),

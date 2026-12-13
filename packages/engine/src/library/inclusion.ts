@@ -58,7 +58,7 @@ const globalName = (file: string, home: string) =>
     .split(/[\\/]/)
     .join("/")
 
-async function listed(source: KnowledgeSource): Promise<Listed[]> {
+export async function listed(source: KnowledgeSource): Promise<Listed[]> {
   const { root, home } = source
   const [knowledge, rules] = await Promise.all([listKnowledge(source), listRules({ root, home })])
   const docs = knowledge.items.map((i): Listed => {

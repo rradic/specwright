@@ -61,6 +61,16 @@ import { type Proposal, type PublishResult, publishProposal, runTrackerTool, typ
 import { NO_GATES, type ProjectConfig } from "../config.js"
 import { githubPulls, type PullRequests } from "../github/pulls.js"
 import {
+  createDocument,
+  type DocumentRef,
+  deleteDocument,
+  type EditableTab,
+  type NewKind,
+  type SaveDocumentResult,
+  saveDocument,
+  watchLibrary
+} from "../library/edit.js"
+import {
   type IncludedItem,
   type InclusionTab,
   type InclusionView,
@@ -220,12 +230,20 @@ export interface Engine {
   knowledgeDocument(scope: LibraryScope, path: string): Promise<KnowledgeDocument>
   /** The Library's rules (#72): what Claude Code always loads, the agent rules and the build prompts. */
   rules(): Promise<RuleItem[]>
-  /** A listed rule's text, the engine's default for a default build prompt (#72); `Invalid` for anything not listed. */
-  ruleDocument(scope: RuleScope, path: string): Promise<{ content: string }>
+  /** A listed rule's text and its hash (#73), the engine's default for a default build prompt (#72); `Invalid` for anything not listed. */
+  ruleDocument(scope: RuleScope, path: string): Promise<{ content: string; hash: string }>
   /** The Library's skills and commands (#72): the project's, the user's and the plugins'. */
   skills(): Promise<SkillItem[]>
   /** A listed skill's text (#72); `Invalid` for anything not listed. */
   skillDocument(scope: SkillScope, path: string): Promise<{ content: string }>
+  /** Saves a listed doc or rule to the working tree (#73), refused as a value when it changed since `hash`; never a skill or an engine default. */
+  saveDocument(tab: EditableTab, scope: RuleScope, path: string, content: string, hash: string): Promise<SaveDocumentResult>
+  /** "New" (#73): a doc or an agent rule, project or global, named `name`; answers where it is listed. */
+  createDocument(scope: LibraryScope, kind: NewKind, name: string): Promise<DocumentRef>
+  /** Deletes a listed doc or rule (#73), a Claude-loaded one too, and its inclusion; never a skill or a build prompt. */
+  deleteDocument(tab: EditableTab, scope: RuleScope, path: string): Promise<void>
+  /** Watches the Library's folders while anyone is subscribed (#73): each change outside the app reaches subscribers. */
+  subscribeLibrary(onChange: () => void): () => void
   /** Every knowledge document's and agent rule's inclusion and each role's Always tokens (#75), from the working tree. */
   inclusion(): Promise<InclusionView>
   /** Sets a listed document's or agent rule's inclusion (#75): `project.yaml` for the project's, `local.yaml` for a global one. */
@@ -303,6 +321,8 @@ export function createEngine(options: EngineOptions): Engine {
   const overviewListeners = new Set<(update: OverviewUpdate) => void>()
   /** The tracker's subscription while anyone listens for overviews. */
   let watching: Promise<() => void> | undefined
+  const libraryListeners = new Set<() => void>()
+  let libraryWatch: Promise<() => void> | undefined
   /** Reads run one after another, so an older read never lands after a newer one. */
   let overviewReads: Promise<void> = Promise.resolve()
 
@@ -1338,6 +1358,32 @@ export function createEngine(options: EngineOptions): Engine {
     ruleDocument: (scope, path) => readRule({ root, home }, scope, path),
     skills: () => listSkills({ root, home }),
     skillDocument: (scope, path) => readSkill({ root, home }, scope, path),
+    saveDocument: (tab, scope, path, content, hash) => saveDocument({ root, home, paths: config.paths }, tab, scope, path, content, hash),
+    createDocument: (scope, kind, name) => createDocument({ root, home, paths: config.paths }, scope, kind, name),
+    deleteDocument: (tab, scope, path) => deleteDocument({ root, home, paths: config.paths }, tab, scope, path),
+    subscribeLibrary(onChange) {
+      libraryListeners.add(onChange)
+      if (!libraryWatch) {
+        const started = watchLibrary({ root, home, paths: config.paths }, () => {
+          for (const l of libraryListeners) l()
+        })
+        libraryWatch = started
+        // A folder that can't be watched leaves the Library without live refresh; reads still work.
+        started.catch(() => {
+          if (libraryWatch === started) libraryWatch = undefined
+        })
+      }
+      return () => {
+        libraryListeners.delete(onChange)
+        if (libraryListeners.size > 0 || !libraryWatch) return
+        const stopping = libraryWatch
+        libraryWatch = undefined
+        stopping.then(
+          (stop) => stop(),
+          () => {}
+        )
+      }
+    },
     inclusion: () => listInclusion({ root, home, paths: config.paths }),
     setInclusion: (tab, scope, path, inclusion) => setInclusion({ root, home, paths: config.paths }, tab, scope, path, inclusion),
     includedItems: () => includedItems({ root, home, paths: config.paths }),

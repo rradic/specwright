@@ -1,4 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useEffect } from "react"
 import type { Inclusion, InclusionTab, InclusionView, LibraryScope, RuleScope, SkillScope } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 import { problemsKey } from "./problems"
@@ -9,11 +10,15 @@ export function useKnowledge(project: string) {
   return useQuery({ queryKey: ["knowledge", project], queryFn: () => bridge.knowledge(project) })
 }
 
+export const knowledgeDocumentKey = (project: string, scope: LibraryScope, path: string) =>
+  ["knowledgeDocument", project, scope, path] as const
+export const ruleDocumentKey = (project: string, scope: RuleScope, path: string) => ["ruleDocument", project, scope, path] as const
+
 /** A knowledge document with an ADR's status, Cited by and glossary terms (#71). */
 export function useKnowledgeDocument(project: string, scope: LibraryScope, path: string) {
   const bridge = useBridge()
   return useQuery({
-    queryKey: ["knowledgeDocument", project, scope, path],
+    queryKey: knowledgeDocumentKey(project, scope, path),
     queryFn: () => bridge.knowledgeDocument({ project, scope, path })
   })
 }
@@ -27,7 +32,7 @@ export function useRules(project: string) {
 /** A rule's text for Preview (#72). */
 export function useRuleDocument(project: string, scope: RuleScope, path: string) {
   const bridge = useBridge()
-  return useQuery({ queryKey: ["ruleDocument", project, scope, path], queryFn: () => bridge.ruleDocument({ project, scope, path }) })
+  return useQuery({ queryKey: ruleDocumentKey(project, scope, path), queryFn: () => bridge.ruleDocument({ project, scope, path }) })
 }
 
 /** The Library's skills and commands by scope (#72). */
@@ -88,4 +93,20 @@ export function useSetInclusion(project: string) {
       void client.invalidateQueries({ queryKey: problemsKey(project) })
     }
   })
+}
+
+/** The Library's reads a file written, created or deleted can change. */
+const LIBRARY_QUERIES = new Set(["knowledge", "knowledgeDocument", "rules", "ruleDocument", "skills", "skillDocument", "inclusion"])
+
+/** Reads the project's Library again: its lists, the documents open and the inclusion estimate. */
+export const invalidateLibrary = (client: QueryClient, project: string) =>
+  client.invalidateQueries({
+    predicate: (q) => typeof q.queryKey[0] === "string" && LIBRARY_QUERIES.has(q.queryKey[0]) && q.queryKey[1] === project
+  })
+
+/** While mounted, a file changed outside the app under the Library's folders (#73) reads the Library again at once. */
+export function useLibraryChanges(project: string) {
+  const bridge = useBridge()
+  const client = useQueryClient()
+  useEffect(() => bridge.on("libraryChanged", () => void invalidateLibrary(client, project)), [bridge, client, project])
 }

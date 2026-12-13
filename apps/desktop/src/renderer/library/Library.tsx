@@ -9,15 +9,29 @@ import type {
   RuleItem,
   SkillItem
 } from "../../shared/bridge"
-import { Markdown } from "../artifacts/Markdown"
-import { useInclusion, useKnowledge, useKnowledgeDocument, useRules, useSetInclusion, useSkills } from "../data/library"
+import { useNewSession } from "../chat/newSession"
+import {
+  knowledgeDocumentKey,
+  ruleDocumentKey,
+  useInclusion,
+  useKnowledge,
+  useKnowledgeDocument,
+  useLibraryChanges,
+  useRuleDocument,
+  useRules,
+  useSetInclusion,
+  useSkills
+} from "../data/library"
 import { useProject } from "../data/ProjectData"
 import { type MessageKey, t } from "../i18n/t"
 import { reasonOf } from "../reasonOf"
+import { secondaryButton } from "../settings/buttons"
 import { colors, fonts, radius, target } from "../theme/tokens"
+import { DocumentEditor } from "./DocumentEditor"
 import { InclusionControl, InclusionFooter, inclusionSummary } from "./inclusion"
+import { NewDialog } from "./NewDialog"
 import { badge, groupHeading, ItemGroup, ItemRow, note } from "./parts"
-import { RuleGroups, RulePreview, SkillGroups, SkillPreview } from "./RulesAndSkills"
+import { buildState, RuleGroups, RulePreview, SkillGroups, SkillPreview, shownPath } from "./RulesAndSkills"
 
 type LibraryTab = "knowledge" | "rules" | "skills"
 
@@ -29,17 +43,21 @@ const tabLabel: Record<LibraryTab, MessageKey> = {
 
 const scopeLabel: Record<LibraryScope, MessageKey> = { project: "library.scope.project", global: "library.scope.global" }
 
-/** What Preview shows: one item of one tab. */
-type Selected =
+/** What Preview shows: one item of one tab; `edit` opens it in Edit (an item "New" just created). */
+type Selected = (
   | { readonly tab: "knowledge"; readonly item: KnowledgeItem }
   | { readonly tab: "rules"; readonly item: RuleItem }
   | { readonly tab: "skills"; readonly item: SkillItem }
+) & { readonly edit?: boolean }
 
 /**
  * The Library screen (spec #70, tickets #71 and #72): tabs Knowledge, Rules and Skills with their
  * counts, a filter, each tab's groups, and the selected item in Preview (an ADR with its status,
  * Cited by and glossary terms). Each document and agent rule has an Inclusion (#75): its summary
  * in the list, its control beside Preview, and the footer's counts and per-role token estimate.
+ * Documents and rules are edited in place, created with "New" and deleted after a confirmation
+ * (#73); skills and the engine's default prompts only previewed. A change outside the app reads
+ * the Library again at once.
  */
 export function Library() {
   const project = useProject()
@@ -49,6 +67,8 @@ export function Library() {
   const [tab, setTab] = useState<LibraryTab>("knowledge")
   const [query, setQuery] = useState("")
   const [selected, setSelected] = useState<Selected>()
+  const [creating, setCreating] = useState(false)
+  useLibraryChanges(project)
   const inclusion = useInclusion(project)
   const save = useSetInclusion(project)
   const inclusionOf = (tab: InclusionTab, scope: LibraryScope, path: string): Inclusion | undefined =>
@@ -95,6 +115,11 @@ export function Library() {
               </button>
             ))}
           </div>
+          {tab === "skills" ? null : (
+            <button type="button" onClick={() => setCreating(true)} style={{ ...secondaryButton(), alignSelf: "flex-start" }}>
+              {t("library.new")}
+            </button>
+          )}
           <input
             type="search"
             aria-label={t("library.filter")}
@@ -154,15 +179,46 @@ export function Library() {
           {shown === undefined ? (
             <p style={note}>{t("library.preview.none")}</p>
           ) : shown.tab === "knowledge" ? (
-            <Preview key={`${shown.item.scope}:${shown.item.path}`} project={project} item={shown.item} />
+            <KnowledgePane
+              key={`${shown.item.scope}:${shown.item.path}`}
+              project={project}
+              item={shown.item}
+              startInEdit={shown.edit === true}
+              onDeleted={() => setSelected(undefined)}
+            />
           ) : shown.tab === "rules" ? (
-            <RulePreview key={`${shown.item.scope}:${shown.item.path}`} project={project} rule={shown.item} />
+            shown.item.group === "build" && shown.item.state === "default" ? (
+              <RulePreview key={`${shown.item.scope}:${shown.item.path}`} project={project} rule={shown.item} />
+            ) : (
+              <RuleEditor
+                key={`${shown.item.scope}:${shown.item.path}`}
+                project={project}
+                rule={shown.item}
+                startInEdit={shown.edit === true}
+                onDeleted={() => setSelected(undefined)}
+              />
+            )
           ) : (
             <SkillPreview key={`${shown.item.scope}:${shown.item.path}`} project={project} skill={shown.item} />
           )}
         </main>
       </div>
       {inclusion.data === undefined ? null : <InclusionFooter view={inclusion.data} />}
+      {creating ? (
+        <NewDialog
+          kind={tab === "rules" ? "rule" : "doc"}
+          onCancel={() => setCreating(false)}
+          onCreated={(created, name) => {
+            setCreating(false)
+            setTab(created.tab)
+            setSelected(
+              created.tab === "knowledge"
+                ? { tab: "knowledge", item: { scope: created.scope, kind: "doc", path: created.path, title: name }, edit: true }
+                : { tab: "rules", item: { group: "agent", scope: created.scope, path: created.path, title: name }, edit: true }
+            )
+          }}
+        />
+      ) : null}
     </div>
   )
 }
@@ -235,30 +291,82 @@ function KnowledgeGroups({
   })
 }
 
-function Preview({ project, item }: { project: string; item: KnowledgeItem }) {
-  const { data, error } = useKnowledgeDocument(project, item.scope, item.path)
-  let body: ReactNode
-  if (error) {
-    body = (
-      <p role="alert" style={note}>
-        {reasonOf(error)}
-      </p>
-    )
-  } else if (data === undefined) {
-    body = <p style={note}>{t("library.loading")}</p>
-  } else {
-    body = (
-      <>
-        {data.adr ? <AdrMetadata adr={data.adr} /> : null}
-        <Markdown text={data.content} />
-      </>
-    )
-  }
+/** A knowledge document, editable in place; an ADR with its metadata and "Elaborate with /grill-with-docs". */
+function KnowledgePane({
+  project,
+  item,
+  startInEdit,
+  onDeleted
+}: {
+  project: string
+  item: KnowledgeItem
+  startInEdit: boolean
+  onDeleted: () => void
+}) {
+  const read = useKnowledgeDocument(project, item.scope, item.path)
+  const newSession = useNewSession()
+  const [notice, setNotice] = useState<string>()
+  // A new session with the ADR as a chip and the command typed, not sent (#73).
+  const elaborate = async () =>
+    setNotice(await newSession("/grill-with-docs ", [{ chip: { kind: "adr", path: item.path }, label: item.path }]))
   return (
-    <section aria-label={t("library.preview")} style={{ display: "flex", flexDirection: "column", gap: 16, maxWidth: 880 }}>
-      <p style={{ margin: 0, fontSize: 12, color: colors.textSubtle, fontFamily: fonts.mono }}>{item.path}</p>
-      {body}
-    </section>
+    <DocumentEditor
+      target={{ tab: "knowledge", scope: item.scope, path: item.path }}
+      shownPath={item.scope === "global" ? shownPath("global", `${GLOBAL_KNOWLEDGE}/${item.path}`) : item.path}
+      queryKey={knowledgeDocumentKey(project, item.scope, item.path)}
+      read={read}
+      startInEdit={startInEdit}
+      deletable
+      onDeleted={onDeleted}
+      header={
+        <>
+          {read.data?.adr ? <AdrMetadata adr={read.data.adr} /> : null}
+          {notice === undefined ? null : (
+            <p role="alert" style={note}>
+              {notice}
+            </p>
+          )}
+        </>
+      }
+      actions={
+        item.kind === "adr" ? (
+          <button type="button" onClick={() => void elaborate()} style={secondaryButton()}>
+            {t("library.adr.elaborate")}
+          </button>
+        ) : null
+      }
+    />
+  )
+}
+
+/** The global knowledge folder under the home folder, as the engine's `GLOBAL_KNOWLEDGE`. */
+const GLOBAL_KNOWLEDGE = ".specwright/knowledge"
+
+/** A Claude-loaded rule, an agent rule or a customized build prompt, editable in place; a build prompt is reverted, not deleted. */
+function RuleEditor({
+  project,
+  rule,
+  startInEdit,
+  onDeleted
+}: {
+  project: string
+  rule: RuleItem
+  startInEdit: boolean
+  onDeleted: () => void
+}) {
+  const read = useRuleDocument(project, rule.scope, rule.path)
+  const label = rule.group === "claude" ? t("library.rules.claude") : rule.group === "build" ? buildState(rule) : undefined
+  return (
+    <DocumentEditor
+      target={{ tab: "rules", scope: rule.scope, path: rule.path }}
+      shownPath={shownPath(rule.scope, rule.path)}
+      queryKey={ruleDocumentKey(project, rule.scope, rule.path)}
+      read={read}
+      startInEdit={startInEdit}
+      deletable={rule.group !== "build"}
+      onDeleted={onDeleted}
+      header={label === undefined ? null : <span style={{ ...badge, alignSelf: "flex-start" }}>{label}</span>}
+    />
   )
 }
 
