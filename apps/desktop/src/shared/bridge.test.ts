@@ -62,6 +62,13 @@ const OVERVIEW: ProjectOverview = {
 }
 
 /** A project engine as main holds it, recording the poll controls it is asked for. */
+const ESTIMATE = {
+  chat: { tokens: 0, over: false },
+  implementer: { tokens: 0, over: false },
+  reviewer: { tokens: 0, over: false },
+  fixer: { tokens: 0, over: false }
+}
+
 function fakeEngine(calls: string[] = []) {
   return {
     overview: async () => OVERVIEW,
@@ -113,7 +120,9 @@ function fakeEngine(calls: string[] = []) {
     rules: async () => [],
     ruleDocument: async () => ({ content: "" }),
     skills: async () => [],
-    skillDocument: async () => ({ content: "" })
+    skillDocument: async () => ({ content: "" }),
+    inclusion: async () => ({ items: [], estimate: ESTIMATE }),
+    setInclusion: async () => {}
   }
 }
 
@@ -387,6 +396,8 @@ describe("the typed bridge", () => {
       "specwright:ruleDocument",
       "specwright:skills",
       "specwright:skillDocument",
+      "specwright:inclusion",
+      "specwright:setInclusion",
       "specwright:item",
       "specwright:saveItem",
       "specwright:markReady",

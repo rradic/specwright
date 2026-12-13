@@ -12,10 +12,21 @@
  * main to a window, each declared once in `events`.
  */
 
-import type { FinishReason, Gate, LiveRun, OutputBlock, RoundPlan, RunEvent, TicketState } from "@specwright/core"
+import type {
+  FinishReason,
+  Gate,
+  Inclusion,
+  InclusionRole,
+  LiveRun,
+  OutputBlock,
+  RoleEstimate,
+  RoundPlan,
+  RunEvent,
+  TicketState
+} from "@specwright/core"
 
 /** Run events, output blocks, round plans and live runs cross with core's types: one shape everywhere (CODING_STANDARDS, Boundaries 5). */
-export type { LiveRun, OutputBlock, RoundPlan, RunEvent }
+export type { Inclusion, InclusionRole, LiveRun, OutputBlock, RoleEstimate, RoundPlan, RunEvent }
 
 /** A channel's payload and result types; the value carries no data at runtime. */
 export interface Channel<Payload, Result> {
@@ -450,6 +461,7 @@ export type ProblemTarget =
   | { readonly kind: "file"; readonly path: string }
   | { readonly kind: "item"; readonly number: number }
   | { readonly kind: "gate"; readonly spec: number; readonly run: string; readonly ticket?: number }
+  | { readonly kind: "library" }
 
 /** One entry of the Problems tab (the engine's `Problem`, #67), with where it came from and what a click opens. */
 export type Problem =
@@ -479,6 +491,28 @@ export type Problem =
       readonly gate: Gate
       readonly at: string
       readonly ticket?: number
+      readonly target: ProblemTarget
+    }
+  | {
+      readonly source: "inclusion"
+      readonly level: "warning"
+      readonly kind: "missing-global"
+      /** The global item's name, its path under `~/.specwright/`. */
+      readonly name: string
+      readonly target: ProblemTarget
+    }
+  | {
+      readonly source: "inclusion"
+      readonly level: "warning"
+      readonly kind: "invalid-yaml"
+      readonly target: ProblemTarget
+    }
+  | {
+      readonly source: "inclusion"
+      readonly level: "warning"
+      readonly kind: "tokens"
+      readonly role: InclusionRole
+      readonly tokens: number
       readonly target: ProblemTarget
     }
 
@@ -542,6 +576,23 @@ export interface SkillItem {
   readonly path: string
   readonly description?: string
   readonly readOnly: boolean
+}
+
+/** The Library tabs whose items have an inclusion (the engine's `InclusionTab`, #75). */
+export type InclusionTab = "knowledge" | "rules"
+
+/** An item's inclusion as the Library lists it (the engine's `InclusionEntry`); `path` as its tab lists it. */
+export interface InclusionEntry {
+  readonly tab: InclusionTab
+  readonly scope: LibraryScope
+  readonly path: string
+  readonly inclusion: Inclusion
+}
+
+/** Every document's and agent rule's inclusion and each role's Always tokens (the engine's `InclusionView`, #75). */
+export interface InclusionView {
+  readonly items: readonly InclusionEntry[]
+  readonly estimate: Readonly<Record<InclusionRole, RoleEstimate>>
 }
 
 /** A spec or ticket citing an ADR (core's `Citation`). */
@@ -921,6 +972,19 @@ export const channels = {
   skills: channel<string, readonly SkillItem[]>(),
   /** A listed skill's text, for the Library's Preview (#72). */
   skillDocument: channel<{ readonly project: string; readonly scope: SkillScope; readonly path: string }, { readonly content: string }>(),
+  /** Every knowledge document's and agent rule's inclusion and each role's Always tokens (#75). */
+  inclusion: channel<string, InclusionView>(),
+  /** Sets one document's or agent rule's inclusion: the project's in `project.yaml`, a global one in `local.yaml` (#75). */
+  setInclusion: channel<
+    {
+      readonly project: string
+      readonly tab: InclusionTab
+      readonly scope: LibraryScope
+      readonly path: string
+      readonly inclusion: Inclusion
+    },
+    undefined
+  >(),
   /** A spec or ticket for the artifact panel. */
   item: channel<{ readonly project: string; readonly number: number }, ItemView>(),
   /** Saves the artifact panel's edit of a spec or ticket, refused with theirs when it changed since `hash`. */

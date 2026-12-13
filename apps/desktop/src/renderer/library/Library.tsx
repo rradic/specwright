@@ -1,11 +1,21 @@
 import { type CSSProperties, type ReactNode, useState } from "react"
-import type { KnowledgeDocument, KnowledgeItem, KnowledgeList, LibraryScope, RuleItem, SkillItem } from "../../shared/bridge"
+import type {
+  Inclusion,
+  InclusionTab,
+  KnowledgeDocument,
+  KnowledgeItem,
+  KnowledgeList,
+  LibraryScope,
+  RuleItem,
+  SkillItem
+} from "../../shared/bridge"
 import { Markdown } from "../artifacts/Markdown"
-import { useKnowledge, useKnowledgeDocument, useRules, useSkills } from "../data/library"
+import { useInclusion, useKnowledge, useKnowledgeDocument, useRules, useSetInclusion, useSkills } from "../data/library"
 import { useProject } from "../data/ProjectData"
 import { type MessageKey, t } from "../i18n/t"
 import { reasonOf } from "../reasonOf"
 import { colors, fonts, radius, target } from "../theme/tokens"
+import { InclusionControl, InclusionFooter, inclusionSummary } from "./inclusion"
 import { badge, groupHeading, ItemGroup, ItemRow, note } from "./parts"
 import { RuleGroups, RulePreview, SkillGroups, SkillPreview } from "./RulesAndSkills"
 
@@ -28,7 +38,8 @@ type Selected =
 /**
  * The Library screen (spec #70, tickets #71 and #72): tabs Knowledge, Rules and Skills with their
  * counts, a filter, each tab's groups, and the selected item in Preview (an ADR with its status,
- * Cited by and glossary terms). Read-only.
+ * Cited by and glossary terms). Each document and agent rule has an Inclusion (#75): its summary
+ * in the list, its control beside Preview, and the footer's counts and per-role token estimate.
  */
 export function Library() {
   const project = useProject()
@@ -38,6 +49,14 @@ export function Library() {
   const [tab, setTab] = useState<LibraryTab>("knowledge")
   const [query, setQuery] = useState("")
   const [selected, setSelected] = useState<Selected>()
+  const inclusion = useInclusion(project)
+  const save = useSetInclusion(project)
+  const inclusionOf = (tab: InclusionTab, scope: LibraryScope, path: string): Inclusion | undefined =>
+    inclusion.data?.items.find((i) => i.tab === tab && i.scope === scope && i.path === path)?.inclusion
+  const summaryOf = (tab: InclusionTab, scope: LibraryScope, path: string) => {
+    const set = inclusionOf(tab, scope, path)
+    return set === undefined ? undefined : inclusionSummary(set)
+  }
 
   const counts: Record<LibraryTab, number> = {
     knowledge: knowledge.data?.items.length ?? 0,
@@ -45,80 +64,105 @@ export function Library() {
     skills: skills.data?.length ?? 0
   }
   const shown = selected?.tab === tab ? selected : undefined
+  const controlled =
+    shown?.tab === "knowledge" || (shown?.tab === "rules" && shown.item.group === "agent")
+      ? { tab: shown.tab, scope: shown.item.scope as LibraryScope, path: shown.item.path }
+      : undefined
+  const controlledInclusion = controlled && inclusionOf(controlled.tab, controlled.scope, controlled.path)
+  const saveError =
+    save.error &&
+    save.variables?.tab === controlled?.tab &&
+    save.variables?.scope === controlled?.scope &&
+    save.variables?.path === controlled?.path
+      ? reasonOf(save.error)
+      : undefined
 
   return (
-    <div style={{ display: "flex", height: "100%", minHeight: 0 }}>
-      <nav aria-label={t("library.label")} style={sidebar}>
-        <div role="tablist" aria-label={t("library.tabs")} style={{ display: "flex", gap: 4 }}>
-          {(Object.keys(tabLabel) as LibraryTab[]).map((id) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={tab === id}
-              onClick={() => setTab(id)}
-              style={{ ...tabButton, borderBottomColor: tab === id ? colors.accent : "transparent" }}
-            >
-              {t(tabLabel[id], { count: counts[id] })}
-            </button>
-          ))}
-        </div>
-        <input
-          type="search"
-          aria-label={t("library.filter")}
-          placeholder={t("library.filter")}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          style={filterInput}
-        />
-        <div role="tabpanel" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          {tab === "knowledge" ? (
-            <Loaded query={knowledge}>
-              {(data) => (
-                <KnowledgeGroups
-                  knowledge={data}
-                  query={query}
-                  selected={shown?.tab === "knowledge" ? shown.item : undefined}
-                  onSelect={(item) => setSelected({ tab: "knowledge", item })}
-                />
-              )}
-            </Loaded>
-          ) : tab === "rules" ? (
-            <Loaded query={rules}>
-              {(data) => (
-                <RuleGroups
-                  rules={data}
-                  query={query}
-                  selected={shown?.tab === "rules" ? shown.item : undefined}
-                  onSelect={(item) => setSelected({ tab: "rules", item })}
-                />
-              )}
-            </Loaded>
-          ) : (
-            <Loaded query={skills}>
-              {(data) => (
-                <SkillGroups
-                  skills={data}
-                  query={query}
-                  selected={shown?.tab === "skills" ? shown.item : undefined}
-                  onSelect={(item) => setSelected({ tab: "skills", item })}
-                />
-              )}
-            </Loaded>
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
+      <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
+        <nav aria-label={t("library.label")} style={sidebar}>
+          <div role="tablist" aria-label={t("library.tabs")} style={{ display: "flex", gap: 4 }}>
+            {(Object.keys(tabLabel) as LibraryTab[]).map((id) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={tab === id}
+                onClick={() => setTab(id)}
+                style={{ ...tabButton, borderBottomColor: tab === id ? colors.accent : "transparent" }}
+              >
+                {t(tabLabel[id], { count: counts[id] })}
+              </button>
+            ))}
+          </div>
+          <input
+            type="search"
+            aria-label={t("library.filter")}
+            placeholder={t("library.filter")}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            style={filterInput}
+          />
+          <div role="tabpanel" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {tab === "knowledge" ? (
+              <Loaded query={knowledge}>
+                {(data) => (
+                  <KnowledgeGroups
+                    knowledge={data}
+                    query={query}
+                    selected={shown?.tab === "knowledge" ? shown.item : undefined}
+                    onSelect={(item) => setSelected({ tab: "knowledge", item })}
+                    summaryOf={(item) => summaryOf("knowledge", item.scope, item.path)}
+                  />
+                )}
+              </Loaded>
+            ) : tab === "rules" ? (
+              <Loaded query={rules}>
+                {(data) => (
+                  <RuleGroups
+                    rules={data}
+                    query={query}
+                    selected={shown?.tab === "rules" ? shown.item : undefined}
+                    onSelect={(item) => setSelected({ tab: "rules", item })}
+                    summaryOf={(rule) => (rule.group === "agent" ? summaryOf("rules", rule.scope, rule.path) : undefined)}
+                  />
+                )}
+              </Loaded>
+            ) : (
+              <Loaded query={skills}>
+                {(data) => (
+                  <SkillGroups
+                    skills={data}
+                    query={query}
+                    selected={shown?.tab === "skills" ? shown.item : undefined}
+                    onSelect={(item) => setSelected({ tab: "skills", item })}
+                  />
+                )}
+              </Loaded>
+            )}
+          </div>
+        </nav>
+        <main style={{ flex: 1, minWidth: 0, overflow: "auto", padding: "24px 32px", display: "flex", flexDirection: "column", gap: 16 }}>
+          {controlled === undefined || controlledInclusion === undefined ? null : (
+            <InclusionControl
+              key={`${controlled.tab}:${controlled.scope}:${controlled.path}`}
+              inclusion={controlledInclusion}
+              onChange={(next) => save.mutate({ ...controlled, inclusion: next })}
+              error={saveError}
+            />
           )}
-        </div>
-      </nav>
-      <main style={{ flex: 1, minWidth: 0, overflow: "auto", padding: "24px 32px" }}>
-        {shown === undefined ? (
-          <p style={note}>{t("library.preview.none")}</p>
-        ) : shown.tab === "knowledge" ? (
-          <Preview key={`${shown.item.scope}:${shown.item.path}`} project={project} item={shown.item} />
-        ) : shown.tab === "rules" ? (
-          <RulePreview key={`${shown.item.scope}:${shown.item.path}`} project={project} rule={shown.item} />
-        ) : (
-          <SkillPreview key={`${shown.item.scope}:${shown.item.path}`} project={project} skill={shown.item} />
-        )}
-      </main>
+          {shown === undefined ? (
+            <p style={note}>{t("library.preview.none")}</p>
+          ) : shown.tab === "knowledge" ? (
+            <Preview key={`${shown.item.scope}:${shown.item.path}`} project={project} item={shown.item} />
+          ) : shown.tab === "rules" ? (
+            <RulePreview key={`${shown.item.scope}:${shown.item.path}`} project={project} rule={shown.item} />
+          ) : (
+            <SkillPreview key={`${shown.item.scope}:${shown.item.path}`} project={project} skill={shown.item} />
+          )}
+        </main>
+      </div>
+      {inclusion.data === undefined ? null : <InclusionFooter view={inclusion.data} />}
     </div>
   )
 }
@@ -144,12 +188,14 @@ function KnowledgeGroups({
   knowledge,
   query,
   selected,
-  onSelect
+  onSelect,
+  summaryOf
 }: {
   knowledge: KnowledgeList
   query: string
   selected: KnowledgeItem | undefined
   onSelect: (item: KnowledgeItem) => void
+  summaryOf: (item: KnowledgeItem) => string | undefined
 }) {
   const filtering = query.trim() !== ""
   const shown = knowledge.items.filter((item) => matches(item, query))
@@ -171,15 +217,19 @@ function KnowledgeGroups({
     if (items.length === 0 && notes.length === 0) return null
     return (
       <ItemGroup key={scope} title={t(scopeLabel[scope])} notes={notes}>
-        {items.map((item) => (
-          <ItemRow
-            key={item.path}
-            active={selected?.scope === item.scope && selected.path === item.path}
-            onSelect={() => onSelect(item)}
-            title={item.title}
-            detail={item.path}
-          />
-        ))}
+        {items.map((item) => {
+          const summary = summaryOf(item)
+          return (
+            <ItemRow
+              key={item.path}
+              active={selected?.scope === item.scope && selected.path === item.path}
+              onSelect={() => onSelect(item)}
+              title={item.title}
+              tags={summary === undefined ? [] : [summary]}
+              detail={item.path}
+            />
+          )
+        })}
       </ItemGroup>
     )
   })

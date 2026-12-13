@@ -13,6 +13,9 @@ import {
   type DeviceCodeResult,
   type GitHubClientId,
   type ImageBuilt,
+  type Inclusion,
+  type InclusionTab,
+  type InclusionView,
   type ItemView,
   type KnowledgeDocument,
   type KnowledgeList,
@@ -93,6 +96,8 @@ export interface ProjectEngine {
   ruleDocument(scope: RuleScope, path: string): Promise<{ readonly content: string }>
   skills(): Promise<readonly SkillItem[]>
   skillDocument(scope: SkillScope, path: string): Promise<{ readonly content: string }>
+  inclusion(): Promise<InclusionView>
+  setInclusion(tab: InclusionTab, scope: LibraryScope, path: string, inclusion: Inclusion): Promise<void>
   projectFile(path: string): Promise<ProjectFile>
   saveItem(number: number, body: string, hash: string): Promise<SaveItemResult>
   markReady(ticket: number): Promise<void>
@@ -496,6 +501,11 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     ruleDocument: ({ project, scope, path }) => deps.engines.get(project).ruleDocument(scope, path),
     skills: (project) => deps.engines.get(project).skills(),
     skillDocument: ({ project, scope, path }) => deps.engines.get(project).skillDocument(scope, path),
+    inclusion: (project) => deps.engines.get(project).inclusion(),
+    async setInclusion({ project, tab, scope, path, inclusion }) {
+      await deps.engines.get(project).setInclusion(tab, scope, path, inclusion)
+      return undefined
+    },
     item: ({ project, number }) => deps.engines.get(project).item(number),
     saveItem: ({ project, number, body, hash }) => deps.engines.get(project).saveItem(number, body, hash),
     markReady: async ({ project, ticket }) => {

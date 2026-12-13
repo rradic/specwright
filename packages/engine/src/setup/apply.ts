@@ -24,6 +24,8 @@ import { type RepoScan, type ScanOptions, scanRepo } from "./scan.js"
 
 /** The line `.gitignore` gains, so run logs never land in a commit. */
 export const LOGS_IGNORE = ".specwright/logs/"
+/** The line `.gitignore` gains so a person's global items are never named in a shared file (#75). */
+export const LOCAL_IGNORE = ".specwright/local.yaml"
 
 /** One line of the `project.yaml` onboarding would write; `undecided` while its value waits on a question. */
 export interface YamlLine {
@@ -157,7 +159,7 @@ export async function applyOnboarding(
     return
   }
   const glossaryFile = await writeProject(scan, existing, answers)
-  await ignoreLogs(scan.root)
+  await ignoreSpecwrightFiles(scan.root)
   await skeletonGlossary(scan.root, glossaryFile)
 }
 
@@ -283,12 +285,15 @@ async function readText(file: string): Promise<string | undefined> {
   }
 }
 
-async function ignoreLogs(root: string): Promise<void> {
+/** Adds the run logs and `local.yaml` to `.gitignore`, each once. */
+async function ignoreSpecwrightFiles(root: string): Promise<void> {
   const file = join(root, ".gitignore")
   const text = (await readText(file)) ?? ""
-  if (text.split(/\r?\n/).some((line) => line.trim() === LOGS_IGNORE)) return
+  const present = new Set(text.split(/\r?\n/).map((line) => line.trim()))
+  const missing = [LOGS_IGNORE, LOCAL_IGNORE].filter((line) => !present.has(line))
+  if (missing.length === 0) return
   const separator = text === "" || text.endsWith("\n") ? "" : "\n"
-  await writeFile(file, `${text}${separator}${LOGS_IGNORE}\n`)
+  await writeFile(file, `${text}${separator}${missing.map((line) => `${line}\n`).join("")}`)
 }
 
 async function skeletonGlossary(root: string, file: string): Promise<void> {

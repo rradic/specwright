@@ -35,6 +35,7 @@ import {
   type FinishReason,
   frontier,
   type Gate,
+  type Inclusion,
   idleFinish,
   isOpen,
   type LaneCommit,
@@ -59,6 +60,7 @@ import { type ItemView, markReady, readItem, type SaveItemResult, saveItem } fro
 import { type Proposal, type PublishResult, publishProposal, runTrackerTool, type ToolAnswer } from "../chat/tracker-tools.js"
 import { NO_GATES, type ProjectConfig } from "../config.js"
 import { githubPulls, type PullRequests } from "../github/pulls.js"
+import { type InclusionTab, type InclusionView, listInclusion, setInclusion } from "../library/inclusion.js"
 import { type KnowledgeDocument, type KnowledgeList, type LibraryScope, listKnowledge, readKnowledge } from "../library/library.js"
 import {
   listRules,
@@ -217,6 +219,10 @@ export interface Engine {
   skills(): Promise<SkillItem[]>
   /** A listed skill's text (#72); `Invalid` for anything not listed. */
   skillDocument(scope: SkillScope, path: string): Promise<{ content: string }>
+  /** Every knowledge document's and agent rule's inclusion and each role's Always tokens (#75), from the working tree. */
+  inclusion(): Promise<InclusionView>
+  /** Sets a listed document's or agent rule's inclusion (#75): `project.yaml` for the project's, `local.yaml` for a global one. */
+  setInclusion(tab: InclusionTab, scope: LibraryScope, path: string, inclusion: Inclusion): Promise<void>
   /** Runs one of the chat agent's tracker tools over the tracker (ADR 0007, #62); a proposal in the answer is not published. */
   trackerTool(name: string, input: unknown): Promise<ToolAnswer>
   /** Publishes a proposal the human accepted through the tracker; an edit against `hash` when given (Overwrite). */
@@ -1315,7 +1321,7 @@ export function createEngine(options: EngineOptions): Engine {
     item: (number) => readItem(tracker, number),
     saveItem: (number, body, hash) => saveItem(tracker, number, body, hash),
     markReady: (ticket) => markReady(tracker, ticket),
-    problems: () => collectProblems({ root, config, tracker }),
+    problems: () => collectProblems({ root, home, config, tracker }),
     projectFile: (path) => readProjectFile(root, path),
     knowledge: () => listKnowledge({ root, home, paths: config.paths }),
     knowledgeDocument: (scope, path) => readKnowledge({ root, home, paths: config.paths, tracker }, scope, path),
@@ -1323,6 +1329,8 @@ export function createEngine(options: EngineOptions): Engine {
     ruleDocument: (scope, path) => readRule({ root, home }, scope, path),
     skills: () => listSkills({ root, home }),
     skillDocument: (scope, path) => readSkill({ root, home }, scope, path),
+    inclusion: () => listInclusion({ root, home, paths: config.paths }),
+    setInclusion: (tab, scope, path, inclusion) => setInclusion({ root, home, paths: config.paths }, tab, scope, path, inclusion),
     trackerTool: (name, input) => runTrackerTool(tracker, name, input),
     publishProposal: (proposal, hash) => publishProposal(tracker, proposal, hash),
     subscribeOverview(onUpdate) {

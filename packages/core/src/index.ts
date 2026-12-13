@@ -16,6 +16,21 @@ export {
 } from "./events.js"
 export { type Frontier, type FrontierInput, frontier, ownedByOther, READY_FOR_AGENT, type Waiting, type WaitReason } from "./frontier.js"
 export { idleFinish } from "./idle-finish.js"
+export {
+  DEFAULT_INCLUSION,
+  estimateTokens,
+  INCLUSION_MODES,
+  INCLUSION_ROLES,
+  type Included,
+  type Inclusion,
+  type InclusionItem,
+  type InclusionMode,
+  type InclusionRole,
+  mentions,
+  type RoleEstimate,
+  resolveInclusion,
+  TOKEN_WARNING
+} from "./inclusion.js"
 export { type LaneDoneInput, laneDone } from "./lane-done.js"
 export { adrStatus, type Citation, type CitingItem, citedBy, glossaryTerms, termsUsed } from "./library.js"
 export { hasLiveRun, hasLiveRunOn, type LiveRun, laneRunToShow, liveRunOf, liveRuns, nextLiveRuns, type RunsInput } from "./live-runs.js"

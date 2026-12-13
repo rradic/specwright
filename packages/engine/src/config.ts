@@ -6,14 +6,17 @@
  * defaulting to the brief's value (docs/brief.md §8). Every other key is ignored, so later specs
  * can add theirs.
  */
-import { access, readFile } from "node:fs/promises"
-import { join, resolve } from "node:path"
+import { access, mkdir, readFile, writeFile } from "node:fs/promises"
+import { dirname, join, resolve } from "node:path"
+import { DEFAULT_INCLUSION, INCLUSION_MODES, INCLUSION_ROLES, type Inclusion, type InclusionRole } from "@specwright/core"
 import { Data, Result, Schema, type SchemaIssue } from "effect"
-import { parse } from "yaml"
+import { isMap, parse, parseDocument } from "yaml"
 
 /** The project folder, relative to the project root. */
 export const PROJECT_DIR = ".specwright"
 export const CONFIG_FILE = join(PROJECT_DIR, "project.yaml")
+/** This person's settings for the project, gitignored: the inclusion of their global items (#75). */
+export const LOCAL_FILE = join(PROJECT_DIR, "local.yaml")
 export const DEFAULT_SPECS = "specs/"
 export const DEFAULT_ADR = "docs/adr/"
 export const DEFAULT_GLOSSARY = "GLOSSARY.md"
@@ -255,4 +258,78 @@ function firstPath(issue: SchemaIssue.Issue, prefix: ReadonlyArray<PropertyKey> 
     }
   }
   return prefix.length > 0 ? prefix.map(String).join(".") : undefined
+}
+
+/**
+ * The inclusion settings written down (spec #70, ticket #75): the project's own items under
+ * `project.yaml`'s `knowledge:`, keyed by project path (committed, the team's), and global items
+ * under `.specwright/local.yaml`'s `knowledge:`, keyed by the global item's name (gitignored, this
+ * person's). An item with no entry has the default; a field an entry leaves out or gets wrong too.
+ */
+export interface InclusionSettings {
+  readonly project: Readonly<Record<string, Inclusion>>
+  readonly global: Readonly<Record<string, Inclusion>>
+}
+
+const settingsFile = (root: string, scope: "project" | "global") => resolve(root, scope === "project" ? CONFIG_FILE : LOCAL_FILE)
+
+const readOptional = (file: string) =>
+  readFile(file, "utf8").catch((e: unknown) => {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined
+    throw e
+  })
+
+/** One entry as written, with the defaults where it says nothing usable; an unknown role is dropped. */
+function inclusionOf(value: unknown): Inclusion {
+  const entry = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {}
+  const include = INCLUSION_MODES.find((m) => m === entry.include) ?? DEFAULT_INCLUSION.include
+  const roles = Array.isArray(entry.roles) ? INCLUSION_ROLES.filter((r) => (entry.roles as unknown[]).includes(r)) : DEFAULT_INCLUSION.roles
+  return { include, roles }
+}
+
+async function readKnowledgeKey(file: string): Promise<Record<string, Inclusion>> {
+  const text = await readOptional(file)
+  if (text === undefined) return {}
+  let value: unknown
+  try {
+    value = parse(text)
+  } catch {
+    return {}
+  }
+  const knowledge = typeof value === "object" && value !== null ? (value as Record<string, unknown>).knowledge : undefined
+  if (typeof knowledge !== "object" || knowledge === null || Array.isArray(knowledge)) return {}
+  return Object.fromEntries(Object.entries(knowledge).map(([key, entry]) => [key, inclusionOf(entry)]))
+}
+
+/** The settings files (relative to the root) holding invalid YAML: reads fall back to defaults for them, so Problems names them. */
+export async function invalidSettingsFiles(root: string): Promise<string[]> {
+  const files = [CONFIG_FILE, LOCAL_FILE]
+  const texts = await Promise.all(files.map((f) => readOptional(resolve(root, f))))
+  return files.filter((_, i) => {
+    const text = texts[i]
+    return text !== undefined && parseDocument(text).errors.length > 0
+  })
+}
+
+/** The project's and this person's inclusion settings, read now from the working tree. */
+export async function readInclusionSettings(root: string): Promise<InclusionSettings> {
+  const [project, global] = await Promise.all([
+    readKnowledgeKey(settingsFile(root, "project")),
+    readKnowledgeKey(settingsFile(root, "global"))
+  ])
+  return { project, global }
+}
+
+/** Writes one item's inclusion: `project.yaml` for a project item, `local.yaml` (created) for a global one. Other keys and comments stay. */
+export async function writeInclusionSetting(root: string, scope: "project" | "global", key: string, inclusion: Inclusion): Promise<void> {
+  const file = settingsFile(root, scope)
+  const doc = parseDocument((await readOptional(file)) ?? "")
+  if (doc.errors.length > 0) throw new ConfigError({ reason: "yaml", file, message: `Invalid YAML in ${file}: ${doc.errors[0]?.message}` })
+  const roles: InclusionRole[] = INCLUSION_ROLES.filter((r) => inclusion.roles.includes(r))
+  const node = doc.createNode({ include: inclusion.include, roles })
+  node.flow = true
+  if (!isMap(doc.get("knowledge"))) doc.set("knowledge", doc.createNode({}))
+  doc.setIn(["knowledge", key], node)
+  await mkdir(dirname(file), { recursive: true })
+  await writeFile(file, String(doc))
 }

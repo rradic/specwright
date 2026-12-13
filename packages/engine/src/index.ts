@@ -117,9 +117,14 @@ export {
   CONFIG_FILE,
   ConfigError,
   type GateCommands,
+  type InclusionSettings,
+  invalidSettingsFiles,
+  LOCAL_FILE,
   loadProjectConfig,
   NO_GATES,
-  type ProjectConfig
+  type ProjectConfig,
+  readInclusionSettings,
+  writeInclusionSetting
 } from "./config.js"
 export { type GitHubTracker, type GitHubTrackerOptions, githubTracker } from "./github/tracker.js"
 export {
@@ -146,6 +151,14 @@ export {
 } from "./host/ipc.js"
 export { openProjectEngine, type ProjectHostOptions, serveProject } from "./host/project.js"
 export { loginShellPath } from "./host/shell-path.js"
+export {
+  type InclusionEntry,
+  type InclusionTab,
+  type InclusionView,
+  listInclusion,
+  missingGlobals,
+  setInclusion
+} from "./library/inclusion.js"
 export { type AgentLayout, CLAUDE_CODE_LAYOUT } from "./library/layout.js"
 export {
   GLOBAL_KNOWLEDGE,
@@ -182,6 +195,7 @@ export {
 export { type Prompt, type PromptRun, renderPrompt, type UnknownPlaceholder } from "./prompts/render.js"
 export {
   applyOnboarding,
+  LOCAL_IGNORE,
   LOGS_IGNORE,
   type OnboardingView,
   onboardingView,

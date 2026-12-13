@@ -2,6 +2,8 @@ import { hasLiveRun, type LiveRun, nextLiveRuns, type OutputBlock, type RunEvent
 import {
   type Chip,
   ENGINE_EXITED,
+  type Inclusion,
+  type InclusionTab,
   type LibraryScope,
   type OverviewUpdate,
   type Proposal,
@@ -122,6 +124,10 @@ export function createProjectEngines(
       ruleDocument: watch((scope: RuleScope, path: string) => engine.ruleDocument(scope, path)),
       skills: watch(() => engine.skills()),
       skillDocument: watch((scope: SkillScope, path: string) => engine.skillDocument(scope, path)),
+      inclusion: watch(() => engine.inclusion()),
+      setInclusion: watch((tab: InclusionTab, scope: LibraryScope, path: string, inclusion: Inclusion) =>
+        engine.setInclusion(tab, scope, path, inclusion)
+      ),
       saveItem: watch((number: number, body: string, hash: string) => engine.saveItem(number, body, hash)),
       markReady: watch((ticket: number) => engine.markReady(ticket)),
       trackerTool: watch((name: string, input: unknown) => engine.trackerTool(name, input)),
@@ -220,6 +226,8 @@ function exitedEngine(code: number): EngineProcess["engine"] {
     ruleDocument: fail,
     skills: fail,
     skillDocument: fail,
+    inclusion: fail,
+    setInclusion: fail,
     saveItem: fail,
     markReady: fail,
     trackerTool: fail,

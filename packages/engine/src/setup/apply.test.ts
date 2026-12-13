@@ -84,13 +84,21 @@ describe("applyOnboarding", () => {
     expect(await loadProjectConfig(root)).toMatchObject({ source: "local", base: "main", pr: "github" })
   })
 
-  it("adds .specwright/logs/ to .gitignore once", async () => {
+  it("adds .specwright/logs/ and .specwright/local.yaml to .gitignore once", async () => {
     const root = await repo({ ".gitignore": "node_modules" })
 
     await applyOnboarding(root, answers, connected)
     await applyOnboarding(root, answers, connected)
 
-    expect(await read(root, ".gitignore")).toBe("node_modules\n.specwright/logs/\n")
+    expect(await read(root, ".gitignore")).toBe("node_modules\n.specwright/logs/\n.specwright/local.yaml\n")
+  })
+
+  it("adds only the .gitignore line that is missing", async () => {
+    const root = await repo({ ".gitignore": ".specwright/logs/\n" })
+
+    await applyOnboarding(root, answers, connected)
+
+    expect(await read(root, ".gitignore")).toBe(".specwright/logs/\n.specwright/local.yaml\n")
   })
 
   it("creates a skeleton glossary when there is none", async () => {

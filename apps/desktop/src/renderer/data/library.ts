@@ -1,6 +1,7 @@
-import { useQuery } from "@tanstack/react-query"
-import type { LibraryScope, RuleScope, SkillScope } from "../../shared/bridge"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import type { Inclusion, InclusionTab, InclusionView, LibraryScope, RuleScope, SkillScope } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
+import { problemsKey } from "./problems"
 
 /** The project's knowledge as the engine's Library module scanned it (#71). */
 export function useKnowledge(project: string) {
@@ -39,4 +40,52 @@ export function useSkills(project: string) {
 export function useSkillDocument(project: string, scope: SkillScope, path: string) {
   const bridge = useBridge()
   return useQuery({ queryKey: ["skillDocument", project, scope, path], queryFn: () => bridge.skillDocument({ project, scope, path }) })
+}
+
+/** Every document's and agent rule's inclusion and each role's Always tokens (#75). */
+export function useInclusion(project: string) {
+  const bridge = useBridge()
+  return useQuery({ queryKey: ["inclusion", project], queryFn: () => bridge.inclusion(project) })
+}
+
+/** What "set an inclusion" changes: one document or agent rule. */
+export interface InclusionChange {
+  readonly tab: InclusionTab
+  readonly scope: LibraryScope
+  readonly path: string
+  readonly inclusion: Inclusion
+}
+
+/**
+ * Sets an item's inclusion optimistically (brief §5): the list shows it at once and goes back,
+ * with the reason on the mutation's error, if the write fails. The estimate and Problems read again
+ * once it settles. Changes run one after another, so the last one wins.
+ */
+export function useSetInclusion(project: string) {
+  const bridge = useBridge()
+  const client = useQueryClient()
+  const key = ["inclusion", project]
+  return useMutation({
+    scope: { id: `inclusion:${project}` },
+    mutationFn: (change: InclusionChange) => bridge.setInclusion({ project, ...change }),
+    onMutate: async (change) => {
+      await client.cancelQueries({ queryKey: key })
+      const before = client.getQueryData<InclusionView>(key)
+      if (before)
+        client.setQueryData<InclusionView>(key, {
+          ...before,
+          items: before.items.map((i) =>
+            i.tab === change.tab && i.scope === change.scope && i.path === change.path ? { ...i, inclusion: change.inclusion } : i
+          )
+        })
+      return { before }
+    },
+    onError: (_error, _change, context) => {
+      if (context?.before) client.setQueryData(key, context.before)
+    },
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: key })
+      void client.invalidateQueries({ queryKey: problemsKey(project) })
+    }
+  })
 }

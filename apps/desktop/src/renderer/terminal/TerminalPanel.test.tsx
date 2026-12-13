@@ -308,3 +308,34 @@ describe("the Problems tab (#67)", () => {
     expect(ui.buildFocus).toEqual({ spec: 1, run: "2026-12-01T10-00-00Z", ticket: 4 })
   })
 })
+
+describe("inclusion problems in the Problems tab (#75)", () => {
+  const INCLUSION: readonly Problem[] = [
+    {
+      source: "inclusion",
+      level: "warning",
+      kind: "missing-global",
+      name: "knowledge/billing.md",
+      target: { kind: "file", path: ".specwright/local.yaml" }
+    },
+    { source: "inclusion", level: "warning", kind: "tokens", role: "implementer", tokens: 23_456, target: { kind: "library" } }
+  ]
+
+  it("lists a missing global item and a role over 20k tokens, and opens the Library from the warning", async () => {
+    renderPanel([], { problems: async () => INCLUSION })
+    fireEvent.click(await within(panel()).findByRole("tab", { name: "Problems 2" }))
+    const list = within(panel()).getByRole("tabpanel", { name: "Problems 2" })
+
+    expect(
+      within(within(list).getByRole("group", { name: "Inclusion" }))
+        .getAllByRole("button")
+        .map((b) => b.textContent)
+    ).toEqual([
+      "Warning~/.specwright/knowledge/billing.md is set in local.yaml but is not on this machine.specwright/local.yaml",
+      "WarningImplementer gets about 23,456 tokens from Always items, over 20,000.Open the Library"
+    ])
+
+    fireEvent.click(within(list).getByRole("button", { name: /23,456 tokens/ }))
+    expect(useUiStore.getState().screens[""]).toBe("library")
+  })
+})

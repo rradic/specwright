@@ -1,0 +1,149 @@
+import { INCLUSION_MODES, INCLUSION_ROLES, type InclusionMode, TOKEN_WARNING } from "@specwright/core"
+import type { CSSProperties } from "react"
+import type { Inclusion, InclusionRole, InclusionView } from "../../shared/bridge"
+import { type MessageKey, t } from "../i18n/t"
+import { colors, fonts, target } from "../theme/tokens"
+import { groupHeading, note } from "./parts"
+
+export const roleLabel: Record<InclusionRole, MessageKey> = {
+  chat: "library.role.chat",
+  implementer: "library.role.implementer",
+  reviewer: "library.role.reviewer",
+  fixer: "library.role.fixer"
+}
+
+const modeLabel: Record<InclusionMode, MessageKey> = {
+  always: "library.inclusion.mode.always",
+  mentioned: "library.inclusion.mode.mentioned",
+  never: "library.inclusion.mode.never"
+}
+
+/** A token count as people read it: grouped thousands. */
+export const tokenCount = (tokens: number) => tokens.toLocaleString("en")
+
+/** A role over the warning threshold, in one line: the footer's and Problems' words. */
+export const overMessage = (role: InclusionRole, tokens: number) =>
+  t("library.inclusion.over", { role: t(roleLabel[role]), tokens: tokenCount(tokens), limit: tokenCount(TOKEN_WARNING) })
+
+/** An item's inclusion in short, for its list row: the mode and its roles ("all roles" when it goes to every one). */
+export function inclusionSummary({ include, roles }: Inclusion): string {
+  const mode = t(modeLabel[include])
+  if (include === "never") return mode
+  const who =
+    roles.length === INCLUSION_ROLES.length
+      ? t("library.inclusion.allRoles")
+      : roles.length === 0
+        ? t("library.inclusion.noRole")
+        : INCLUSION_ROLES.filter((r) => roles.includes(r))
+            .map((r) => t(roleLabel[r]))
+            .join(", ")
+  return t("library.inclusion.summary", { mode, roles: who })
+}
+
+/**
+ * The Inclusion control (#75): the mode (Always / When mentioned / Never) and the roles the item
+ * goes to. Each change is sent at once; `error` is why the last one didn't save.
+ */
+export function InclusionControl({
+  inclusion,
+  onChange,
+  error
+}: {
+  inclusion: Inclusion
+  onChange: (inclusion: Inclusion) => void
+  error?: string | undefined
+}) {
+  const toggle = (role: InclusionRole) => {
+    const roles = inclusion.roles.includes(role) ? inclusion.roles.filter((r) => r !== role) : [...inclusion.roles, role]
+    onChange({ ...inclusion, roles: INCLUSION_ROLES.filter((r) => roles.includes(r)) })
+  }
+  return (
+    <fieldset aria-label={t("library.inclusion")} style={box}>
+      <legend style={groupHeading}>{t("library.inclusion")}</legend>
+      <div role="radiogroup" aria-label={t("library.inclusion.mode")} style={row}>
+        {INCLUSION_MODES.map((mode) => (
+          <label key={mode} style={choice}>
+            <input
+              type="radio"
+              name="inclusion-mode"
+              checked={inclusion.include === mode}
+              onChange={() => onChange({ ...inclusion, include: mode })}
+            />
+            {t(modeLabel[mode])}
+          </label>
+        ))}
+      </div>
+      <fieldset aria-label={t("library.inclusion.roles")} style={{ ...row, border: 0, margin: 0, padding: 0 }}>
+        {INCLUSION_ROLES.map((role) => (
+          <label key={role} style={choice}>
+            <input type="checkbox" checked={inclusion.roles.includes(role)} onChange={() => toggle(role)} />
+            {t(roleLabel[role])}
+          </label>
+        ))}
+      </fieldset>
+      {error === undefined ? null : (
+        <p role="alert" style={note}>
+          {t("library.inclusion.notSaved", { reason: error })}
+        </p>
+      )}
+    </fieldset>
+  )
+}
+
+/** The Library's footer (#75): how many items each mode has, each role's estimated Always tokens, and a warning per role over 20k. */
+export function InclusionFooter({ view }: { view: InclusionView }) {
+  const count = (mode: InclusionMode) => view.items.filter((i) => i.inclusion.include === mode).length
+  const over = INCLUSION_ROLES.filter((r) => view.estimate[r].over)
+  return (
+    <section aria-label={t("library.footer")} style={footer}>
+      <span>{t("library.footer.counts", { always: count("always"), mentioned: count("mentioned"), never: count("never") })}</span>
+      <span>
+        {t("library.footer.estimate", {
+          roles: INCLUSION_ROLES.map((r) =>
+            t("library.footer.role", { role: t(roleLabel[r]), tokens: tokenCount(view.estimate[r].tokens) })
+          ).join(" · ")
+        })}
+      </span>
+      {over.map((role) => (
+        <span key={role} role="status" style={{ color: colors.text }}>
+          {t("library.footer.warning", { message: overMessage(role, view.estimate[role].tokens) })}
+        </span>
+      ))}
+    </section>
+  )
+}
+
+const box: CSSProperties = {
+  display: "flex",
+  flexDirection: "column",
+  gap: 6,
+  margin: 0,
+  padding: "8px 12px",
+  border: `1px solid ${colors.border}`,
+  borderRadius: 8,
+  maxWidth: 880
+}
+
+const row: CSSProperties = { display: "flex", flexWrap: "wrap", gap: 12 }
+
+const choice: CSSProperties = {
+  minHeight: target,
+  display: "flex",
+  alignItems: "center",
+  gap: 6,
+  fontSize: 13,
+  color: colors.text,
+  fontFamily: fonts.sans,
+  cursor: "pointer"
+}
+
+const footer: CSSProperties = {
+  display: "flex",
+  flexWrap: "wrap",
+  gap: "4px 16px",
+  padding: "6px 12px",
+  borderTop: `1px solid ${colors.border}`,
+  fontSize: 12,
+  color: colors.textMuted,
+  fontFamily: fonts.sans
+}
