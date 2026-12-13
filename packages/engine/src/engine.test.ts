@@ -1344,6 +1344,13 @@ describe("taking a ticket over (#64)", () => {
     ])
   })
 
+  test("refuses a ticket with no live worker and opens nothing", async () => {
+    const { root, h } = await takenOver()
+    await h.engine.discardTakeOver(2)
+    await expect(h.engine.takeOver(1, RUN_ID, 2)).rejects.toMatchObject({ _tag: "Invalid" })
+    expect(await exists(TREE(root))).toBe(false)
+  })
+
   test("Hand back commits the take-over's changes on the branch with the confirmed message and removes the worktree", async () => {
     const { root, h } = await takenOver()
     await writeFile(join(TREE(root), "fix.txt"), "fixed by hand\n")

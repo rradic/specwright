@@ -248,6 +248,14 @@ describe("Steering a run and how it ends (#55)", () => {
     ])
   })
 
+  it("offers no take-over while the worker is merging", async () => {
+    const bridge = renderBuild()
+    await screen.findByRole("region", { name: "Worker #51" })
+    expect(screen.getByRole("button", { name: "Take over in chat" })).toBeTruthy()
+    bridge.emit("runEvent", ev(8, { kind: "step.start", ticket: 51, step: "merge" }))
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Take over in chat" })).toBeNull())
+  })
+
   it("offers no take-over once the run has ended", async () => {
     ended({ reason: "stopped" })
     await screen.findByRole("region", { name: /^Worker #/ })

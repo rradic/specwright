@@ -102,10 +102,22 @@ export function TakeOverActions({
           {t("chat.takeOver.working")}
         </span>
       ) : null}
-      <button type="button" disabled={busy || working} onClick={() => void propose()} style={secondaryButton(busy || working)}>
+      <button
+        type="button"
+        disabled={busy || working}
+        title={working ? t("chat.takeOver.inTurn") : undefined}
+        onClick={() => void propose()}
+        style={secondaryButton(busy || working)}
+      >
         {t("chat.takeOver.handBack")}
       </button>
-      <button type="button" disabled={busy || working} onClick={() => setDiscarding(true)} style={secondaryButton(busy || working)}>
+      <button
+        type="button"
+        disabled={busy || working}
+        title={working ? t("chat.takeOver.inTurn") : undefined}
+        onClick={() => setDiscarding(true)}
+        style={secondaryButton(busy || working)}
+      >
         {t("chat.takeOver.discard")}
       </button>
       {message !== undefined ? (

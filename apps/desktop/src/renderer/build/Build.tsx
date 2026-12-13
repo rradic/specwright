@@ -122,7 +122,9 @@ function RunScreen({ spec, run, live }: { spec: number; run: string; live: boole
             queued={queuedInstructions(worker.instructions, sent.get(worker.ticket) ?? [])}
             refusal={instructionRefusal(worker, isLive)}
             onStop={canStopWorker(worker, isLive) ? () => bridge.stopWorker({ project, run, ticket: worker.ticket }) : undefined}
-            onTakeOver={canStopWorker(worker, isLive) ? () => takeOver(spec, run, worker.ticket) : undefined}
+            onTakeOver={
+              canStopWorker(worker, isLive) && worker.steps.merge !== "active" ? () => takeOver(spec, run, worker.ticket) : undefined
+            }
             onInstruct={(text) => instruct(worker, text)}
           />
         ) : (

@@ -464,6 +464,8 @@ export function createEngine(options: EngineOptions): Engine {
     readonly instructions: string[]
     /** Resolves once the worker has failed or merged and cleaned up its worktree. */
     readonly settled: Promise<void>
+    /** Set once the worker failed its ticket as "taken over": `takeOver` opens a session only then. */
+    takenOver: boolean
   }
 
   /** The log folder of `run` on the spec's lane; `NotFound` when it has none. */
@@ -667,7 +669,7 @@ export function createEngine(options: EngineOptions): Engine {
     const settled = new Promise<void>((resolve) => {
       settle = resolve
     })
-    const w: Worker = { stop, signal: AbortSignal.any([r.stop.signal, stop.signal]), instructions: [], settled }
+    const w: Worker = { stop, signal: AbortSignal.any([r.stop.signal, stop.signal]), instructions: [], settled, takenOver: false }
     r.workers.set(n, w)
     emit({ kind: "worker.start", ...common() })
     let box: SandboxSession | undefined
@@ -717,6 +719,7 @@ export function createEngine(options: EngineOptions): Engine {
           if (!saved) treeAdded = false
         }
         await tracker.release(n).catch(() => undefined)
+        if (reason === TAKEN_OVER && saved) w.takenOver = true
         await fail(
           saved ? reason : `${reason}. Its uncommitted work could not be committed and was not saved on ${branch}; it is left in ${tree}.`
         )
@@ -1224,10 +1227,10 @@ export function createEngine(options: EngineOptions): Engine {
     },
     async takeOver(spec, run, ticket) {
       const w = live.get(run)?.workers.get(ticket)
-      if (w) {
-        w.stop.abort(new TakenOver(TAKEN_OVER))
-        await w.settled
-      }
+      if (!w) throw new Invalid(`#${ticket} has no worker in run ${run}: it can't be taken over.`)
+      w.stop.abort(new TakenOver(TAKEN_OVER))
+      await w.settled
+      if (!w.takenOver) throw new Invalid(`#${ticket} was not stopped as taken over (its worker was merging or finished first).`)
       const [{ value: item }, { value: specItem }] = await Promise.all([tracker.item(ticket), tracker.spec(spec)])
       const lane = laneName(spec, specItem.ticket.title)
       const opened = await openTakeOver(root, ticket, lane)

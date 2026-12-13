@@ -641,6 +641,7 @@
   "chat.takeOver.retry": "Retry #{ticket}",
   "chat.takeOver.retried": "#{ticket} goes back to the lane's builds.",
   "chat.takeOver.discard": "Discard take-over",
+  "chat.takeOver.inTurn": "The session is in a turn; wait for it to end.",
   "chat.takeOver.discard.title": "Discard the take-over?",
   "chat.takeOver.discard.body": "The take-over's worktree and its uncommitted changes are removed. #{ticket}'s branch stays as it was.",
   "chat.takeOver.cancel": "Cancel",
