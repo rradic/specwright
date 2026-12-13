@@ -117,9 +117,13 @@ export {
   CONFIG_FILE,
   ConfigError,
   type GateCommands,
+  type InclusionSettings,
+  LOCAL_FILE,
   loadProjectConfig,
   NO_GATES,
-  type ProjectConfig
+  type ProjectConfig,
+  readInclusionSettings,
+  writeInclusionSetting
 } from "./config.js"
 export { type GitHubTracker, type GitHubTrackerOptions, githubTracker } from "./github/tracker.js"
 export {
@@ -182,6 +186,7 @@ export {
 export { type Prompt, type PromptRun, renderPrompt, type UnknownPlaceholder } from "./prompts/render.js"
 export {
   applyOnboarding,
+  LOCAL_IGNORE,
   LOGS_IGNORE,
   type OnboardingView,
   onboardingView,

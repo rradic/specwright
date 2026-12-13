@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { ConfigError, loadProjectConfig } from "./config.js"
+import { ConfigError, loadProjectConfig, readInclusionSettings, writeInclusionSetting } from "./config.js"
 
 let root: string
 const file = () => join(root, ".specwright", "project.yaml")
@@ -293,5 +293,67 @@ describe("loadProjectConfig: what a build needs", () => {
     await writeFile(join(root, "package.json"), "{ not json")
     const error = await failure(loadProjectConfig(root))
     expect(error.file).toBe(join(root, "package.json"))
+  })
+})
+
+describe("inclusion settings", () => {
+  const local = () => join(root, ".specwright", "local.yaml")
+  const ALL = ["chat", "implementer", "reviewer", "fixer"]
+
+  it("reads none when project.yaml has no knowledge: key and there is no local.yaml", async () => {
+    await writeConfig(`source: local\nbase: main\n${REPO}`)
+
+    expect(await readInclusionSettings(root)).toEqual({ project: {}, global: {} })
+  })
+
+  it("reads the project's items from knowledge: and global items from local.yaml, filling what a setting leaves out with the defaults", async () => {
+    await writeConfig(
+      `source: local\nbase: main\n${REPO}knowledge:\n  docs/adr/0014-use-sqlite.md: { include: always, roles: [implementer, reviewer] }\n  docs/brief.md: { roles: [chat] }\n  docs/odd.md: { include: sometimes, roles: [chat, writer] }\n`
+    )
+    await writeFile(local(), "knowledge:\n  knowledge/billing.md:\n    include: never\n")
+
+    expect(await readInclusionSettings(root)).toEqual({
+      project: {
+        "docs/adr/0014-use-sqlite.md": { include: "always", roles: ["implementer", "reviewer"] },
+        "docs/brief.md": { include: "mentioned", roles: ["chat"] },
+        "docs/odd.md": { include: "mentioned", roles: ["chat"] }
+      },
+      global: { "knowledge/billing.md": { include: "never", roles: ALL } }
+    })
+  })
+
+  it("writes a project item into knowledge:, keeping the file's other keys and comments", async () => {
+    await writeConfig(`# The team's config\nsource: local # tracker\nbase: main\n${REPO}future: { kept: true }\n`)
+
+    await writeInclusionSetting(root, "project", "docs/adr/0014-use-sqlite.md", { include: "always", roles: ["implementer"] })
+    await writeInclusionSetting(root, "project", "docs/brief.md", { include: "never", roles: ALL })
+    await writeInclusionSetting(root, "project", "docs/adr/0014-use-sqlite.md", { include: "mentioned", roles: ["reviewer"] })
+
+    const text = await readFile(file(), "utf8")
+    expect(text).toContain("# The team's config")
+    expect(text).toContain("source: local # tracker")
+    expect(text).toContain("future: { kept: true }")
+    expect((await readInclusionSettings(root)).project).toEqual({
+      "docs/adr/0014-use-sqlite.md": { include: "mentioned", roles: ["reviewer"] },
+      "docs/brief.md": { include: "never", roles: ALL }
+    })
+    expect((await loadProjectConfig(root)).base).toBe("main")
+  })
+
+  it("writes a global item into local.yaml, creating it, and keeps its other keys and comments on the next write", async () => {
+    await writeConfig(`source: local\nbase: main\n${REPO}`)
+
+    await writeInclusionSetting(root, "global", "knowledge/billing.md", { include: "always", roles: ["chat"] })
+    await writeFile(local(), `# mine\n${await readFile(local(), "utf8")}skills: { tdd: on }\n`)
+    await writeInclusionSetting(root, "global", "agent-rules/solid.md", { include: "never", roles: ALL })
+
+    const text = await readFile(local(), "utf8")
+    expect(text).toContain("# mine")
+    expect(text).toContain("skills: { tdd: on }")
+    expect((await readInclusionSettings(root)).global).toEqual({
+      "knowledge/billing.md": { include: "always", roles: ["chat"] },
+      "agent-rules/solid.md": { include: "never", roles: ALL }
+    })
+    expect(await readFile(file(), "utf8")).not.toContain("billing")
   })
 })
