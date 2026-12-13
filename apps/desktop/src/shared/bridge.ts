@@ -60,8 +60,23 @@ export interface SettledAnswers {
 /** Everything onboarding and Settings → Project write to `project.yaml` (the engine's `OnboardingAnswers`). */
 export interface OnboardingAnswers extends QuestionAnswers, SettledAnswers {}
 
-/** A question `project.yaml` answers, or an account (GitHub, Claude for builds), which the user's stored credentials answer. */
-export type QuestionId = keyof QuestionAnswers | "github" | "claude"
+/** A question `project.yaml` answers; an account (GitHub, Claude for builds), which the user's stored credentials answer; or the sandbox, which its built image answers. */
+export type QuestionId = keyof QuestionAnswers | "github" | "claude" | "sandbox"
+
+/** The container runtime a project's sandbox runs on (`project.yaml`'s `sandbox`). */
+export type SandboxRuntime = "docker" | "podman"
+
+/** The image for the current Dockerfile: built; only an earlier Dockerfile's image exists (stale); or none of the project (the engine's `ImageState`). */
+export type ImageState = "built" | "stale" | "missing"
+
+/** The configured sandbox on this machine (the engine's `SandboxStatus`). */
+export type SandboxStatus =
+  | { readonly runtime: SandboxRuntime; readonly state: "notInstalled" }
+  | { readonly runtime: SandboxRuntime; readonly state: "notRunning" }
+  | { readonly runtime: SandboxRuntime; readonly state: "running"; readonly image: { readonly tag: string; readonly state: ImageState } }
+
+/** The image built, by its tag, or why not (the engine's `ImageBuilt`). */
+export type ImageBuilt = { readonly ok: true; readonly image: string } | { readonly ok: false; readonly reason: string }
 
 /** Why an option is recommended or disabled, as data; the renderer words it from the locale. */
 export type Reason =
@@ -76,6 +91,7 @@ export type Reason =
   | { readonly kind: "subscription" }
   | { readonly kind: "deviceFlow" }
   | { readonly kind: "ghInstalled" }
+  | { readonly kind: "sandbox"; readonly status: SandboxStatus }
 
 export interface Question {
   readonly id: QuestionId
@@ -301,6 +317,17 @@ export const channels = {
   setupTokenStart: channel<{ readonly project: string; readonly size: TerminalSize }, undefined>(),
   /** Keys typed in the terminal. */
   terminalInput: channel<{ readonly project: string; readonly data: string }, undefined>(),
+  /**
+   * The project's sandbox: its runtime installed, running, and holding the current Dockerfile's
+   * image; `answers` are onboarding's so far, which may name the image's repo.
+   */
+  sandboxStatus: channel<OnboardingRequest, SandboxStatus>(),
+  /** "Start Docker": opens Docker Desktop, or starts the Podman machine; the caller checks again. */
+  startSandbox: channel<SandboxRuntime, undefined>(),
+  /** "Download": opens the runtime vendor's download page in the browser. */
+  openSandboxDownload: channel<SandboxRuntime, undefined>(),
+  /** Builds the image for the current Dockerfile; its output comes back as `imageOutput`. */
+  buildImage: channel<OnboardingRequest, ImageBuilt>(),
   /** Whether the agents Specwright drives are installed. */
   agents: channel<undefined, AgentAvailability>(),
   /** Starts a run on the spec; main hands the project's engine the credentials, decrypted only then. */
@@ -324,6 +351,8 @@ export const events = {
   terminalExit: event<number>(),
   /** A token was captured from `claude setup-token`'s output: what was stored, or why not. */
   claudeCaptured: event<SaveCredentialResult>(),
+  /** Output of the image build the window started, as the runtime wrote it. */
+  imageOutput: event<string>(),
   /** The stored credentials changed outside this window: an account was connected, or GitHub answered 401 and marked it. */
   credentialsChanged: event<null>()
 }

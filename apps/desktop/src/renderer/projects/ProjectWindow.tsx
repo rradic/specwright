@@ -4,6 +4,7 @@ import { Onboarding } from "../onboarding/Onboarding"
 import type { ScreenDefinition } from "../screens/registry"
 import { AgentPicker } from "../shell/AgentPicker"
 import { GitHubAvatar } from "../shell/GitHubAvatar"
+import { ImageBanner } from "../shell/ImageBanner"
 import { ReconnectBanner } from "../shell/ReconnectBanner"
 import { Shell } from "../shell/Shell"
 import { ProjectPicker } from "./ProjectPicker"
@@ -37,7 +38,12 @@ export function ProjectWindow({ project, screens }: { project: string; screens: 
       screens={screens}
       slots={slots}
       settingsProject={setUp ? project : undefined}
-      banners={<ReconnectBanner />}
+      banners={
+        <>
+          <ReconnectBanner />
+          {setUp ? <ImageBanner project={project} /> : null}
+        </>
+      }
       content={setUp ? undefined : <Onboarding project={project} onCreated={() => setSetUp(true)} />}
     />
   )

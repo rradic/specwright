@@ -2,8 +2,10 @@ import type { ReactNode } from "react"
 import type { OverviewUpdate, ProjectOverview, SpecSummary } from "../../shared/bridge"
 import { useOverview } from "../data/overview"
 import { useProject } from "../data/ProjectData"
+import { useSandboxStatus } from "../data/sandbox"
 import { t } from "../i18n/t"
 import { SourceChip } from "../projects/SourceChip"
+import { runtimeName } from "../sandbox/runtime"
 import { colors, fonts, radius } from "../theme/tokens"
 
 /**
@@ -19,6 +21,7 @@ export function Overview() {
     <div style={{ padding: "24px 32px", display: "flex", flexDirection: "column", gap: 20, maxWidth: 960 }}>
       <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>{t("overview.title")}</h1>
       <Body read={data} />
+      <Sandbox project={project} />
     </div>
   )
 }
@@ -72,6 +75,31 @@ function Loaded({ overview }: { overview: ProjectOverview }) {
         <SpecTable specs={specs} />
       )}
     </>
+  )
+}
+
+/** The sandbox and its image, as checked when the Overview opened or the window last got focus. */
+function Sandbox({ project }: { project: string }) {
+  const { data: status, error } = useSandboxStatus(project)
+  let sandbox: string
+  let image: string | undefined
+  if (status === undefined) {
+    sandbox = error ? t("overview.sandbox.checkFailed", { reason: error.message }) : t("overview.sandbox.loading")
+  } else {
+    const runtime = runtimeName(status.runtime)
+    if (status.state === "running") {
+      sandbox = t("overview.sandbox.running", { runtime })
+      image = t(`overview.image.${status.image.state}`)
+    } else {
+      sandbox = t(status.state === "notRunning" ? "overview.sandbox.notRunning" : "overview.sandbox.notInstalled", { runtime })
+      image = t("overview.image.unknown", { runtime })
+    }
+  }
+  return (
+    <dl aria-label={t("overview.sandbox")} style={{ margin: 0, display: "flex", gap: 24, fontSize: 13 }}>
+      <Fact label={t("overview.sandbox")}>{sandbox}</Fact>
+      {image === undefined ? null : <Fact label={t("overview.image")}>{image}</Fact>}
+    </dl>
   )
 }
 

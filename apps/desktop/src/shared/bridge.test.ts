@@ -104,6 +104,12 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
   },
   githubChanged: () => {},
   terminals: { start: () => {}, input: () => {} },
+  sandbox: {
+    status: async () => ({ runtime: "docker", state: "notInstalled" }),
+    start: async () => {},
+    download: async () => {},
+    build: async () => ({ ok: false, reason: "no sandbox in this test" })
+  },
   agents: async () => ({ claude: true }),
   ...overrides
 })
@@ -145,6 +151,10 @@ describe("the typed bridge", () => {
       "specwright:saveGithubClientId",
       "specwright:setupTokenStart",
       "specwright:terminalInput",
+      "specwright:sandboxStatus",
+      "specwright:startSandbox",
+      "specwright:openSandboxDownload",
+      "specwright:buildImage",
       "specwright:agents",
       "specwright:start"
     ])
