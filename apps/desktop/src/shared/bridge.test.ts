@@ -8,6 +8,9 @@ import {
   type OverviewUpdate,
   type ProjectOverview,
   type ProjectTabs,
+  type RoundPlan,
+  type RunHistory,
+  type RunSummary,
   registerHandlers,
   type SessionEvent,
   type SessionRecord,
@@ -68,7 +71,10 @@ function fakeEngine(calls: string[] = []) {
     resume: async () => {
       calls.push("resume")
     },
-    start: async (): Promise<Started> => ({ ok: true, run: "run-1" })
+    start: async (): Promise<Started> => ({ ok: true, run: "run-1" }),
+    plan: async (): Promise<RoundPlan> => ({ goes: [], waits: [], slots: { free: 2, empty: [] } }),
+    history: async (): Promise<RunHistory> => ({ events: [], blocks: [] }),
+    runs: async (): Promise<readonly RunSummary[]> => []
   }
 }
 
@@ -116,6 +122,7 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
     build: async () => ({ ok: false, reason: "no sandbox in this test" })
   },
   agents: async () => ({ claude: true }),
+  liveRuns: () => [],
   chat: stubChat(),
   ...overrides
 })
@@ -221,7 +228,54 @@ describe("the typed bridge", () => {
       "specwright:chatCreate",
       "specwright:chatSend",
       "specwright:chatInterrupt",
-      "specwright:chatRename"
+      "specwright:chatRename",
+      "specwright:buildPlan",
+      "specwright:runs",
+      "specwright:runHistory",
+      "specwright:liveRuns"
+    ])
+  })
+
+  it("asks that project's engine for a lane's plan, runs and a run's history, and main for its live runs (#52)", async () => {
+    const asked: unknown[] = []
+    const at = "2026-12-13T10:00:00.000Z"
+    const history: RunHistory = {
+      events: [{ kind: "run.start", run: "r1", lane: "spec-7-x", at, spec: 7, seq: 1 }],
+      blocks: [{ kind: "text", run: "r1", at, seq: 2, ticket: 8, role: "implementer", step: "implement", text: "hi" }]
+    }
+    const summary: RunSummary = { run: "r1", start: at, merged: [], failed: [] }
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          engines: {
+            reload: () => {},
+            get: (project) => ({
+              ...fakeEngine(),
+              history: async (spec, run) => {
+                asked.push(["history", project, spec, run])
+                return history
+              },
+              runs: async (spec) => {
+                asked.push(["runs", project, spec])
+                return [summary]
+              }
+            })
+          },
+          liveRuns: () => [
+            { project: "/repos/app", run: "r1", lane: "spec-7-x", spec: 7, since: at },
+            { project: "/repos/other", run: "r9", lane: "spec-1-y", spec: 1, since: at }
+          ]
+        })
+      )
+    )
+
+    expect(await bridge.runHistory({ project: "/repos/app", spec: 7, run: "r1" })).toEqual(history)
+    expect(await bridge.runs({ project: "/repos/app", spec: 7 })).toEqual([summary])
+    expect((await bridge.buildPlan({ project: "/repos/app", spec: 7 })).slots.free).toBe(2)
+    expect((await bridge.liveRuns("/repos/app")).map((r) => r.run)).toEqual(["r1"])
+    expect(asked).toEqual([
+      ["history", "/repos/app", 7, "r1"],
+      ["runs", "/repos/app", 7]
     ])
   })
 

@@ -1,4 +1,4 @@
-import { hasLiveRun, type LiveRun, nextLiveRuns, type RunEvent, type RunsInput } from "@specwright/core"
+import { hasLiveRun, type LiveRun, nextLiveRuns, type OutputBlock, type RunEvent, type RunsInput } from "@specwright/core"
 import { ENGINE_EXITED, type OverviewUpdate } from "../shared/bridge"
 import type { ProjectEngine } from "./handlers"
 import type { ProjectEngineHost } from "./windows"
@@ -8,6 +8,7 @@ export interface EngineProcess {
   readonly engine: ProjectEngine & {
     subscribeOverview(onUpdate: (update: OverviewUpdate) => void): () => void
     subscribe(onEvent: (event: RunEvent) => void): () => void
+    subscribeOutput(onOutput: (block: OutputBlock) => void): () => void
     stopRun(run: string): Promise<void>
   }
   /** Closes the connection and ends the process. */
@@ -32,6 +33,10 @@ export interface ProjectEnginesOptions {
   readonly onUnauthorized?: () => void
   /** The live runs changed: main shows or updates the tray (ticket #48). */
   readonly onRuns?: (live: readonly LiveRun[]) => void
+  /** A project's engine emitted a run event: main sends it to the project's window (#52). */
+  readonly onRunEvent?: (project: string, event: RunEvent) => void
+  /** A project's engine emitted a worker output block: main sends it to the project's window (#52). */
+  readonly onOutput?: (project: string, block: OutputBlock) => void
 }
 
 /** The tag the engine's GitHub client fails a 401 with. */
@@ -84,7 +89,10 @@ export function createProjectEngines(
       refresh: watch(() => engine.refresh()),
       pause: watch(() => engine.pause()),
       resume: watch(() => engine.resume()),
-      start: watch((spec: number, o: Parameters<ProjectEngine["start"]>[1]) => engine.start(spec, o))
+      start: watch((spec: number, o: Parameters<ProjectEngine["start"]>[1]) => engine.start(spec, o)),
+      plan: watch((spec: number) => engine.plan(spec)),
+      history: watch((spec: number, run: string) => engine.history(spec, run)),
+      runs: watch((spec: number) => engine.runs(spec))
     }
   }
   const engines: ProjectEngines = {
@@ -107,7 +115,12 @@ export function createProjectEngines(
         listeners.get(path)?.(update)
       })
       started.engine.subscribe((event) => {
-        if (running.get(path) === started) follow({ kind: "event", project: path, event })
+        if (running.get(path) !== started) return
+        follow({ kind: "event", project: path, event })
+        options.onRunEvent?.(path, event)
+      })
+      started.engine.subscribeOutput((block) => {
+        if (running.get(path) === started) options.onOutput?.(path, block)
       })
       running.set(path, started)
     },
@@ -158,8 +171,12 @@ function exitedEngine(code: number): EngineProcess["engine"] {
     pause: fail,
     resume: fail,
     start: fail,
+    plan: fail,
+    history: fail,
+    runs: fail,
     stopRun: fail,
     subscribeOverview: () => () => {},
-    subscribe: () => () => {}
+    subscribe: () => () => {},
+    subscribeOutput: () => () => {}
   }
 }

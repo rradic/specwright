@@ -18,6 +18,8 @@ export default defineConfig({
     build: { rolldownOptions: { output: { format: "cjs", entryFileNames: "[name].cjs" } } }
   },
   renderer: {
-    plugins: [react()]
+    plugins: [react()],
+    // Core's run types and pure folds (the Build screen, #52) come from its source, as in main.
+    resolve: { conditions: ["@specwright/source", "browser", "module", "import", "default"] }
   }
 })

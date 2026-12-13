@@ -237,7 +237,10 @@ void app.whenReady().then(async () => {
     onUnauthorized: () => {
       if (github.unauthorized()) tellWindows()
     },
-    onRuns: showRuns
+    onRuns: showRuns,
+    // The Build screen follows these after reading the run's history (#52); a closed window gets nothing.
+    onRunEvent: (project, event) => windows.send(project, eventChannel("runEvent"), event),
+    onOutput: (project, block) => windows.send(project, eventChannel("workerOutput"), block)
   })
   const terminals = createSetupTokenTerminals({
     spawn: spawnSetupToken,
@@ -316,6 +319,7 @@ void app.whenReady().then(async () => {
           buildProjectImage(project, answers, (chunk) => windows.send(project, eventChannel("imageOutput"), chunk))
       },
       agents: async () => ({ claude: await onPath("claude") }),
+      liveRuns: () => engines.live(),
       chat,
       windows: {
         open: (path) => windows.open(path),
