@@ -60,7 +60,7 @@ export {
 } from "./build/engine.js"
 export { containerImages, DEFAULT_DOCKERFILE, effectiveImage, type Image, type Images } from "./build/image.js"
 export type { AgentOutput, AgentRequest, AgentResult, ExecResult, OpenSandbox, Sandbox, SandboxSession } from "./build/sandbox.js"
-export { type SandcastleRun, type SandcastleSandboxOptions, sandcastleSandbox } from "./build/sandcastle.js"
+export { type ProviderOptions, type SandcastleRun, type SandcastleSandboxOptions, sandcastleSandbox } from "./build/sandcastle.js"
 export type { AgentConnection, AgentEvent, AgentOptions, AgentTool, ChatAgent, SettingSource } from "./chat/agent.js"
 export type {
   ArtifactDecision,
@@ -194,6 +194,14 @@ export {
   type SkillItem,
   type SkillScope
 } from "./library/rules.js"
+export {
+  listSkillInclusion,
+  type SkillInclusionEntry,
+  type SkillMount,
+  setSkillInclusion,
+  skillAllowlist,
+  skillsForRole
+} from "./library/skill-inclusion.js"
 export { type LocalTrackerOptions, localTracker } from "./local/tracker.js"
 export {
   collectProblems,

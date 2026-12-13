@@ -280,24 +280,32 @@ const readOptional = (file: string) =>
   })
 
 /** One entry as written, with the defaults where it says nothing usable; an unknown role is dropped. */
-function inclusionOf(value: unknown): Inclusion {
+function inclusionOf(value: unknown, fallback: Inclusion = DEFAULT_INCLUSION): Inclusion {
   const entry = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {}
-  const include = INCLUSION_MODES.find((m) => m === entry.include) ?? DEFAULT_INCLUSION.include
-  const roles = Array.isArray(entry.roles) ? INCLUSION_ROLES.filter((r) => (entry.roles as unknown[]).includes(r)) : DEFAULT_INCLUSION.roles
+  const include = INCLUSION_MODES.find((m) => m === entry.include) ?? fallback.include
+  const roles = Array.isArray(entry.roles) ? INCLUSION_ROLES.filter((r) => (entry.roles as unknown[]).includes(r)) : fallback.roles
   return { include, roles }
 }
 
-async function readKnowledgeKey(file: string): Promise<Record<string, Inclusion>> {
+/** The value at `path` in a YAML file, `undefined` when the file is missing, invalid or has none there. */
+async function readYamlAt(file: string, path: readonly string[]): Promise<unknown> {
   const text = await readOptional(file)
-  if (text === undefined) return {}
+  if (text === undefined) return undefined
   let value: unknown
   try {
     value = parse(text)
   } catch {
-    return {}
+    return undefined
   }
-  const knowledge = typeof value === "object" && value !== null ? (value as Record<string, unknown>).knowledge : undefined
-  if (typeof knowledge !== "object" || knowledge === null || Array.isArray(knowledge)) return {}
+  for (const key of path) value = typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined
+  return value
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
+
+async function readKnowledgeKey(file: string): Promise<Record<string, Inclusion>> {
+  const knowledge = await readYamlAt(file, ["knowledge"])
+  if (!isRecord(knowledge)) return {}
   return Object.fromEntries(Object.entries(knowledge).map(([key, entry]) => [key, inclusionOf(entry)]))
 }
 
@@ -330,6 +338,47 @@ export async function writeInclusionSetting(root: string, scope: "project" | "gl
   node.flow = true
   if (!isMap(doc.get("knowledge"))) doc.set("knowledge", doc.createNode({}))
   doc.setIn(["knowledge", key], node)
+  await mkdir(dirname(file), { recursive: true })
+  await writeFile(file, String(doc))
+}
+
+/**
+ * The skill switches that differ from the defaults (#78), all in the gitignored `local.yaml`'s
+ * `skills:`: `project:` keyed by the skill's project path, `global:` by the skill's name (a
+ * plugin's as `plugin:skill`). A field an entry leaves out or gets wrong takes `fallback`'s.
+ */
+export async function readSkillSettings(root: string, fallback: (scope: "project" | "global") => Inclusion): Promise<InclusionSettings> {
+  const read = async (scope: "project" | "global") => {
+    const entries = await readYamlAt(settingsFile(root, "global"), ["skills", scope])
+    if (!isRecord(entries)) return {}
+    return Object.fromEntries(Object.entries(entries).map(([key, entry]) => [key, inclusionOf(entry, fallback(scope))]))
+  }
+  const [project, global] = await Promise.all([read("project"), read("global")])
+  return { project, global }
+}
+
+/** Writes one skill's switch to `local.yaml` (created), or drops it with `undefined`; other keys and comments stay. */
+export async function writeSkillSetting(
+  root: string,
+  scope: "project" | "global",
+  key: string,
+  inclusion: Inclusion | undefined
+): Promise<void> {
+  const file = settingsFile(root, "global")
+  const text = await readOptional(file)
+  if (text === undefined && inclusion === undefined) return
+  const doc = parseDocument(text ?? "")
+  if (doc.errors.length > 0) throw new ConfigError({ reason: "yaml", file, message: `Invalid YAML in ${file}: ${doc.errors[0]?.message}` })
+  if (inclusion === undefined) {
+    if (!doc.hasIn(["skills", scope, key])) return
+    doc.deleteIn(["skills", scope, key])
+  } else {
+    const node = doc.createNode({ include: inclusion.include, roles: INCLUSION_ROLES.filter((r) => inclusion.roles.includes(r)) })
+    node.flow = true
+    if (!isMap(doc.get("skills"))) doc.set("skills", doc.createNode({}))
+    if (!isMap(doc.getIn(["skills", scope]))) doc.setIn(["skills", scope], doc.createNode({}))
+    doc.setIn(["skills", scope, key], node)
+  }
   await mkdir(dirname(file), { recursive: true })
   await writeFile(file, String(doc))
 }

@@ -24,6 +24,9 @@
  * `canUseTool`.
  * For knowledge (#77): `systemPrompt: { type: "preset", preset: "claude_code", append }`, which keeps
  * Claude Code's own prompt and adds `append` after it; recorded on the session's first request.
+ * For skills (#78): `skills?: string[] | 'all'`, an allowlist of skill names (a SKILL.md's `name` or
+ * folder, `plugin:skill` for a plugin's); unlisted skills are hidden from the model and refused by
+ * the Skill tool, their files untouched.
  */
 
 import { cp, mkdir, readdir, rm, stat } from "node:fs/promises"
@@ -255,6 +258,7 @@ export function sdkChatAgent(
           ...(options.appendSystemPrompt === undefined
             ? {}
             : { systemPrompt: { type: "preset", preset: "claude_code", append: options.appendSystemPrompt } }),
+          ...(options.skills === undefined ? {} : { skills: [...options.skills] }),
           ...(options.tools === undefined ? {} : { hooks: toolHooks(options.tools) }),
           ...(options.approve === undefined ? {} : { canUseTool: canUseTool(options.approve) }),
           ...(options.inProcessTools === undefined ? {} : inProcess(options.inProcessTools))

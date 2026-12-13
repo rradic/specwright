@@ -8,6 +8,7 @@ import { mkdirSync } from "node:fs"
 import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
+import type { InclusionRole } from "@specwright/core"
 import type { AppState, SessionHistory, SessionHistoryQuery, SessionRecord } from "../app-state/app-state.js"
 import { takeOverTree } from "../build/takeover.js"
 import type { IncludedItem } from "../library/inclusion.js"
@@ -249,6 +250,11 @@ export interface ChatOptions {
    * engine's `includedItems`, #77); without it, sessions get no knowledge.
    */
   readonly knowledge?: (project: string) => Promise<readonly IncludedItem[]>
+  /**
+   * The names of the project's skills included for any of `roles` (the project engine's
+   * `skillAllowlist`, #78): a project session's allowlist. Without it, sessions get every skill.
+   */
+  readonly skills?: (project: string, roles: readonly InclusionRole[]) => Promise<readonly string[]>
   readonly now?: () => Date
   readonly newId?: () => string
 }
@@ -259,6 +265,8 @@ interface Message {
   readonly attachments: readonly Attachment[]
   /** The Library's Always items for the session (#77), appended to the system prompt if this message opens the agent. */
   readonly system?: string
+  /** The session's skill allowlist (#78), given to the agent if this message opens it. */
+  readonly skills?: readonly string[]
 }
 
 interface Live {
@@ -334,10 +342,13 @@ export function createChat({
   },
   tracker,
   knowledge,
+  skills,
   now = () => new Date(),
   newId = () => crypto.randomUUID()
 }: ChatOptions): Chat {
   const live = new Map<string, Live>()
+  /** Whether a project session's messages wait for the Library to be read: its knowledge or its skills. */
+  const libraryRead = knowledge !== undefined || skills !== undefined
   const listeners = new Set<(update: ChatUpdate) => void>()
   const publish = (update: ChatUpdate) => {
     for (const l of listeners) l(update)
@@ -432,7 +443,8 @@ export function createChat({
   }
 
   const scratchOf = (id: string) => join(scratch, id)
-  const connect = (session: SessionRecord, l: Live, system: string | undefined): AgentConnection => {
+  const connect = (session: SessionRecord, l: Live, message: Pick<Message, "system" | "skills">): AgentConnection => {
+    const { system, skills: allowed } = message
     if (l.connection) return l.connection
     let cwd = session.project
     if (cwd !== null && session.takeoverTicket !== undefined) cwd = takeOverTree(cwd, session.takeoverTicket)
@@ -447,6 +459,7 @@ export function createChat({
         permissionMode: session.permissionMode,
         settingSources: session.project === null ? ["user"] : ["project", "user"],
         ...(system === undefined ? {} : { appendSystemPrompt: system }),
+        ...(allowed === undefined ? {} : { skills: allowed }),
         ...(session.model === undefined ? {} : { model: session.model }),
         ...(session.sdkSessionId === undefined ? {} : { resume: session.sdkSessionId }),
         approve: (call, signal) => ask(session.id, l, call, signal),
@@ -487,7 +500,7 @@ export function createChat({
     l.working = true
     publishStatus(id)
     try {
-      connect(session, l, message.system).send(forAgent(message))
+      connect(session, l, message).send(forAgent(message))
     } catch (e) {
       onAgent(id, { kind: "turn-end", reason: "error", message: e instanceof Error ? e.message : String(e) })
     }
@@ -602,13 +615,22 @@ export function createChat({
    * chips mention after the hand-attached ones, and the Always items for the system prompt.
    */
   const withKnowledge = async (session: SessionRecord, message: Message): Promise<Message> => {
-    if (session.project === null || knowledge === undefined) return message
-    // A Library that can't be read (Problems says why) doesn't hold the message back.
-    const items = await knowledge(session.project).catch(() => [])
+    const { project } = session
+    if (project === null || !libraryRead) return message
     const roles = sessionRoles(session.takeoverTicket !== undefined)
+    // A Library that can't be read (Problems says why) doesn't hold the message back.
+    const [items, allowed] = await Promise.all([
+      knowledge === undefined ? [] : knowledge(project).catch(() => []),
+      skills === undefined ? undefined : skills(project, roles).catch(() => undefined)
+    ])
     const auto = autoAttachments(items, roles, message.text, message.attachments)
     const system = knowledgePrompt(items, roles)
-    return { ...message, attachments: [...message.attachments, ...auto], ...(system === undefined ? {} : { system }) }
+    return {
+      ...message,
+      attachments: [...message.attachments, ...auto],
+      ...(system === undefined ? {} : { system }),
+      ...(allowed === undefined ? {} : { skills: allowed })
+    }
   }
 
   /** A take-over session, its agent not in a turn: what "Hand back" and "Discard" act on. */
@@ -627,7 +649,7 @@ export function createChat({
       update(id, { takeoverTicket: ticket })
       const chip = { chip: { kind: "ticket", number: ticket }, label, content: context } as const
       const message = { text, attachments: [spec === undefined ? chip : { ...chip, spec }] }
-      if (knowledge === undefined) startTurn(id, message)
+      if (!libraryRead) startTurn(id, message)
       else {
         // The Library is read before the turn starts.
         const run = withKnowledge(record(id), message)
@@ -676,7 +698,7 @@ export function createChat({
       }
       const pending = sends.get(id)
       const { project } = record(id)
-      if (chips.length === 0 && pending === undefined && (project === null || knowledge === undefined)) {
+      if (chips.length === 0 && pending === undefined && (project === null || !libraryRead)) {
         place({ text, attachments: [] })
         return Promise.resolve()
       }

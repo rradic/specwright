@@ -92,3 +92,19 @@ export function estimateTokens(
   }
   return estimate
 }
+
+/** Where a skill or slash command comes from: the project, the user's own folders, or a plugin. */
+export type SkillScope = "project" | "global" | "plugin"
+
+/**
+ * A skill's inclusion when none is set (#78): the project's are on for chat and every build role;
+ * the user's and plugins' on for chat only, so a run never depends on a personal skill by accident.
+ * A skill is a switch: `never` is off, any other mode on.
+ */
+export function defaultSkillInclusion(scope: SkillScope): Inclusion {
+  return { include: "always", roles: scope === "project" ? INCLUSION_ROLES : ["chat"] }
+}
+
+/** Whether a skill with this setting reaches an agent playing `role`. */
+export const skillIncluded = (inclusion: Inclusion, role: InclusionRole): boolean =>
+  inclusion.include !== "never" && inclusion.roles.includes(role)

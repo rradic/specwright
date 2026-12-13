@@ -36,6 +36,7 @@ import {
   frontier,
   type Gate,
   type Inclusion,
+  type InclusionRole,
   idleFinish,
   isOpen,
   type LaneCommit,
@@ -90,6 +91,13 @@ import {
   type SkillItem,
   type SkillScope
 } from "../library/rules.js"
+import {
+  listSkillInclusion,
+  type SkillInclusionEntry,
+  setSkillInclusion,
+  skillAllowlist,
+  skillsForRole
+} from "../library/skill-inclusion.js"
 import { findLane, lanesOf } from "../local/lane.js"
 import { collectProblems, type Problem, type ProjectFile, readProjectFile } from "../problems/problems.js"
 import { renderPrompt } from "../prompts/render.js"
@@ -251,6 +259,12 @@ export interface Engine {
   setInclusion(tab: InclusionTab, scope: LibraryScope, path: string, inclusion: Inclusion): Promise<void>
   /** Every document and agent rule with its inclusion and content (#77), from the working tree: what a chat session is given. */
   includedItems(): Promise<IncludedItem[]>
+  /** Every listed skill's inclusion (#78), the default where `local.yaml` sets none. */
+  skillInclusion(): Promise<SkillInclusionEntry[]>
+  /** Includes a listed skill or not, and for which roles (#78), in `local.yaml`; the skill itself is never changed. */
+  setSkillInclusion(scope: SkillScope, path: string, inclusion: Inclusion): Promise<void>
+  /** The names of the skills included for any of `roles` (#78): a chat session's allowlist. */
+  skillAllowlist(roles: readonly InclusionRole[]): Promise<string[]>
   /** Runs one of the chat agent's tracker tools over the tracker (ADR 0007, #62); a proposal in the answer is not published. */
   trackerTool(name: string, input: unknown): Promise<ToolAnswer>
   /** Publishes a proposal the human accepted through the tracker; an edit against `hash` when given (Overwrite). */
@@ -641,7 +655,7 @@ export function createEngine(options: EngineOptions): Engine {
       }
       const published = { base: synced.base, laneEndRed: false }
       await closeUnpublished(r, laneTree)
-      laneBox = await sandbox.open({ worktree: laneTree, image: r.image, env: r.env, claude: r.claude })
+      laneBox = withSkills(await sandbox.open({ worktree: laneTree, image: r.image, env: r.env, claude: r.claude }))
       const box = laneBox
       const laneStart = (await git.raw(["rev-parse", lane])).trim()
       const preflight = await runGate(box, gateCommands("merge", laneStart), gateOutput(r, undefined, undefined), r.stop.signal)
@@ -746,7 +760,7 @@ export function createEngine(options: EngineOptions): Engine {
       await tracker.claim(n)
       await onLane(() => addWorktree(root, tree, branch, lane))
       treeAdded = true
-      const opened = await sandbox.open({ worktree: tree, image: r.image, env: r.env, claude: r.claude })
+      const opened = withSkills(await sandbox.open({ worktree: tree, image: r.image, env: r.env, claude: r.claude }))
       box = opened
       const [{ value: item }, { value: specItem }] = await Promise.all([tracker.item(n), tracker.spec(r.spec)])
       const work = { n, branch, issue: item.body, spec: specItem.body }
@@ -799,6 +813,16 @@ export function createEngine(options: EngineOptions): Engine {
     }
     return merged
   }
+
+  /**
+   * A worker's sandbox whose every agent call is given the user's skills included for its role, as
+   * the working tree's `local.yaml` sets them now (#78); the project's come with the repo.
+   */
+  const withSkills = (box: SandboxSession): SandboxSession => ({
+    agent: async (request) => box.agent({ ...request, skills: await skillsForRole({ root, home }, request.role) }),
+    exec: (...args) => box.exec(...args),
+    close: () => box.close()
+  })
 
   /**
    * The Library's items a build role gets for the ticket, its body and its spec's the text they
@@ -1400,6 +1424,9 @@ export function createEngine(options: EngineOptions): Engine {
     inclusion: () => listInclusion({ root, home, paths: config.paths }),
     setInclusion: (tab, scope, path, inclusion) => setInclusion({ root, home, paths: config.paths }, tab, scope, path, inclusion),
     includedItems: () => includedItems({ root, home, paths: config.paths }),
+    skillInclusion: () => listSkillInclusion({ root, home }),
+    setSkillInclusion: (scope, path, inclusion) => setSkillInclusion({ root, home }, scope, path, inclusion),
+    skillAllowlist: (roles) => skillAllowlist({ root, home }, roles),
     trackerTool: (name, input) => runTrackerTool(tracker, name, input),
     publishProposal: (proposal, hash) => publishProposal(tracker, proposal, hash),
     subscribeOverview(onUpdate) {

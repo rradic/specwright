@@ -3,9 +3,10 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { RunOptions, RunResult } from "@ai-hero/sandcastle"
+import { docker } from "@ai-hero/sandcastle/sandboxes/docker"
 import { describe, expect, test } from "vitest"
 import type { AgentOutput } from "./build/sandbox.js"
-import { type SandcastleRun, sandcastleSandbox } from "./index.js"
+import { type ProviderOptions, type SandcastleRun, sandcastleSandbox } from "./index.js"
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: "Ada",
@@ -136,6 +137,30 @@ describe("the sandcastle sandbox", () => {
     const session = await sandcastleSandbox({ runtime: "podman", run }).open({ worktree: "/w", image: "i:1", env: IDENTITY, claude: "k" })
     await session.agent({ role: "fixer", agent: IMPLEMENTER, prompt: "p", signals: [], onOutput: () => {} })
     expect(calls[0]?.sandbox.name).toBe("podman")
+  })
+
+  test("an agent given the user's skills runs in a container with each mounted read-only under its home; one without, with none (#78)", async () => {
+    const { calls, run } = recording()
+    const made = new Map<unknown, ProviderOptions>()
+    const provider = (_runtime: "docker" | "podman", o: ProviderOptions) => {
+      const p = docker(o)
+      made.set(p, o)
+      return p
+    }
+    const session = await sandcastleSandbox({ runtime: "docker", run, provider }).open({
+      worktree: "/w",
+      image: "i:1",
+      env: IDENTITY,
+      claude: "k"
+    })
+    const tdd = await mkdtemp(join(tmpdir(), "specwright-skill-tdd-"))
+    const skills = [{ host: tdd, path: ".claude/skills/tdd" }]
+    await session.agent({ role: "implementer", agent: IMPLEMENTER, prompt: "p", signals: [], onOutput: () => {}, skills })
+    await session.agent({ role: "reviewer", agent: IMPLEMENTER, prompt: "p", signals: [], onOutput: () => {} })
+
+    const mountsOf = (i: number) => made.get(calls[i]?.sandbox)?.mounts
+    expect(mountsOf(0)).toEqual([{ hostPath: tdd, sandboxPath: "~/.claude/skills/tdd", readonly: true }])
+    expect(mountsOf(1)).toEqual([])
   })
 
   test("an OAuth token goes in as CLAUDE_CODE_OAUTH_TOKEN, an API key as ANTHROPIC_API_KEY, with the git identity", async () => {

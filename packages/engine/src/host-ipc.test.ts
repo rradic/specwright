@@ -204,6 +204,13 @@ function scriptedEngine() {
     async includedItems() {
       return []
     },
+    async skillInclusion() {
+      return []
+    },
+    async setSkillInclusion() {},
+    async skillAllowlist() {
+      return []
+    },
     async saveDocument(tab, scope, path, content, hash) {
       calls.push(["saveDocument", tab, scope, path, content, hash])
       return { ok: false, theirs: "Theirs\n", hash: "h2" }

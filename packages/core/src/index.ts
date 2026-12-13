@@ -18,6 +18,7 @@ export { type Frontier, type FrontierInput, frontier, ownedByOther, READY_FOR_AG
 export { idleFinish } from "./idle-finish.js"
 export {
   DEFAULT_INCLUSION,
+  defaultSkillInclusion,
   estimateTokens,
   INCLUSION_MODES,
   INCLUSION_ROLES,
@@ -29,6 +30,8 @@ export {
   mentions,
   type RoleEstimate,
   resolveInclusion,
+  type SkillScope,
+  skillIncluded,
   TOKEN_WARNING
 } from "./inclusion.js"
 export { type LaneDoneInput, laneDone } from "./lane-done.js"
