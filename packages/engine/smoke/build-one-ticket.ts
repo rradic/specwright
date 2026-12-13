@@ -50,7 +50,17 @@ const built = await engine.buildImage((chunk) => process.stdout.write(chunk))
 if (!built.ok) throw new Error(`Image build failed: ${built.reason}`)
 console.log(`Image: ${built.image}`)
 
-engine.subscribeOutput(({ ticket, role, chunk }) => process.stdout.write(`[#${ticket} ${role}] ${chunk}`))
+engine.subscribeOutput((block) => {
+  const text =
+    block.kind === "text"
+      ? block.text
+      : block.kind === "tool-call"
+        ? `→ ${block.name} ${block.input}\n`
+        : block.kind === "tool-result"
+          ? `← ${block.output}\n`
+          : block.chunk
+  process.stdout.write(`[#${block.ticket ?? "lane"} ${block.role}] ${text}`)
+})
 const finished = new Promise<string>((resolve) =>
   engine.subscribe((event) => {
     console.log(`event: ${JSON.stringify(event)}`)

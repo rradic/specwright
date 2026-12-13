@@ -38,11 +38,13 @@ export {
   type Overview,
   type OverviewSpec,
   type OverviewUpdate,
+  type RunHistory,
+  type RunSummary,
   type Started,
   type WorkerOutput
 } from "./build/engine.js"
 export { containerImages, DEFAULT_DOCKERFILE, effectiveImage, type Image, type Images } from "./build/image.js"
-export type { AgentRequest, AgentResult, ExecResult, OpenSandbox, Sandbox, SandboxSession } from "./build/sandbox.js"
+export type { AgentOutput, AgentRequest, AgentResult, ExecResult, OpenSandbox, Sandbox, SandboxSession } from "./build/sandbox.js"
 export { type SandcastleRun, type SandcastleSandboxOptions, sandcastleSandbox } from "./build/sandcastle.js"
 export { captureSetupToken, maskSetupToken, maskSetupTokenOutput, watchSetupToken } from "./claude-auth/setup-token.js"
 export {

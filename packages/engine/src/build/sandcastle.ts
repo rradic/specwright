@@ -15,7 +15,7 @@ import { type AgentProvider, type AgentStreamEvent, claudeCode, type RunOptions,
 import { docker } from "@ai-hero/sandcastle/sandboxes/docker"
 import { podman } from "@ai-hero/sandcastle/sandboxes/podman"
 import { claudeCredentialLabel } from "../app-state/credential-label.js"
-import type { Sandbox } from "./sandbox.js"
+import type { AgentOutput, Sandbox } from "./sandbox.js"
 
 /** Sandcastle's `run`, a port so tests can check the options the engine hands it. */
 export type SandcastleRun = (options: RunOptions) => Promise<RunResult>
@@ -61,11 +61,36 @@ const shell = (command: string): AgentProvider => ({
   parseStreamLine: () => []
 })
 
-/** What a person reads from an agent's stream: its text and a line per tool call; raw JSON stays out. */
-const readable = (event: AgentStreamEvent): string | undefined => {
-  if (event.type === "text") return event.message
-  if (event.type === "toolCall") return `→ ${event.name} ${event.formattedArgs}\n`
-  return undefined
+/**
+ * An agent's stream as blocks: sandcastle's text and tool calls as they are, and each tool's result
+ * read from the raw stream-json line that carries it (a user message's `tool_result` blocks).
+ */
+const blocks = (event: AgentStreamEvent): AgentOutput[] => {
+  if (event.type === "text") return [{ kind: "text", text: event.message }]
+  if (event.type === "toolCall") return [{ kind: "tool-call", name: event.name, input: event.formattedArgs }]
+  return toolResults(event.line)
+}
+
+const toolResults = (line: string): AgentOutput[] => {
+  if (!line.startsWith("{")) return []
+  let json: unknown
+  try {
+    json = JSON.parse(line)
+  } catch {
+    return []
+  }
+  const message = json as { type?: unknown; message?: { content?: unknown } }
+  if (message.type !== "user" || !Array.isArray(message.message?.content)) return []
+  return message.message.content.flatMap((part: { type?: unknown; content?: unknown }) =>
+    part?.type === "tool_result" ? [{ kind: "tool-result" as const, output: resultText(part.content) }] : []
+  )
+}
+
+/** A `tool_result`'s content: a string, or content blocks whose text parts are kept. */
+const resultText = (content: unknown): string => {
+  if (typeof content === "string") return content
+  if (!Array.isArray(content)) return ""
+  return content.map((c: { type?: unknown; text?: unknown }) => (c?.type === "text" && typeof c.text === "string" ? c.text : "")).join("")
 }
 
 export function sandcastleSandbox(options: SandcastleSandboxOptions): Sandbox {
@@ -96,8 +121,7 @@ export function sandcastleSandbox(options: SandcastleSandboxOptions): Sandbox {
             ...base(
               role,
               (event) => {
-                const chunk = readable(event)
-                if (chunk) onOutput(chunk)
+                for (const block of blocks(event)) onOutput(block)
               },
               signal
             ),

@@ -1,12 +1,24 @@
 /**
  * A run's files under `.specwright/logs/spec-<n>/` (spec #19): `run.lock`, which keeps one run per
- * lane, and the run's folder `<runId>/` with `events.jsonl` and one `<ticket>-<role>.log` per
- * worker role. Writes are synchronous so the file's order is the emit order.
+ * lane, and the run's folder `<runId>/` with `events.jsonl` and one `<ticket>-<role>.jsonl` of
+ * worker output blocks per worker role (#51). Writes are synchronous so the file's order is the
+ * emit order. The folders are the only record of a lane's runs: no index, never pruned.
  */
 import { appendFileSync } from "node:fs"
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { decodeEventLine, encodeEventLine, type RunEvent } from "@specwright/core"
+import {
+  decodeEventLine,
+  decodeOutputLine,
+  encodeEventLine,
+  encodeOutputLine,
+  type FinishReason,
+  type OutputBlock,
+  type OutputBody,
+  type OutputRole,
+  type RunEvent,
+  type Step
+} from "@specwright/core"
 
 export interface RunLock {
   readonly runId: string
@@ -94,23 +106,181 @@ export async function ignoreRunFiles(root: string): Promise<void> {
   await writeFile(file, `${text}${text && !text.endsWith("\n") ? "\n" : ""}${missing.join("\n")}\n`)
 }
 
-export class RunLog {
-  private constructor(readonly dir: string) {}
+/** Where a block comes from: its ticket (absent for lane output), its role and its step. */
+export interface OutputSource {
+  readonly ticket: number | undefined
+  readonly role: OutputRole
+  readonly step: Step | undefined
+}
 
+export class RunLog {
+  private constructor(
+    readonly dir: string,
+    private seq: number
+  ) {}
+
+  /** Opens a run's folder; numbering goes on after the highest `seq` already in it. */
   static async open(dir: string): Promise<RunLog> {
     await mkdir(dir, { recursive: true })
-    return new RunLog(dir)
+    const { events, blocks } = await readHistory(dir)
+    return new RunLog(dir, Math.max(0, ...events.map((e) => e.seq ?? 0), ...blocks.map((b) => b.seq)))
   }
 
-  event(event: RunEvent): void {
-    appendFileSync(join(this.dir, "events.jsonl"), `${encodeEventLine(event)}\n`)
+  /** Writes the event with the run's next `seq`, and returns it so numbered. */
+  event(event: RunEvent): RunEvent {
+    const numbered = { ...event, seq: ++this.seq }
+    appendFileSync(join(this.dir, "events.jsonl"), `${encodeEventLine(numbered)}\n`)
+    return numbered
   }
 
-  /** `<ticket>-<role>.log`, or `lane-<role>.log` for output no ticket owns (the preflight and lane-end gates and their fix passes). */
-  output(ticket: number | undefined, role: string, chunk: string): void {
-    appendFileSync(join(this.dir, `${ticket ?? "lane"}-${role}.log`), chunk)
+  /**
+   * Writes a block with the run's next `seq` to `<ticket>-<role>.jsonl`, or `lane-<role>.jsonl` for
+   * output no ticket owns (the preflight and lane-end gates and the lane-end fix pass); returns it.
+   */
+  output(run: string, at: string, source: OutputSource, body: OutputBody): OutputBlock {
+    const block = {
+      ...body,
+      run,
+      at,
+      seq: ++this.seq,
+      ...(source.ticket === undefined ? {} : { ticket: source.ticket }),
+      role: source.role,
+      ...(source.step === undefined ? {} : { step: source.step })
+    } as OutputBlock
+    appendFileSync(join(this.dir, `${source.ticket ?? "lane"}-${source.role}.jsonl`), `${encodeOutputLine(block)}\n`)
+    return block
   }
 }
+
+/** A run's events (in the order written) and its output blocks (in `seq` order). */
+export interface RunHistory {
+  readonly events: readonly RunEvent[]
+  readonly blocks: readonly OutputBlock[]
+}
+
+const lines = (text: string) => text.split("\n").filter(Boolean)
+
+/**
+ * Reads a run's folder. A line that doesn't decode is skipped: the last one may be half written
+ * while the run goes on, and the live stream delivers it whole.
+ */
+export async function readHistory(dir: string): Promise<RunHistory> {
+  const events = lines(await readFile(join(dir, "events.jsonl"), "utf8").catch(() => "")).flatMap((line) => {
+    const decoded = decodeEventLine(line)
+    return decoded.ok ? [decoded.event] : []
+  })
+  const files = (await readdir(dir).catch(() => [] as string[])).filter((f) => f.endsWith(".jsonl") && f !== "events.jsonl")
+  const blocks: OutputBlock[] = []
+  for (const file of files) {
+    for (const line of lines(await readFile(join(dir, file), "utf8").catch(() => ""))) {
+      const decoded = decodeOutputLine(line)
+      if (decoded.ok) blocks.push(decoded.block)
+    }
+  }
+  return { events, blocks: blocks.sort((a, b) => a.seq - b.seq) }
+}
+
+/** The folder of run `run`, on whichever lane it ran; `undefined` when no lane has it. */
+export async function findRunDir(root: string, run: string): Promise<string | undefined> {
+  if (run === "" || run.includes("/") || run.includes("\\") || run.startsWith(".")) return undefined
+  const logs = join(root, ".specwright", "logs")
+  const specs = (await readdir(logs, { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory()).map((d) => d.name)
+  for (const spec of specs.sort()) {
+    const dir = join(logs, spec, run)
+    const found = await readFile(join(dir, "events.jsonl"), "utf8").then(
+      () => true,
+      () => false
+    )
+    if (found) return dir
+  }
+  return undefined
+}
+
+/** One of a lane's runs, as its folder tells it (#51). `end` and `reason` are absent while it has no `run.finish`. */
+export interface RunSummary {
+  readonly run: string
+  readonly start: string
+  readonly end?: string
+  readonly reason?: FinishReason
+  readonly message?: string
+  /** Tickets whose last `worker.*` event in the run is a merge, in ticket order. */
+  readonly merged: readonly number[]
+  /** Tickets whose last `worker.*` event in the run is a failure, in ticket order. */
+  readonly failed: readonly number[]
+}
+
+/** The lane's runs, newest first, read from its log folders; a folder without a `run.start` is skipped. */
+export async function listRuns(root: string, spec: number): Promise<RunSummary[]> {
+  const dir = specLogDir(root, spec)
+  const runs = (await readdir(dir, { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory()).map((d) => d.name)
+  const summaries: RunSummary[] = []
+  for (const run of runs.sort().reverse()) {
+    const { events } = await readHistory(join(dir, run))
+    const start = events.find((e) => e.kind === "run.start")
+    if (!start) continue
+    const finish = events.find((e) => e.kind === "run.finish")
+    const last = new Map<number, RunEvent["kind"]>()
+    for (const e of events) if (e.kind === "worker.merged" || e.kind === "worker.failed") last.set(e.ticket, e.kind)
+    const having = (kind: RunEvent["kind"]) =>
+      [...last]
+        .filter(([, k]) => k === kind)
+        .map(([t]) => t)
+        .sort((a, b) => a - b)
+    summaries.push({
+      run,
+      start: start.at,
+      ...(finish ? { end: finish.at, reason: finish.reason, ...(finish.message === undefined ? {} : { message: finish.message }) } : {}),
+      merged: having("worker.merged"),
+      failed: having("worker.failed")
+    })
+  }
+  return summaries
+}
+
+/**
+ * The run as one text: every event and block in `seq` order (events without one, written before
+ * #51, first, in file order). Each entry starts `#<seq> <at>`; a block's text follows on its own lines.
+ */
+export function exportText(history: RunHistory): string {
+  type Entry = { readonly seq: number; readonly text: string }
+  const entries: Entry[] = [
+    ...history.events.map((e) => ({ seq: e.seq ?? 0, text: eventText(e) })),
+    ...history.blocks.map((b) => ({ seq: b.seq, text: blockText(b) }))
+  ]
+  return `${entries
+    .sort((a, b) => a.seq - b.seq)
+    .map((e) => e.text)
+    .join("\n")}\n`
+}
+
+const eventText = (event: RunEvent) => {
+  const { kind, seq, at, run: _run, lane: _lane, ...rest } = event
+  const fields = Object.entries(rest)
+    .map(([k, v]) => `${k}=${JSON.stringify(v)}`)
+    .join(" ")
+  return `#${seq ?? "-"} ${at} ${kind}${fields ? ` ${fields}` : ""}`
+}
+
+const blockText = (block: OutputBlock) => {
+  const who = `${block.ticket === undefined ? "lane" : `#${block.ticket}`} ${block.role}${block.step ? ` (${block.step})` : ""}`
+  const head = `#${block.seq} ${block.at} ${block.kind} ${who}`
+  const body =
+    block.kind === "text"
+      ? block.text
+      : block.kind === "tool-call"
+        ? `${block.name} ${block.input}`
+        : block.kind === "tool-result"
+          ? block.output
+          : block.chunk
+  return `${head}\n${indent(body)}`
+}
+
+const indent = (text: string) =>
+  text
+    .replace(/\n$/, "")
+    .split("\n")
+    .map((l) => `    ${l}`)
+    .join("\n")
 
 /** The lane commits a run's `worker.merged` events name: the merges that passed their gate. */
 export async function mergedCommits(root: string, spec: number, runId: string): Promise<Set<string>> {

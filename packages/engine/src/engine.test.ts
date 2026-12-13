@@ -7,6 +7,7 @@ import { decodeEventLine, LOOP_PART, type RunEvent } from "@specwright/core"
 import { simpleGit } from "simple-git"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest"
 import { type FakeImages, fakeImages } from "./build/image.fake.js"
+import { closeDeadLog } from "./build/run-log.js"
 import { type FakeAgent, type FakeSandbox, fakeSandbox } from "./build/sandbox.fake.js"
 import { type FakeGitHub, fakeGitHub } from "./github/server.fake.js"
 import {
@@ -244,9 +245,11 @@ describe("the engine", () => {
     await h.engine.start(1, { credentials: CREDENTIALS })
     await h.finished
 
-    expect(h.output).toContainEqual({ run: RUN_ID, ticket: 2, role: "implementer", chunk: "writing hello.txt\n" })
+    expect(h.output).toContainEqual(
+      expect.objectContaining({ kind: "text", run: RUN_ID, ticket: 2, role: "implementer", text: "writing hello.txt\n" })
+    )
     expect(h.output.some((o) => o.role === "gate")).toBe(true)
-    expect(await readFile(join(runDir(root), "2-implementer.log"), "utf8")).toContain("writing hello.txt")
+    expect(await readFile(join(runDir(root), "2-implementer.jsonl"), "utf8")).toContain("writing hello.txt")
     expect(await readFile(join(runDir(root), "events.jsonl"), "utf8")).not.toContain("writing hello.txt")
   })
 
@@ -360,8 +363,12 @@ describe("the engine", () => {
       expect(events.filter((e) => e.kind === "gate.result").at(-1)).toMatchObject({ gate: "lane-end", passed: true })
       // The fixer's uncommitted change is committed on the lane, and its output has no ticket.
       expect(await git(root, ["ls-tree", "--name-only", LANE])).toContain("checked.txt")
-      expect(h.output).toContainEqual({ run: RUN_ID, role: "fixer", chunk: "adding checked.txt\n" })
-      expect(await readFile(join(runDir(root), "lane-fixer.log"), "utf8")).toBe("adding checked.txt\n")
+      const fixed = h.output.filter((o) => o.role === "fixer")
+      expect(fixed.map(({ seq: _, ...o }) => o)).toEqual([
+        { kind: "text", run: RUN_ID, at: AT.toISOString(), role: "fixer", step: "fix", text: "adding checked.txt\n" }
+      ])
+      const lines = (await readFile(join(runDir(root), "lane-fixer.jsonl"), "utf8")).trim().split("\n")
+      expect(lines.map((l) => JSON.parse(l))).toEqual(fixed)
     })
   })
 
@@ -515,7 +522,7 @@ describe("the engine", () => {
 
       const steps = events.flatMap((e) => (e.kind === "step.start" ? [e.step] : []))
       expect(steps).toEqual(["implement", "review", "fix", "merge"])
-      expect(events.find((e) => e.kind === "decision.raised")).toEqual({
+      expect(events.find((e) => e.kind === "decision.raised")).toMatchObject({
         kind: "decision.raised",
         run: RUN_ID,
         lane: LANE,
@@ -1104,7 +1111,8 @@ describe("stop, crash and instructions", () => {
     const closed = (await readFile(oldLog, "utf8")).trim().split("\n").map(decodeEventLine)
     expect(closed.at(-1)).toEqual({
       ok: true,
-      event: { kind: "run.finish", run: old, lane: LANE, at: AT.toISOString(), reason: "error", message: "process died" }
+      // The dead run's log, written before #51, had no seq; its closing event starts the numbering.
+      event: { kind: "run.finish", run: old, lane: LANE, at: AT.toISOString(), reason: "error", message: "process died", seq: 1 }
     })
     expect(events.find((e) => e.kind === "lock.takeover")).toMatchObject({ previous: old, pid: dead.pid })
     expect(resumed).toBe(true)
@@ -1197,6 +1205,254 @@ describe("stop, crash and instructions", () => {
     expect(await git(root, ["ls-tree", "--name-only", LANE])).toMatch(/hello\.txt[\s\S]*lane\.txt/)
     expect(events.find((e) => e.kind === "instruction.dropped")).toMatchObject({ ticket: 2, text: "Too late." })
     expect(events.at(-1)).toMatchObject({ kind: "run.finish", reason: "done" })
+    // Delivered at the step boundary after the first implement step, before the resumed one starts.
+    const delivered = events.findIndex((e) => e.kind === "instruction.delivered")
+    expect(events[delivered]).toMatchObject({ ticket: 2, text: "Also write lane.txt.", step: "implement" })
+    const implementSteps = events.flatMap((e, i) => (e.kind === "step.start" && e.step === "implement" ? [i] : []))
+    expect(implementSteps).toHaveLength(2)
+    expect(implementSteps[0]).toBeLessThan(delivered)
+    expect(delivered).toBeLessThan(implementSteps[1] as number)
+    expect(events.filter((e) => e.kind === "instruction.dropped")).toHaveLength(1)
+  })
+
+  test("an instruction queued during a red merge gate reaches the fix pass and is delivered at the merge step", async () => {
+    const root = await project()
+    let h: Host | undefined
+    const redImplementer: FakeAgent = async ({ exec }) => {
+      await h?.engine.instruct(RUN_ID, 2, "Keep red.txt out.")
+      await exec("echo red > red.txt && git add red.txt && git commit -q -m 'Add red (#2)'")
+      return COMPLETE
+    }
+    const fixer: FakeAgent = async ({ exec, prompt }) => {
+      expect(prompt).toContain("Keep red.txt out.")
+      await exec("git rm -q red.txt")
+      return COMPLETE
+    }
+    // The implementer has no session to resume here, so the instruction waits for the merge gate's fix pass.
+    const noResume: Sandbox = {
+      async open(o) {
+        const s = await (h as Host).sandbox.open(o)
+        return { ...s, agent: async (req) => ({ ...(await s.agent(req)), session: undefined }) }
+      }
+    }
+    h = await host(root, { implementer: redImplementer, fixer }, { real: noResume })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    const events = await h.finished
+
+    expect(events.find((e) => e.kind === "instruction.delivered")).toMatchObject({ ticket: 2, text: "Keep red.txt out.", step: "merge" })
+    expect(events.some((e) => e.kind === "instruction.dropped")).toBe(false)
+    expect(events.at(-1)).toMatchObject({ kind: "run.finish", reason: "done" })
+  })
+})
+
+describe("worker output, seq and the run's history (#51)", () => {
+  /** An implementer that speaks, calls a tool and reads its result before committing. */
+  const talker: FakeAgent = async (turn) => {
+    turn.say("Reading the ticket.")
+    turn.tool("Bash", "echo hello > hello.txt")
+    turn.result("(no output)")
+    return implementer(turn)
+  }
+
+  test("the agent's stream comes out as typed blocks in <ticket>-<role>.jsonl and on the subscription", async () => {
+    const root = await project({}, GREEN())
+    const h = await host(root, { implementer: talker })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    await h.finished
+
+    const at = AT.toISOString()
+    const said = h.output.filter((o) => o.role === "implementer")
+    expect(said.map(({ seq: _, ...o }) => o)).toEqual([
+      { kind: "text", run: RUN_ID, at, ticket: 2, role: "implementer", step: "implement", text: "Reading the ticket." },
+      {
+        kind: "tool-call",
+        run: RUN_ID,
+        at,
+        ticket: 2,
+        role: "implementer",
+        step: "implement",
+        name: "Bash",
+        input: "echo hello > hello.txt"
+      },
+      { kind: "tool-result", run: RUN_ID, at, ticket: 2, role: "implementer", step: "implement", output: "(no output)" },
+      { kind: "text", run: RUN_ID, at, ticket: 2, role: "implementer", step: "implement", text: "writing hello.txt\n" }
+    ])
+    const file = (name: string) =>
+      readFile(join(runDir(root), name), "utf8").then((t) =>
+        t
+          .trim()
+          .split("\n")
+          .map((l) => JSON.parse(l) as WorkerOutput)
+      )
+    expect(await file("2-implementer.jsonl")).toEqual(said)
+    // The preflight and lane-end gates' output has no ticket and no step; the merge gate's is the ticket's, in its merge step.
+    const laneGate = await file("lane-gate.jsonl")
+    expect(laneGate.length).toBeGreaterThan(0)
+    expect(laneGate.every((b) => b.kind === "gate-output" && b.ticket === undefined && b.step === undefined)).toBe(true)
+    const ticketGate = await file("2-gate.jsonl")
+    expect(ticketGate.every((b) => b.kind === "gate-output" && b.ticket === 2 && b.step === "merge")).toBe(true)
+    expect(ticketGate.map((b) => (b.kind === "gate-output" ? b.chunk : "")).join("")).toContain("$ true")
+    expect(await exists(join(runDir(root), "2-implementer.log"))).toBe(false)
+    expect(await readFile(join(runDir(root), "events.jsonl"), "utf8")).not.toContain("Reading the ticket.")
+  })
+
+  test("events and blocks share one seq, increasing from 1 with no gap", async () => {
+    const root = await project({}, GREEN())
+    const h = await host(root, { implementer: talker })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    await h.finished
+
+    const seqs = [...h.events.map((e) => e.seq), ...h.output.map((o) => o.seq)].sort((a, b) => (a ?? 0) - (b ?? 0))
+    expect(seqs).toEqual(seqs.map((_, i) => i + 1))
+    expect(h.events[0]).toMatchObject({ kind: "run.start", seq: 1 })
+    const eventSeqs = h.events.map((e) => e.seq ?? 0)
+    expect(eventSeqs).toEqual([...eventSeqs].sort((a, b) => a - b))
+  })
+
+  test("a subscriber that joins midway, merged with history(run) by seq, sees every event and block exactly once", async () => {
+    const root = await project({}, GREEN())
+    let release = () => {}
+    const paused = new Promise<void>((r) => {
+      release = r
+    })
+    let reached = () => {}
+    const midway = new Promise<void>((r) => {
+      reached = r
+    })
+    const waits: FakeAgent = async (turn) => {
+      turn.say("Before the pause.")
+      reached()
+      await paused
+      turn.say("After the pause.")
+      return implementer(turn)
+    }
+    const h = await host(root, { implementer: waits })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    await midway
+
+    // The screen subscribes first, then reads the history, then follows the live streams.
+    const live: (RunEvent | WorkerOutput)[] = []
+    h.engine.subscribe((e) => live.push(e))
+    h.engine.subscribeOutput((o) => live.push(o))
+    const past = await h.engine.history(RUN_ID)
+    expect(past.events[0]).toMatchObject({ kind: "run.start" })
+    expect(past.blocks).toContainEqual(expect.objectContaining({ kind: "text", text: "Before the pause." }))
+    release()
+    await h.finished
+
+    const seen = new Map<number, unknown>()
+    for (const item of [...past.events, ...past.blocks]) seen.set(item.seq as number, item)
+    for (const item of live) if (!seen.has(item.seq as number)) seen.set(item.seq as number, item)
+    const everything = [...h.events, ...h.output]
+    expect([...seen.keys()].sort((a, b) => a - b)).toEqual(everything.map((x) => x.seq).sort((a, b) => (a ?? 0) - (b ?? 0)))
+    for (const item of everything) expect(seen.get(item.seq as number)).toEqual(item)
+    // And the history after the end is the whole run.
+    const after = await h.engine.history(RUN_ID)
+    expect(after.events).toEqual(h.events)
+    expect([...after.blocks].sort((a, b) => a.seq - b.seq)).toEqual([...h.output].sort((a, b) => a.seq - b.seq))
+  })
+
+  test("history of an unknown run is NotFound", async () => {
+    const root = await project()
+    const h = await host(root)
+    await expect(h.engine.history("2020-01-01T00-00-00Z")).rejects.toMatchObject({ _tag: "NotFound" })
+  })
+
+  test("exportRun writes every event and block of the run as one text file, in seq order", async () => {
+    const root = await project({}, GREEN())
+    const h = await host(root, { implementer: talker })
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    await h.finished
+    const out = join(await mkdtemp(join(tmpdir(), "specwright-export-")), "run.log")
+    await h.engine.exportRun(RUN_ID, out)
+
+    const text = await readFile(out, "utf8")
+    const all = [...h.events, ...h.output].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
+    const lines = text.trimEnd().split("\n")
+    // One entry per item, each starting with its seq, in seq order.
+    const numbered = lines.filter((l) => /^#\d+ /.test(l)).map((l) => Number(l.slice(1, l.indexOf(" "))))
+    expect(numbered).toEqual(all.map((x) => x.seq))
+    expect(text).toContain("run.start")
+    expect(text).toContain("Reading the ticket.")
+    expect(text).toContain("Bash")
+    expect(text).toContain("(no output)")
+    expect(text).toContain("$ true")
+    expect(text).toContain("run.finish")
+  })
+})
+
+describe("the lane's runs (#51)", () => {
+  const ev = (run: string, at: string, body: Record<string, unknown>) => JSON.stringify({ run, lane: LANE, at, ...body })
+
+  test("listed from the log folders, newest first: start, end, finish reason, merged and failed tickets; a dead run closed", async () => {
+    const root = await project()
+    const logs = join(root, ".specwright/logs/spec-1")
+    const done = "2026-12-10T08-00-00Z"
+    const died = "2026-12-11T09-00-00Z"
+    await mkdir(join(logs, done), { recursive: true })
+    await mkdir(join(logs, died), { recursive: true })
+    await writeFile(
+      join(logs, done, "events.jsonl"),
+      `${[
+        ev(done, "2026-12-10T08:00:00.000Z", { kind: "run.start", spec: 1 }),
+        ev(done, "2026-12-10T08:01:00.000Z", { kind: "worker.failed", ticket: 3, reason: "blocked" }),
+        ev(done, "2026-12-10T08:02:00.000Z", { kind: "worker.merged", ticket: 2, commit: "abc1234" }),
+        ev(done, "2026-12-10T08:03:00.000Z", { kind: "worker.failed", ticket: 4, reason: "red" }),
+        ev(done, "2026-12-10T08:04:00.000Z", { kind: "worker.merged", ticket: 4, commit: "def5678" }),
+        ev(done, "2026-12-10T08:05:00.000Z", { kind: "run.finish", reason: "nothing-ready" })
+      ].join("\n")}\n`
+    )
+    await writeFile(
+      join(logs, died, "events.jsonl"),
+      `${[
+        ev(died, "2026-12-11T09:00:00.000Z", { kind: "run.start", spec: 1 }),
+        ev(died, "2026-12-11T09:01:00.000Z", { kind: "worker.failed", ticket: 5, reason: "stopped by user" })
+      ].join("\n")}\n`
+    )
+    // A folder without events (not a run) is skipped.
+    await mkdir(join(logs, "stray"), { recursive: true })
+    await closeDeadLog(root, 1, died, LANE, "2026-12-11T10:00:00.000Z")
+
+    const h = await host(root)
+    expect(await h.engine.runs(1)).toEqual([
+      {
+        run: died,
+        start: "2026-12-11T09:00:00.000Z",
+        end: "2026-12-11T10:00:00.000Z",
+        reason: "error",
+        message: "process died",
+        merged: [],
+        failed: [5]
+      },
+      {
+        run: done,
+        start: "2026-12-10T08:00:00.000Z",
+        end: "2026-12-10T08:05:00.000Z",
+        reason: "nothing-ready",
+        merged: [2, 4],
+        failed: [3]
+      }
+    ])
+  })
+
+  test("a live run has no end yet; a lane that never ran has no runs", async () => {
+    const root = await project()
+    let release = () => {}
+    const paused = new Promise<void>((r) => {
+      release = r
+    })
+    const h = await host(root, {
+      implementer: async (turn) => {
+        await paused
+        return implementer(turn)
+      }
+    })
+    expect(await h.engine.runs(1)).toEqual([])
+    await h.engine.start(1, { credentials: CREDENTIALS })
+    expect(await h.engine.runs(1)).toEqual([{ run: RUN_ID, start: AT.toISOString(), merged: [], failed: [] }])
+    release()
+    await h.finished
+    expect(await h.engine.runs(1)).toMatchObject([{ run: RUN_ID, end: AT.toISOString(), reason: "done", merged: [2], failed: [] }])
   })
 })
 

@@ -65,7 +65,7 @@ A run between its `run.start` and its end: its `run.finish`, a `lock.takeover` n
 _Avoid_: active build, running job
 
 **Run event**:
-One thing that happened in a run (`run.start`, `round.start`, `worker.start`, `step.start`, `step.finish`, `gate.result` (preflight, merge or lane-end, passed or not), `worker.failed`, `worker.merged`, `decision.raised`, `tracker.waiting`, `lock.takeover` (a start took over a dead run's lock), `instruction.dropped` (the worker finished before an instruction reached it), `round.finish`, and `run.finish` with why the run ended: `done`, `nothing-ready`, `round-cap`, `stopped`, `rate-limited`, `lane-conflict` or `error`), naming its run, lane and time; one schema in core, sent over IPC and written as one line of `events.jsonl`.
+One thing that happened in a run (`run.start`, `round.start`, `worker.start`, `step.start`, `step.finish`, `gate.result` (preflight, merge or lane-end, passed or not), `worker.failed`, `worker.merged`, `decision.raised`, `tracker.waiting`, `lock.takeover` (a start took over a dead run's lock), `instruction.delivered` (a queued instruction reached the agent at a step boundary, with that step), `instruction.dropped` (the worker finished before an instruction reached it), `round.finish`, and `run.finish` with why the run ended: `done`, `nothing-ready`, `round-cap`, `stopped`, `rate-limited`, `lane-conflict` or `error`), naming its run, lane, time and `seq` (numbered per run together with the run's worker output); one schema in core, sent over IPC and written as one line of `events.jsonl`.
 _Avoid_: log line, message
 
 **Round**:
@@ -81,7 +81,7 @@ One ticket being built inside a round, in its own sandbox and branch `issue-<n>`
 _Avoid_: job, agent (a worker uses several agents)
 
 **Worker output**:
-What a worker's agents and gates produce while it builds (agent text, tool calls and their results, gate command output), kept as blocks per ticket and role. Shown on the Build screen; never part of the run events.
+What a worker's agents and gates produce while it builds (agent text, tool calls and their results, gate command output), kept as blocks (`text`, `tool-call`, `tool-result`, `gate-output`), each with its run, ticket (none for the preflight and lane-end gates and the lane-end fix pass), role, step and `seq`, in the run's `<ticket>-<role>.jsonl` (`lane-<role>.jsonl`). Shown on the Build screen; never part of the run events.
 _Avoid_: log (the run log is the run events), PTY, transcript
 
 **Take over**:
