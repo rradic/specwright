@@ -16,10 +16,12 @@ export interface ShellProps {
   readonly decisionsWaiting?: number
   /** Shown instead of the active screen, e.g. onboarding before the project is set up; Settings still opens over it. */
   readonly content?: ReactNode
+  /** The set-up project Settings → Project edits; absent before onboarding has written its config. */
+  readonly settingsProject?: string | undefined
 }
 
 /** The window frame from the prototype: top bar, activity bar, the active screen, status bar. */
-export function Shell({ screens, slots = {}, decisionsWaiting = 0, content }: ShellProps) {
+export function Shell({ screens, slots = {}, decisionsWaiting = 0, content, settingsProject }: ShellProps) {
   const bridge = useBridge()
   const ordered = orderScreens(screens)
   const chosen = useUiStore((s) => s.activeScreen)
@@ -38,7 +40,13 @@ export function Shell({ screens, slots = {}, decisionsWaiting = 0, content }: Sh
   }, [bridge])
 
   // Settings is pinned outside the registry and opens over `content` too.
-  const Body = active === "settings" ? Settings : ordered.find((s) => s.id === active)?.component
+  const Screen = ordered.find((s) => s.id === active)?.component
+  let body: ReactNode = content
+  if (active === "settings") {
+    body = <Settings project={settingsProject} />
+  } else if (Screen && !content) {
+    body = <Screen />
+  }
 
   return (
     <div
@@ -54,7 +62,7 @@ export function Shell({ screens, slots = {}, decisionsWaiting = 0, content }: Sh
       <TopBar slots={slots} decisionsWaiting={decisionsWaiting} />
       <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
         <ActivityBar screens={ordered} active={active} onSelect={setActive} />
-        <main style={{ flex: 1, minWidth: 0, overflow: "auto" }}>{Body && (active === "settings" || !content) ? <Body /> : content}</main>
+        <main style={{ flex: 1, minWidth: 0, overflow: "auto" }}>{body}</main>
       </div>
       <StatusBar start={slots.statusStart} end={slots.statusEnd} version={version} />
     </div>

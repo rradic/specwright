@@ -35,8 +35,8 @@ export interface RecentProject extends ProjectSummary {
   readonly lastOpened: string
 }
 
-/** Onboarding's answers so far (the engine's `OnboardingAnswers`); a key is absent until answered. */
-export interface OnboardingAnswers {
+/** The answers to onboarding's questions so far (the engine's `QuestionAnswers`); a key is absent until answered. */
+export interface QuestionAnswers {
   readonly source?: "local" | "github"
   readonly pr?: "github" | "none"
   readonly base?: string
@@ -44,8 +44,24 @@ export interface OnboardingAnswers {
   readonly glossary?: string
 }
 
+/** Who gives tickets `ready-for-agent` (the engine's `ReadyBy`). */
+export type ReadyBy = "human" | "agent"
+
+/** A role an agent plays in a build (the engine's `AgentRole`). */
+export type AgentRole = "implementer" | "reviewer" | "fixer"
+
+/** What "Skip, use defaults" settles and Settings → Project changes (the engine's `SettledAnswers`). */
+export interface SettledAnswers {
+  readonly maxParallel?: number
+  readonly readyBy?: ReadyBy
+  readonly models?: Partial<Record<AgentRole, string>>
+}
+
+/** Everything onboarding and Settings → Project write to `project.yaml` (the engine's `OnboardingAnswers`). */
+export interface OnboardingAnswers extends QuestionAnswers, SettledAnswers {}
+
 /** A question `project.yaml` answers, or Claude for builds, which the user's stored credential answers. */
-export type QuestionId = keyof OnboardingAnswers | "claude"
+export type QuestionId = keyof QuestionAnswers | "claude"
 
 /** Why an option is recommended or disabled, as data; the renderer words it from the locale. */
 export type Reason =
@@ -98,6 +114,25 @@ export interface OnboardingRequest {
   /** The project's folder. */
   readonly project: string
   readonly answers: OnboardingAnswers
+}
+
+/** Settings → Project (the engine's `ProjectSettingsView`): the project's questions and the settled values in effect. */
+export interface ProjectSettingsView {
+  readonly questions: readonly Question[]
+  readonly settled: {
+    readonly maxParallel: number
+    readonly readyBy: ReadyBy
+    readonly models: Readonly<Record<AgentRole, string>>
+  }
+  readonly models: readonly string[]
+  readonly readyBy: readonly ReadyBy[]
+}
+
+/** A change made in Settings → Project: only the fields it changes. */
+export interface ProjectSettingsChange {
+  /** The project's folder. */
+  readonly project: string
+  readonly change: OnboardingAnswers
 }
 
 /** A spec as the Overview lists it (the engine's `SpecSummary`). */
@@ -181,6 +216,10 @@ export const channels = {
   onboarding: channel<OnboardingRequest, OnboardingView>(),
   /** Writes the project's setup from complete answers; nothing is committed. */
   applyOnboarding: channel<OnboardingRequest, undefined>(),
+  /** Settings → Project of a set-up project: the questions onboarding asks and the values it settled. */
+  projectSettings: channel<string, ProjectSettingsView>(),
+  /** Writes a change to `project.yaml` through onboarding's plan, keeping unknown keys and comments; nothing is committed. */
+  saveProjectSettings: channel<ProjectSettingsChange, ProjectSettingsView>(),
   /** The source, base and specs of the project at a folder, read by its engine. */
   overview: channel<string, ProjectOverview>(),
   /** Asks the project's engine to check its tracker for changes now (window focus). */

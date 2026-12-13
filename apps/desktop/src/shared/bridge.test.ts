@@ -69,7 +69,13 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
     view: async () => {
       throw new Error("no view in this test")
     },
-    apply: async () => {}
+    apply: async () => {},
+    settings: async () => {
+      throw new Error("no settings in this test")
+    },
+    saveSettings: async () => {
+      throw new Error("no settings in this test")
+    }
   },
   engines: { get: () => fakeEngine() },
   credentials: {
@@ -101,6 +107,8 @@ describe("the typed bridge", () => {
       "specwright:projectInfo",
       "specwright:onboarding",
       "specwright:applyOnboarding",
+      "specwright:projectSettings",
+      "specwright:saveProjectSettings",
       "specwright:overview",
       "specwright:refresh",
       "specwright:pausePolling",

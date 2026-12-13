@@ -6,6 +6,7 @@ import type {
   OnboardingAnswers,
   OnboardingView,
   ProjectOverview,
+  ProjectSettingsView,
   ProjectSummary,
   RecentProject,
   SaveCredentialResult,
@@ -37,10 +38,12 @@ export interface HandlerDeps {
   readonly describeProject: (path: string) => Promise<ProjectSummary>
   /** The project windows (`createProjectWindows`) and the folder dialog. */
   readonly windows: { open(path: string): Promise<void>; openFolder(): Promise<void> }
-  /** The engine's `onboardingView` and `applyOnboarding`. */
+  /** The engine's `onboardingView`, `applyOnboarding`, `projectSettingsView` and `saveProjectSettings`. */
   readonly setup: {
     view(project: string, answers: OnboardingAnswers): Promise<OnboardingView>
     apply(project: string, answers: OnboardingAnswers): Promise<void>
+    settings(project: string): Promise<ProjectSettingsView>
+    saveSettings(project: string, change: OnboardingAnswers): Promise<ProjectSettingsView>
   }
   /** The user's credentials: app state's rows, sealed and opened with `safeStorage` (the engine's `storeClaudeCredential` and `readCredentials`). */
   readonly credentials: {
@@ -80,6 +83,8 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       await deps.setup.apply(project, answers)
       return undefined
     },
+    projectSettings: (project) => deps.setup.settings(project),
+    saveProjectSettings: ({ project, change }) => deps.setup.saveSettings(project, change),
     overview: (path) => deps.engines.get(path).overview(),
     refresh: async (path) => {
       await deps.engines.get(path).refresh()
