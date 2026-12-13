@@ -23,17 +23,13 @@ function applying(items: readonly IncludedItem[], roles: readonly InclusionRole[
   return [...found.values()]
 }
 
-/** Where an item's file is, as the agent can read it: the project path, or under `~/` for a global one. */
-const whereOf = (item: IncludedItem) =>
-  item.scope === "project" ? item.path : item.kind === "rule" ? `~/${item.path}` : `~/.specwright/knowledge/${item.path}`
-
 /** The appended system prompt: each Always item of the roles with its title, path and content; `undefined` when none. */
 export function knowledgePrompt(items: readonly IncludedItem[], roles: readonly InclusionRole[]): string | undefined {
   const always = applying(items, roles, "", "always")
   if (always.length === 0) return undefined
   return [
     "# Knowledge and rules from the Specwright Library",
-    ...always.map((i) => `## ${i.title} (${whereOf(i)})\n\n${i.content.trim()}`)
+    ...always.map((i) => `## ${i.title} (${i.where})\n\n${i.content.trim()}`)
   ].join("\n\n")
 }
 

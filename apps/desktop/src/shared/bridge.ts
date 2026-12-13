@@ -597,6 +597,7 @@ export interface InclusionEntry {
 
 /** A document or agent rule with its inclusion and content (the engine's `IncludedItem`), what chat sessions are given (#77). */
 export interface IncludedItem extends InclusionItem {
+  readonly where: string
   readonly content: string
 }
 

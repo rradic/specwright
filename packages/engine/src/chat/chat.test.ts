@@ -979,6 +979,7 @@ describe("knowledge in chat sessions (#77)", () => {
     scope: "project",
     kind: "adr",
     path: "docs/adr/0014-use-sqlite.md",
+    where: "docs/adr/0014-use-sqlite.md",
     title: "Use SQLite",
     inclusion: { include: "mentioned", roles: ALL },
     content: "# Use SQLite\n\nWe store sessions in SQLite."
@@ -987,6 +988,7 @@ describe("knowledge in chat sessions (#77)", () => {
     scope: "project",
     kind: "rule",
     path: ".specwright/agent-rules/ui.md",
+    where: ".specwright/agent-rules/ui.md",
     title: "How we build UI",
     inclusion: { include: "always", roles: ["chat", "reviewer"] },
     content: "Buttons say what they do."
@@ -995,6 +997,7 @@ describe("knowledge in chat sessions (#77)", () => {
     scope: "global",
     kind: "rule",
     path: ".specwright/agent-rules/solid.md",
+    where: "~/.specwright/agent-rules/solid.md",
     title: "SOLID",
     inclusion: { include: "always", roles: ["implementer"] },
     content: "Follow SOLID."
@@ -1003,6 +1006,7 @@ describe("knowledge in chat sessions (#77)", () => {
     scope: "global",
     kind: "doc",
     path: "billing.md",
+    where: "~/.specwright/knowledge/billing.md",
     title: "Billing domain",
     inclusion: { include: "mentioned", roles: ["chat"] },
     content: "Invoices are monthly."

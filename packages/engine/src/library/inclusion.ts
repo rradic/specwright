@@ -6,7 +6,7 @@
  * prompts have no inclusion: Claude Code loads the first into every agent, the second are the roles.
  */
 import { readFile, stat } from "node:fs/promises"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 import {
   DEFAULT_INCLUSION,
   estimateTokens,
@@ -102,6 +102,8 @@ async function withInclusion(source: KnowledgeSource) {
 
 /** A document or agent rule as delivery reads it (#77): what core's `resolveInclusion` takes, with its text. */
 export interface IncludedItem extends InclusionItem {
+  /** Where the file is, as an agent can read it: the project path, or under `~/` for a global item. */
+  readonly where: string
   readonly content: string
 }
 
@@ -113,7 +115,8 @@ export async function includedItems(source: KnowledgeSource): Promise<IncludedIt
   const read = await Promise.all(
     (await withInclusion(source)).map(async ({ scope, kind, path, title, inclusion, file }) => {
       const content = await readFile(file, "utf8").catch(() => undefined)
-      return content === undefined ? [] : [{ scope, kind, path, title, inclusion, content }]
+      const where = scope === "project" ? path : `~/${relative(source.home, file)}`
+      return content === undefined ? [] : [{ scope, kind, path, title, inclusion, where, content }]
     })
   )
   return read.flat()

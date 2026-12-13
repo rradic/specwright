@@ -113,19 +113,45 @@ describe("the Library's inclusion (#75)", () => {
         path: "docs/adr/0014-use-sqlite.md",
         title: "Use SQLite",
         inclusion: DEFAULT,
+        where: "docs/adr/0014-use-sqlite.md",
         content: "# Use SQLite\n"
       },
-      { scope: "project", kind: "doc", path: "docs/brief.md", title: "The brief", inclusion: DEFAULT, content: "# The brief\n" },
-      { scope: "global", kind: "doc", path: "billing.md", title: "Billing domain", inclusion: DEFAULT, content: "# Billing domain\n" },
+      {
+        scope: "project",
+        kind: "doc",
+        path: "docs/brief.md",
+        title: "The brief",
+        inclusion: DEFAULT,
+        where: "docs/brief.md",
+        content: "# The brief\n"
+      },
+      {
+        scope: "global",
+        kind: "doc",
+        path: "billing.md",
+        title: "Billing domain",
+        inclusion: DEFAULT,
+        where: "~/.specwright/knowledge/billing.md",
+        content: "# Billing domain\n"
+      },
       {
         scope: "project",
         kind: "rule",
         path: ".specwright/agent-rules/ui.md",
         title: "How we build UI",
         inclusion: { include: "always", roles: ["chat"] },
+        where: ".specwright/agent-rules/ui.md",
         content: "# How we build UI\n"
       },
-      { scope: "global", kind: "rule", path: ".specwright/agent-rules/solid.md", title: "SOLID", inclusion: DEFAULT, content: "# SOLID\n" }
+      {
+        scope: "global",
+        kind: "rule",
+        path: ".specwright/agent-rules/solid.md",
+        title: "SOLID",
+        inclusion: DEFAULT,
+        where: "~/.specwright/agent-rules/solid.md",
+        content: "# SOLID\n"
+      }
     ])
   })
 })
