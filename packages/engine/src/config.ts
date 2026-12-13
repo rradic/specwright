@@ -301,6 +301,16 @@ async function readKnowledgeKey(file: string): Promise<Record<string, Inclusion>
   return Object.fromEntries(Object.entries(knowledge).map(([key, entry]) => [key, inclusionOf(entry)]))
 }
 
+/** The settings files (relative to the root) holding invalid YAML: reads fall back to defaults for them, so Problems names them. */
+export async function invalidSettingsFiles(root: string): Promise<string[]> {
+  const files = [CONFIG_FILE, LOCAL_FILE]
+  const texts = await Promise.all(files.map((f) => readOptional(resolve(root, f))))
+  return files.filter((_, i) => {
+    const text = texts[i]
+    return text !== undefined && parseDocument(text).errors.length > 0
+  })
+}
+
 /** The project's and this person's inclusion settings, read now from the working tree. */
 export async function readInclusionSettings(root: string): Promise<InclusionSettings> {
   const [project, global] = await Promise.all([

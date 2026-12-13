@@ -299,6 +299,7 @@
   "terminal.problems.group.gate": "Gates",
   "terminal.problems.group.inclusion": "Inclusion",
   "terminal.problems.inclusion.missingGlobal": "{name} is set in local.yaml but is not on this machine",
+  "terminal.problems.inclusion.invalidYaml": "{file} is not valid YAML, so its inclusion settings are ignored",
   "terminal.problems.library": "Open the Library",
   "terminal.problems.groupCount": "{name} · {count}",
   "terminal.problems.error": "Error",

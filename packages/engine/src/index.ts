@@ -118,6 +118,7 @@ export {
   ConfigError,
   type GateCommands,
   type InclusionSettings,
+  invalidSettingsFiles,
   LOCAL_FILE,
   loadProjectConfig,
   NO_GATES,

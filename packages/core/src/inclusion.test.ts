@@ -52,11 +52,13 @@ describe("resolveInclusion", () => {
     expect(resolveInclusion([notes], "chat", "ADR 0014")).toEqual([])
   })
 
-  test("gives a mentioned item when the text names its file, with or without .md, any case", () => {
+  test("gives a mentioned item when the text names its file, by name with .md, any case, not by its bare stem", () => {
     expect(paths(resolveInclusion([adr], "chat", "read 0014-use-sqlite.md first"))).toEqual([adr.path])
-    expect(paths(resolveInclusion([adr], "chat", "read 0014-Use-SQLite first"))).toEqual([adr.path])
+    expect(paths(resolveInclusion([adr], "chat", "read 0014-Use-SQLite.MD first"))).toEqual([adr.path])
+    expect(resolveInclusion([adr], "chat", "read 0014-use-sqlite first")).toEqual([])
     const rule = item({ kind: "rule", path: ".specwright/agent-rules/ui.md", title: "How we build UI" })
-    expect(paths(resolveInclusion([rule], "chat", "Mind the UI rules."))).toEqual([rule.path])
+    expect(paths(resolveInclusion([rule], "chat", "Follow ui.md."))).toEqual([rule.path])
+    expect(resolveInclusion([rule], "chat", "Mind the UI rules.")).toEqual([])
     expect(resolveInclusion([rule], "chat", "Build it quickly.")).toEqual([])
   })
 

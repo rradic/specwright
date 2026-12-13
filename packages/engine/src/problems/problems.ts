@@ -20,7 +20,7 @@ import {
   type TouchesWarning
 } from "@specwright/core"
 import { listRuns, readBlocks, readEvents, specLogDir } from "../build/run-log.js"
-import { type AgentRole, LOCAL_FILE, type ProjectConfig } from "../config.js"
+import { type AgentRole, invalidSettingsFiles, LOCAL_FILE, type ProjectConfig } from "../config.js"
 import { listInclusion, missingGlobals } from "../library/inclusion.js"
 import { type PromptRun, renderPrompt } from "../prompts/render.js"
 import { type Diagnostic, type DiagnosticKind, Invalid, type Tracker } from "../tracker.js"
@@ -72,6 +72,12 @@ export type Problem =
   | {
       readonly source: "inclusion"
       readonly level: "warning"
+      readonly kind: "invalid-yaml"
+      readonly target: ProblemTarget
+    }
+  | {
+      readonly source: "inclusion"
+      readonly level: "warning"
       readonly kind: "tokens"
       readonly role: InclusionRole
       readonly tokens: number
@@ -116,8 +122,16 @@ export async function collectProblems({ root, config, tracker, home = homedir() 
 
 async function inclusionProblems(root: string, home: string, config: ProjectConfig): Promise<Problem[]> {
   const source = { root, home, paths: config.paths }
-  const [missing, { estimate }] = await Promise.all([missingGlobals(source), listInclusion(source)])
+  const [missing, { estimate }, invalid] = await Promise.all([missingGlobals(source), listInclusion(source), invalidSettingsFiles(root)])
   return [
+    ...invalid.map(
+      (file): Problem => ({
+        source: "inclusion",
+        level: "warning",
+        kind: "invalid-yaml",
+        target: { kind: "file", path: file.split(sep).join("/") }
+      })
+    ),
     ...missing.map(
       (name): Problem => ({
         source: "inclusion",

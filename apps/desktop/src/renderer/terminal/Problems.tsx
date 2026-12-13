@@ -52,9 +52,14 @@ function message(problem: Problem): string {
         : t("terminal.problems.gate.ticket", { lane: problem.lane, gate, ticket: problem.ticket })
     }
     case "inclusion":
-      return problem.kind === "missing-global"
-        ? t("terminal.problems.inclusion.missingGlobal", { name: `~/.specwright/${problem.name}` })
-        : overMessage(problem.role, problem.tokens)
+      switch (problem.kind) {
+        case "missing-global":
+          return t("terminal.problems.inclusion.missingGlobal", { name: `~/.specwright/${problem.name}` })
+        case "invalid-yaml":
+          return t("terminal.problems.inclusion.invalidYaml", { file: problem.target.kind === "file" ? problem.target.path : "" })
+        case "tokens":
+          return overMessage(problem.role, problem.tokens)
+      }
   }
 }
 

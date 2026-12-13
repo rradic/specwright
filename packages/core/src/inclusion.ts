@@ -41,11 +41,11 @@ const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 const LETTER = "[\\p{L}\\p{N}_]"
 const phrase = (text: string) => new RegExp(`(?<!${LETTER})${escapeRegExp(text)}(?!${LETTER})`, "iu")
 
-/** Whether `text` names the item: an ADR by number (`ADR 0014`, `ADR-0014`), any item by file name (with or without `.md`) or title. */
+/** Whether `text` names the item: an ADR by number (`ADR 0014`, `ADR-0014`), any item by file name (with `.md`) or title. */
 export function mentions(item: Pick<InclusionItem, "kind" | "path" | "title">, text: string): boolean {
   const file = item.path.split(/[\\/]/).pop() ?? item.path
   const stem = file.replace(/\.md$/i, "")
-  const patterns = [phrase(file), phrase(stem)]
+  const patterns = [phrase(file)]
   if (item.title.trim() !== "") patterns.push(phrase(item.title.trim()))
   const number = item.kind === "adr" ? /^(\d+)/.exec(stem)?.[1] : undefined
   if (number !== undefined) patterns.push(new RegExp(`(?<!${LETTER})ADR[ -]${escapeRegExp(number)}(?!\\d)`, "iu"))

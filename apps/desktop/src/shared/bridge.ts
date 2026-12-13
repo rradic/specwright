@@ -504,6 +504,12 @@ export type Problem =
   | {
       readonly source: "inclusion"
       readonly level: "warning"
+      readonly kind: "invalid-yaml"
+      readonly target: ProblemTarget
+    }
+  | {
+      readonly source: "inclusion"
+      readonly level: "warning"
       readonly kind: "tokens"
       readonly role: InclusionRole
       readonly tokens: number

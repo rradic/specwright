@@ -278,6 +278,22 @@ describe("inclusion problems (#75)", () => {
     ])
   })
 
+  it("reports a local.yaml that is not valid YAML, opening the file", async () => {
+    await put(".specwright/project.yaml", "source: local\nbase: main\npr: none\n")
+    await put(".specwright/local.yaml", "knowledge: [unclosed\n")
+
+    const problems = await collectProblems({ root, home, config: await loadProjectConfig(root), tracker: empty })
+
+    expect(problems).toEqual([
+      {
+        source: "inclusion",
+        level: "warning",
+        kind: "invalid-yaml",
+        target: { kind: "file", path: ".specwright/local.yaml" }
+      }
+    ])
+  })
+
   it("warns about a role whose Always items come to more than 20k tokens, opening the Library", async () => {
     await put("docs/big.md", "x".repeat(80_004))
     await put(
