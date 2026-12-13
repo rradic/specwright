@@ -29,6 +29,7 @@ import {
   type SessionRecord,
   type SessionStatus,
   type SettingsResult,
+  type ShellView,
   type SlashCommand,
   type Started,
   sessionOf,
@@ -137,6 +138,14 @@ export interface HandlerDeps {
   readonly terminals: {
     start(project: string, size: TerminalSize): void
     input(project: string, data: string): void
+  }
+  /** The terminal panel's shells of every project window (the engine's `createTerminals`, #65). */
+  readonly shells: {
+    open(project: string, size: TerminalSize): ShellView
+    write(shell: string, data: string): void
+    resize(shell: string, size: TerminalSize): void
+    close(shell: string): void
+    list(project: string): readonly ShellView[]
   }
   /** The project's sandbox (the engine's `projectSandboxStatus`, `startSandbox`, `SANDBOX_DOWNLOAD` and `buildProjectImage`). */
   readonly sandbox: {
@@ -254,6 +263,20 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     },
     terminalInput: ({ project, data }) => {
       deps.terminals.input(project, data)
+      return undefined
+    },
+    shells: (project) => deps.shells.list(project),
+    shellOpen: ({ project, size }) => deps.shells.open(project, size),
+    shellInput: ({ shell, data }) => {
+      deps.shells.write(shell, data)
+      return undefined
+    },
+    shellResize: ({ shell, size }) => {
+      deps.shells.resize(shell, size)
+      return undefined
+    },
+    shellClose: (shell) => {
+      deps.shells.close(shell)
       return undefined
     },
     sandboxStatus: ({ project, answers }) => deps.sandbox.status(project, answers),

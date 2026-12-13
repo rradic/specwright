@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest"
+import { fakePtys } from "./pty.fake.js"
+import { createTerminals, type TerminalEvent } from "./terminals.js"
+
+function setup(scrollback?: number) {
+  const ptys = fakePtys()
+  const events: { project: string; event: TerminalEvent }[] = []
+  const terminals = createTerminals({
+    spawn: ptys.spawn,
+    emit: (project, event) => events.push({ project, event }),
+    ...(scrollback === undefined ? {} : { scrollback })
+  })
+  return { ptys, events, terminals }
+}
+
+describe("the terminal's shells (#65)", () => {
+  it("opens several shells, each in the project's root, numbered in the order they opened", () => {
+    const { ptys, terminals } = setup()
+    const first = terminals.open("/work/shop", { cols: 100, rows: 20 })
+    const second = terminals.open("/work/shop", { cols: 90, rows: 10 })
+    expect(ptys.made.map((p) => p.options)).toEqual([
+      { cwd: "/work/shop", cols: 100, rows: 20 },
+      { cwd: "/work/shop", cols: 90, rows: 10 }
+    ])
+    expect([first.number, second.number]).toEqual([1, 2])
+    expect(first.id).not.toEqual(second.id)
+    expect(terminals.list("/work/shop").map((s) => s.id)).toEqual([first.id, second.id])
+  })
+
+  it("writes keys to and resizes only the shell they name", () => {
+    const { ptys, terminals } = setup()
+    const a = terminals.open("/p", { cols: 80, rows: 24 })
+    const b = terminals.open("/p", { cols: 80, rows: 24 })
+    terminals.write(b.id, "ls\r")
+    terminals.resize(a.id, { cols: 120, rows: 30 })
+    expect(ptys.made.map((p) => ({ written: p.written, sizes: p.sizes }))).toEqual([
+      { written: [], sizes: [{ cols: 120, rows: 30 }] },
+      { written: ["ls\r"], sizes: [] }
+    ])
+  })
+
+  it("sends each shell's output to its project, counting how much it has sent", () => {
+    const { ptys, events, terminals } = setup()
+    const a = terminals.open("/p", { cols: 80, rows: 24 })
+    const b = terminals.open("/q", { cols: 80, rows: 24 })
+    ptys.made[0]?.data("$ ")
+    ptys.made[1]?.data("% ")
+    ptys.made[0]?.data("ls\r\n")
+    expect(events).toEqual([
+      { project: "/p", event: { kind: "output", shell: a.id, data: "$ ", end: 2 } },
+      { project: "/q", event: { kind: "output", shell: b.id, data: "% ", end: 2 } },
+      { project: "/p", event: { kind: "output", shell: a.id, data: "ls\r\n", end: 6 } }
+    ])
+  })
+
+  it("lists a project's shells with their recent output, so a panel that mounts again redraws them", () => {
+    const { ptys, terminals } = setup(8)
+    const a = terminals.open("/p", { cols: 80, rows: 24 })
+    terminals.open("/q", { cols: 80, rows: 24 })
+    ptys.made[0]?.data("hello ")
+    ptys.made[0]?.data("world\r\n")
+    expect(terminals.list("/p")).toEqual([{ id: a.id, number: 1, output: " world\r\n", end: 13 }])
+  })
+
+  it("closes a shell by killing it, and closing the project's window closes all of its shells", () => {
+    const { ptys, events, terminals } = setup()
+    const a = terminals.open("/p", { cols: 80, rows: 24 })
+    terminals.open("/p", { cols: 80, rows: 24 })
+    const other = terminals.open("/q", { cols: 80, rows: 24 })
+    terminals.close(a.id)
+    expect(ptys.made.map((p) => p.killed)).toEqual([true, false, false])
+    terminals.closeAll("/p")
+    expect(ptys.made.map((p) => p.killed)).toEqual([true, true, false])
+    expect(terminals.list("/p")).toEqual([])
+    expect(terminals.list("/q").map((s) => s.id)).toEqual([other.id])
+    // A closed shell's late output reaches no one, and keys to it go nowhere.
+    ptys.made[0]?.data("late")
+    terminals.write(a.id, "x")
+    expect(events).toEqual([])
+    expect(ptys.made[0]?.written).toEqual([])
+  })
+
+  it("tells the project when a shell exits by itself, and forgets it", () => {
+    const { ptys, events, terminals } = setup()
+    const a = terminals.open("/p", { cols: 80, rows: 24 })
+    ptys.made[0]?.exit(0)
+    expect(events).toEqual([{ project: "/p", event: { kind: "exit", shell: a.id, code: 0 } }])
+    expect(terminals.list("/p")).toEqual([])
+  })
+
+  it("numbers a new shell after the project's last one, even once earlier ones closed", () => {
+    const { terminals } = setup()
+    const a = terminals.open("/p", { cols: 80, rows: 24 })
+    terminals.open("/p", { cols: 80, rows: 24 })
+    terminals.close(a.id)
+    expect(terminals.open("/p", { cols: 80, rows: 24 }).number).toBe(3)
+    expect(terminals.open("/q", { cols: 80, rows: 24 }).number).toBe(1)
+  })
+})

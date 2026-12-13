@@ -11,6 +11,7 @@ import {
   createChat,
   createGitHubAuth,
   createInitialCommit,
+  createTerminals,
   describeProject,
   type Endpoint,
   gitPrerequisites,
@@ -27,6 +28,7 @@ import {
   readCredential,
   readCredentials,
   SANDBOX_DOWNLOAD,
+  type SpawnPty,
   saveProjectSettings,
   sdkChatAgent,
   setGitIdentity,
@@ -153,6 +155,18 @@ function spawnSetupToken(size: { cols: number; rows: number }): Pty {
   }
 }
 
+/** A shell of the terminal panel (#65): the user's login shell in a pty, started in the project's root. */
+const spawnShell: SpawnPty = ({ cwd, cols, rows }) => {
+  const pty = spawnPty(SHELL, ["-l"], { name: "xterm-256color", cols, rows, cwd, env: process.env })
+  return {
+    onData: (listener) => void pty.onData(listener),
+    onExit: (listener) => void pty.onExit(listener),
+    write: (data) => pty.write(data),
+    resize: ({ cols, rows }) => pty.resize(cols, rows),
+    kill: () => pty.kill()
+  }
+}
+
 /** The OS keychain (`safeStorage`) seals and opens credentials; nothing is stored when it is unavailable. */
 const keychain: Cipher = {
   async encrypt(plain) {
@@ -247,11 +261,21 @@ void app.whenReady().then(async () => {
     store: (token) => storeClaudeCredential(appState, keychain, token),
     send: (path, ipcName, payload) => windows.send(path, ipcName, payload)
   })
+  const shells = createTerminals({
+    spawn: spawnShell,
+    emit: (project, event) => windows.send(project, eventChannel("shellEvent"), event)
+  })
   const windows = createProjectWindows({
     appState,
     describeProject,
     engines,
-    terminals,
+    // A closed window ends its setup-token command and its shells; shells are never restored (#65).
+    terminals: {
+      stop: (project) => {
+        terminals.stop(project)
+        shells.closeAll(project)
+      }
+    },
     factory: {
       project: (path, bounds, events) => browserWindow(bounds ?? { width: 1440, height: 900 }, { project: path }, events),
       welcome: (events) => browserWindow({ width: 960, height: 640 }, {}, events)
@@ -316,6 +340,7 @@ void app.whenReady().then(async () => {
       },
       engines,
       terminals,
+      shells,
       sandbox: {
         status: (project, answers) => projectSandboxStatus(project, answers, runCommand),
         start: (runtime) => startSandbox(runtime, runCommand),

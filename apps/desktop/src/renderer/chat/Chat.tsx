@@ -7,6 +7,7 @@ import { useProject } from "../data/ProjectData"
 import { t } from "../i18n/t"
 import { secondaryButton } from "../settings/buttons"
 import { changeTabs } from "../shell/changeTabs"
+import { type TerminalLayout, TerminalPanel } from "../terminal/TerminalPanel"
 import { colors, fonts, radius, target } from "../theme/tokens"
 import { useUiStore } from "../ui/store"
 
@@ -15,12 +16,13 @@ type ToolResult = SessionBlock & { kind: "tool-result" }
 
 /**
  * The Chat screen (spec #50, ticket #57): the active session at full height, and a right column
- * whose slots the artifact panel and the terminal fill in later tickets. Every block comes from the
+ * with the artifact panel above the terminal panel (#65), which never covers the session. Every block comes from the
  * session's stored events, so a reopened session shows what it showed.
  */
 export function Chat() {
   const activeTab = useUiStore((s) => s.activeTab)
   const session = activeTab?.kind === "session" ? activeTab.ref : undefined
+  const [terminal, setTerminal] = useState<TerminalLayout>("normal")
   return (
     <div style={{ height: "100%", display: "flex", minHeight: 0 }}>
       <section aria-label={t("chat.label")} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
@@ -30,12 +32,12 @@ export function Chat() {
         aria-label={t("chat.side.label")}
         style={{ width: 360, flex: "0 0 auto", display: "flex", flexDirection: "column", borderLeft: `1px solid ${colors.border}` }}
       >
-        <section aria-label={t("chat.artifacts.label")} style={slot}>
-          <p style={note}>{t("chat.artifacts.empty")}</p>
-        </section>
-        <section aria-label={t("chat.terminal.label")} style={{ ...slot, borderTop: `1px solid ${colors.border}` }}>
-          <p style={note}>{t("chat.terminal.empty")}</p>
-        </section>
+        {terminal === "maximized" ? null : (
+          <section aria-label={t("chat.artifacts.label")} style={slot}>
+            <p style={note}>{t("chat.artifacts.empty")}</p>
+          </section>
+        )}
+        <TerminalPanel layout={terminal} onLayout={setTerminal} />
       </aside>
     </div>
   )
