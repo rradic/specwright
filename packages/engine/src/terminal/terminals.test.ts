@@ -150,6 +150,22 @@ describe("a prepared command (#68)", () => {
     expect(terminals.list("/work/shop")[0]?.prepared).toBe(command)
   })
 
+  it("drops the label at the user's first input, also when the shell lists again", () => {
+    const { ptys, terminals } = setup()
+    const shell = terminals.open("/work/shop", { cols: 80, rows: 24 }, command)
+    ptys.made[0]?.data("$ ")
+    terminals.write(shell.id, "\r")
+    expect(terminals.list("/work/shop")[0]?.prepared).toBeUndefined()
+  })
+
+  it("treats an empty command as none: nothing typed, no label", () => {
+    const { ptys, terminals } = setup()
+    const shell = terminals.open("/work/shop", { cols: 80, rows: 24 }, "")
+    ptys.made[0]?.data("$ ")
+    expect(ptys.made[0]?.written).toEqual([])
+    expect(shell.prepared).toBeUndefined()
+  })
+
   it("refuses a command with a line break, which would run by itself, and opens no shell", () => {
     const { ptys, terminals } = setup()
     expect(() => terminals.open("/p", { cols: 80, rows: 24 }, "git status\nrm -rf x")).toThrow(/line break/)

@@ -289,6 +289,11 @@ export function TerminalPanel({ layout, onLayout, session }: TerminalPanelProps)
             initial={shell}
             claim={() => claimMissed(shell.id)}
             active={visible && shell.id === shown}
+            onInput={() =>
+              setShells((open) =>
+                open.map((one) => (one.id === shell.id && one.prepared !== undefined ? { ...one, prepared: undefined } : one))
+              )
+            }
             selections={selections.current}
           />
         ))}
@@ -306,11 +311,14 @@ function ShellScreen({
   initial,
   claim,
   active,
+  onInput,
   selections
 }: {
   initial: ShellView
   claim: () => readonly ShellEvent[]
   active: boolean
+  /** The user typed in the shell. */
+  onInput: () => void
   /** Where the view says how to read its selection, for ⌘I. */
   selections: Map<string, () => string>
 }) {
@@ -318,6 +326,8 @@ function ShellScreen({
   // What the shell had sent when its view mounted; later output comes as events.
   const first = useRef(initial)
   const claimMissed = useRef(claim)
+  const input = useRef(onInput)
+  input.current = onInput
   const bridge = useBridge()
   const host = useRef<HTMLDivElement>(null)
   const fit = useRef<FitAddon>(undefined)
@@ -354,7 +364,10 @@ function ShellScreen({
     term.write(first.current.output)
     // Output that came between the panel learning of the shell and this view mounting.
     for (const event of claimMissed.current()) if (event.kind === "output") take(event.data, event.end)
-    const typed = term.onData((data) => void bridge.shellInput({ shell: id, data }).catch(() => {}))
+    const typed = term.onData((data) => {
+      input.current()
+      void bridge.shellInput({ shell: id, data }).catch(() => {})
+    })
     const resized = term.onResize((size) => void bridge.shellResize({ shell: id, size }).catch(() => {}))
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => fitter.fit())
     observer?.observe(element)
