@@ -123,7 +123,7 @@ function Export({ spec, run, lane }: { spec: number; run: string; lane: string |
         <span style={{ ...note, fontSize: 12 }}>{t("build.log.exportFailed", { reason: state.reason })}</span>
       ) : null}
       <button type="button" disabled={state.kind === "saving"} onClick={() => void save()} style={secondary}>
-        {t("build.log.export")}
+        {t(state.kind === "saving" ? "build.log.exporting" : "build.log.export")}
       </button>
     </div>
   )
@@ -243,7 +243,7 @@ const time = (iso: string) => {
 
 function filterStyle(on: boolean): CSSProperties {
   return {
-    minHeight: 28,
+    minHeight: target,
     padding: "0 10px",
     borderRadius: radius.control,
     // The chosen filter is a selection: the accent's (Screens 1).
