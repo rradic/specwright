@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query"
-import type { OverviewUpdate } from "../../shared/bridge"
+import { BridgeError, ENGINE_EXITED, type OverviewUpdate } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 
 /** The query key of a project's overview; the engine's pushed updates land under it too. */
@@ -16,7 +16,10 @@ export function useOverview(project: string) {
     queryFn: () =>
       bridge.overview(project).then(
         (overview) => ({ ok: true, overview }),
-        (e: unknown) => ({ ok: false, reason: e instanceof Error ? e.message : String(e) })
+        (e: unknown): OverviewUpdate =>
+          e instanceof BridgeError && e.tag === ENGINE_EXITED
+            ? { ok: false, kind: "engineExited", code: Number(e.message) }
+            : { ok: false, reason: e instanceof Error ? e.message : String(e) }
       )
   })
 }

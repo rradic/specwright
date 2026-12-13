@@ -114,8 +114,14 @@ export interface ProjectOverview {
   readonly specs: readonly SpecSummary[]
 }
 
-/** A fresh overview the engine pushed after its tracker changed, or why it couldn't read one. */
-export type OverviewUpdate = { readonly ok: true; readonly overview: ProjectOverview } | { readonly ok: false; readonly reason: string }
+/**
+ * A fresh overview the engine pushed after its tracker changed, or why it couldn't read one: the
+ * engine's own reason, or that its process exited (main sends the code, the renderer words it).
+ */
+export type OverviewUpdate =
+  | { readonly ok: true; readonly overview: ProjectOverview }
+  | { readonly ok: false; readonly reason: string }
+  | { readonly ok: false; readonly kind: "engineExited"; readonly code: number }
 
 export const channels = {
   /** The running app's version, as packaged. */
@@ -185,6 +191,9 @@ export const ipcChannel = (name: ChannelName): string => `specwright:${name}`
 
 /** The IPC channel an event travels on, shared by main's send and the preload's listener. */
 export const eventChannel = (name: EventName): string => `specwright:event:${name}`
+
+/** The tag of the failure main answers with once a project's engine process has exited; its message is the exit code. */
+export const ENGINE_EXITED = "engineExited"
 
 /** A handler's answer as it crosses IPC: its result, or the message and tag it failed with. */
 type Outcome = { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly message: string; readonly tag?: string }

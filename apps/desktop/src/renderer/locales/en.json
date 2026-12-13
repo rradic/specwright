@@ -87,6 +87,7 @@
   "overview.summary.other": "{count} specs, {open} open",
   "overview.loading": "Reading the project…",
   "overview.error.title": "Can't read this project's specs",
+  "overview.error.engineExited": "The engine process exited with code {code}.",
   "overview.specs.label": "Specs",
   "overview.specs.empty": "No specs yet.",
   "overview.column.number": "Number",

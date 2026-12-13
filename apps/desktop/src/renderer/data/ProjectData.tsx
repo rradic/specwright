@@ -41,6 +41,8 @@ function EngineSync({ project }: { project: string }) {
     const onFocus = () => void bridge.refresh(project).catch(ignore)
     const onVisibility = () =>
       void (document.visibilityState === "hidden" ? bridge.pausePolling(project) : bridge.resumePolling(project)).catch(ignore)
+    // A window that is already hidden when it mounts (restored minimised) must not poll.
+    if (document.visibilityState === "hidden") void bridge.pausePolling(project).catch(ignore)
     window.addEventListener("focus", onFocus)
     document.addEventListener("visibilitychange", onVisibility)
     return () => {

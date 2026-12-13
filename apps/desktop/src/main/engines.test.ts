@@ -59,7 +59,7 @@ describe("project engines (#38)", () => {
 
     fake.exits.get("/a")?.(1)
 
-    expect(got).toEqual([{ ok: false, reason: "The engine process exited with code 1." }])
-    await expect(engines.get("/a").overview()).rejects.toThrow("The engine process exited with code 1.")
+    expect(got).toEqual([{ ok: false, kind: "engineExited", code: 1 }])
+    await expect(engines.get("/a").overview()).rejects.toMatchObject({ _tag: "engineExited", message: "1" })
   })
 })

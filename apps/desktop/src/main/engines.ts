@@ -1,4 +1,4 @@
-import type { OverviewUpdate } from "../shared/bridge"
+import { ENGINE_EXITED, type OverviewUpdate } from "../shared/bridge"
 import type { ProjectEngine } from "./handlers"
 import type { ProjectEngineHost } from "./windows"
 
@@ -26,9 +26,8 @@ export function createProjectEngines(spawn: (path: string, onExit: (code: number
       if (running.has(path)) return
       const started = spawn(path, (code) => {
         if (running.get(path) !== started) return
-        const reason = `The engine process exited with code ${code}.`
-        running.set(path, { engine: exitedEngine(reason), stop: () => {} })
-        onUpdate({ ok: false, reason })
+        running.set(path, { engine: exitedEngine(code), stop: () => {} })
+        onUpdate({ ok: false, kind: "engineExited", code })
       })
       started.engine.subscribeOverview(onUpdate)
       running.set(path, started)
@@ -45,7 +44,8 @@ export function createProjectEngines(spawn: (path: string, onExit: (code: number
   }
 }
 
-function exitedEngine(reason: string): EngineProcess["engine"] {
-  const fail = () => Promise.reject(new Error(reason))
+/** Calls reject with the tag `engineExited` and the exit code as the message; the renderer words it. */
+function exitedEngine(code: number): EngineProcess["engine"] {
+  const fail = () => Promise.reject(Object.assign(new Error(String(code)), { _tag: ENGINE_EXITED }))
   return { overview: fail, refresh: fail, pause: fail, resume: fail, subscribeOverview: () => () => {} }
 }

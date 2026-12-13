@@ -43,7 +43,9 @@ function Body({ read }: { read: OverviewUpdate | undefined }) {
       }}
     >
       <h2 style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>{t("overview.error.title")}</h2>
-      <p style={{ margin: 0, color: colors.textMuted, fontSize: 13, fontFamily: fonts.mono, whiteSpace: "pre-wrap" }}>{read.reason}</p>
+      <p style={{ margin: 0, color: colors.textMuted, fontSize: 13, fontFamily: fonts.mono, whiteSpace: "pre-wrap" }}>
+        {"kind" in read ? t("overview.error.engineExited", { code: read.code }) : read.reason}
+      </p>
     </section>
   )
 }
