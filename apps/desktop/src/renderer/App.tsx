@@ -1,12 +1,19 @@
 import type { Bridge } from "../shared/bridge"
 import { BridgeProvider } from "./bridge/BridgeProvider"
+import { ProjectPicker } from "./projects/ProjectPicker"
 import { registeredScreens } from "./screens/registry"
 import { Shell } from "./shell/Shell"
+import { Welcome } from "./welcome/Welcome"
 
-export function App({ bridge }: { bridge: Bridge }) {
+/** A project window shows the shell for `project`; a window without one shows Welcome. */
+export function App({ bridge, project }: { bridge: Bridge; project?: string | undefined }) {
   return (
     <BridgeProvider bridge={bridge}>
-      <Shell screens={registeredScreens} />
+      {project === undefined ? (
+        <Welcome />
+      ) : (
+        <Shell screens={registeredScreens} slots={{ projectPicker: <ProjectPicker project={project} /> }} />
+      )}
     </BridgeProvider>
   )
 }

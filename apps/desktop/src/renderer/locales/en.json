@@ -14,5 +14,14 @@
   "screen.uml": "Code and UML",
   "screen.library": "Knowledge, skills and rules",
   "screen.sessions": "All sessions",
-  "screen.settings": "Settings"
+  "screen.settings": "Settings",
+  "project.source.local": "Local",
+  "project.source.github": "GitHub",
+  "project.source.unset": "Not set up",
+  "project.openFolder": "Open folder…",
+  "project.recent.label": "Recent projects",
+  "project.picker.label": "Project {name}, {path}",
+  "welcome.title": "Welcome to Specwright",
+  "welcome.lead": "Open a project folder to plan specs and build their tickets.",
+  "welcome.recent.empty": "No recent projects yet."
 }
