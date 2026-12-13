@@ -17,7 +17,7 @@ export {
 export { type Frontier, type FrontierInput, frontier, ownedByOther, READY_FOR_AGENT, type Waiting, type WaitReason } from "./frontier.js"
 export { idleFinish } from "./idle-finish.js"
 export { type LaneDoneInput, laneDone } from "./lane-done.js"
-export { hasLiveRun, type LiveRun, liveRuns, nextLiveRuns, type RunsInput } from "./live-runs.js"
+export { hasLiveRun, hasLiveRunOn, type LiveRun, laneRunToShow, liveRunOf, liveRuns, nextLiveRuns, type RunsInput } from "./live-runs.js"
 export {
   blockBody,
   type DecodedOutputLine,

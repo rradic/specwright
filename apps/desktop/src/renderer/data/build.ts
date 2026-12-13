@@ -1,4 +1,4 @@
-import { nextLiveRuns } from "@specwright/core"
+import { laneRunToShow, nextLiveRuns } from "@specwright/core"
 import { type QueryClient, useQuery } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
 import type { LiveRun, OutputBlock, RunEvent } from "../../shared/bridge"
@@ -30,12 +30,10 @@ export function useLaneRun(project: string, spec: number): { run: string | null 
   const bridge = useBridge()
   const live = useLiveRuns(project)
   const runs = useQuery({ queryKey: runsKey(project, spec), queryFn: () => bridge.runs({ project, spec }) })
-  const liveRun = live.data?.find((r) => r.spec === spec)
-  if (liveRun) return { run: liveRun.run, live: true }
   const error = live.error ?? runs.error
   if (error) return { run: undefined, live: false, error }
   if (live.data === undefined || runs.data === undefined) return { run: undefined, live: false }
-  return { run: runs.data[0]?.run ?? null, live: false }
+  return laneRunToShow(live.data, runs.data, spec)
 }
 
 /** The lane's next round plan (the dry-run), for a lane with no run to show. */

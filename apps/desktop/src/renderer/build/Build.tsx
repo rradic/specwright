@@ -11,11 +11,11 @@ import { useUiStore } from "../ui/store"
 
 /**
  * The Build screen (spec #50, ticket #52): a lane's live or latest run, drawn from its run events
- * and worker output only. The active tab names the lane by its spec: a `run` tab, or a spec's tab.
+ * and worker output only. A `run` tab names the lane by its spec.
  */
 export function Build() {
   const activeTab = useUiStore((s) => s.activeTab)
-  const spec = activeTab?.kind === "run" || activeTab?.kind === "spec" ? Number(activeTab.ref) : undefined
+  const spec = activeTab?.kind === "run" ? Number(activeTab.ref) : undefined
   return spec === undefined || !Number.isInteger(spec) ? <Note text={t("build.noLane")} /> : <LaneBuild key={spec} spec={spec} />
 }
 
@@ -120,7 +120,7 @@ function WorkerShape({ state }: { state: WorkerState }) {
       </span>
     )
   }
-  const color = state === "running" ? statusColors.running : statusColors.blocked
+  const color = state === "running" ? statusColors.running : colors.textSubtle
   const shape: CSSProperties =
     state === "running"
       ? { border: `1.5px solid ${color}`, background: `linear-gradient(90deg, ${color} 50%, transparent 50%)` }
@@ -171,10 +171,9 @@ function WorkerPane({ worker, blocks }: { worker: RunView["rounds"][number]["wor
   )
 }
 
-/** A step's chip: its text says the state; done and failed repeat it in their status colour, the active one is outlined. */
+/** A step's chip: its text says the state; steps are not ticket states, so no status colour; the border style and text carry it, the active one is outlined. */
 function stepStyle(state: StepState): CSSProperties {
-  const color =
-    state === "done" ? statusColors.done : state === "failed" ? statusColors.failed : state === "active" ? colors.text : colors.textSubtle
+  const color = state === "active" || state === "done" || state === "failed" ? colors.text : colors.textSubtle
   return {
     padding: "2px 8px",
     borderRadius: radius.control,
@@ -186,7 +185,7 @@ function stepStyle(state: StepState): CSSProperties {
 
 type Group =
   | { readonly kind: "agent"; readonly block: OutputBlock }
-  | { readonly kind: "gate"; readonly seq: number; readonly chunks: string[] }
+  | { readonly kind: "gate"; readonly seq: number; readonly step: OutputBlock["step"]; readonly chunks: string[] }
 
 /** Runs of consecutive gate output are one terminal; every agent block is its own card. */
 function groupGateOutput(blocks: readonly OutputBlock[]): Group[] {
@@ -194,8 +193,8 @@ function groupGateOutput(blocks: readonly OutputBlock[]): Group[] {
   for (const block of blocks) {
     const last = groups.at(-1)
     if (block.kind !== "gate-output") groups.push({ kind: "agent", block })
-    else if (last?.kind === "gate") last.chunks.push(block.chunk)
-    else groups.push({ kind: "gate", seq: block.seq, chunks: [block.chunk] })
+    else if (last?.kind === "gate" && last.step === block.step) last.chunks.push(block.chunk)
+    else groups.push({ kind: "gate", seq: block.seq, step: block.step, chunks: [block.chunk] })
   }
   return groups
 }

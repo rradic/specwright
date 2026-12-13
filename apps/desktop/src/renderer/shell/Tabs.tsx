@@ -1,3 +1,4 @@
+import { hasLiveRunOn } from "@specwright/core"
 import { useEffect, useState } from "react"
 import type { LiveRun, OverviewUpdate, SessionListItem, SpecSummary, Tab } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
@@ -39,7 +40,7 @@ function describeTab(
     return { title: item.session.title === "" ? t("chat.untitled") : item.session.title, state: item.status.working ? "working" : "idle" }
   }
   if (tab.kind === "run") {
-    const running = live?.some((r) => String(r.spec) === tab.ref)
+    const running = live === undefined ? undefined : hasLiveRunOn(live, Number(tab.ref))
     return { title: t("shell.tab.build", { spec: tab.ref }), state: running === undefined ? "unknown" : running ? "runLive" : "noRunLive" }
   }
   const spec = specs?.find((s) => String(s.number) === tab.ref)
