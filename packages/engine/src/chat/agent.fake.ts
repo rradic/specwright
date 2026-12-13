@@ -35,6 +35,9 @@ export function fakeChatAgent(): FakeChatAgent {
       if (!transcripts.has(key(from, session))) throw new Error(`No transcript of ${session} for ${from}`)
       transcripts.add(key(to, session))
     },
+    deleteTranscript: async (session) => {
+      for (const kept of [...transcripts]) if (kept.endsWith(`\n${session}`)) transcripts.delete(kept)
+    },
     last: () => {
       const connection = connections.at(-1)
       if (connection === undefined) throw new Error("No connection was opened")

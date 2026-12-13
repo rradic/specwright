@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { lineDiff } from "./diff"
+import { lineDiff } from "./line-diff.js"
 
 describe("lineDiff", () => {
   it("marks kept, removed and added lines in order", () => {

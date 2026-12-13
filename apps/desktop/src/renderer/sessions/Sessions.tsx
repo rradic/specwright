@@ -1,7 +1,9 @@
+import { useQueryClient } from "@tanstack/react-query"
 import { type CSSProperties, type ReactNode, useState } from "react"
 import {
   CLAUDE_CODE_AGENT,
   type RecentProject,
+  type SessionDeleteRefusal,
   type SessionFacetChoice,
   type SessionHistory,
   type SessionScope,
@@ -11,13 +13,17 @@ import {
 import { useBridge } from "../bridge/BridgeProvider"
 import { primaryButton } from "../chat/Chat"
 import { useNewSession } from "../chat/newSession"
-import { useSessionHistory } from "../data/chat"
+import { TakeOverActions } from "../chat/TakeOverActions"
+import { chatSessionsKey, sessionHistoryKey, useChatSession, useSessionHistory } from "../data/chat"
 import { useProject } from "../data/ProjectData"
 import { type MessageKey, t } from "../i18n/t"
 import { useRecentProjects } from "../projects/useRecentProjects"
 import { reasonOf } from "../reasonOf"
+import { secondaryButton } from "../settings/buttons"
 import { changeTabs } from "../shell/changeTabs"
 import { colors, fonts, radius, target } from "../theme/tokens"
+import { Buttons, Dialog } from "../ui/Dialog"
+import { useUiStore } from "../ui/store"
 import { groupByDate } from "./groups"
 
 const SCOPES: readonly { readonly scope: SessionScope; readonly label: MessageKey }[] = [
@@ -36,6 +42,19 @@ const nameOf = (path: string, recents: readonly RecentProject[] | undefined) =>
 /** An agent's name; an agent this build does not know shows its id. */
 const agentName = (agent: string) => (agent === CLAUDE_CODE_AGENT ? t("sessions.agent.claude-code") : agent)
 
+/** A session's title as its card shows it. */
+const titleOf = (summary: SessionSummary) => (summary.session.title === "" ? t("chat.untitled") : summary.session.title)
+
+/** A file name for a session's export: its title, without the characters a file name cannot hold. */
+const exportName = (summary: SessionSummary) =>
+  `${summary.session.title.trim() === "" ? "session" : summary.session.title.trim().replace(/[\\/:*?"<>|]/g, "-")}.md`
+
+/** A refusal to delete, with the card it was for. */
+interface Refused {
+  readonly refusal: SessionDeleteRefusal
+  readonly summary: SessionSummary
+}
+
 const facetName = (label: string, count: number) =>
   count === 1 ? t("sessions.facet.option.one", { label }) : t("sessions.facet.option", { label, count })
 
@@ -44,9 +63,12 @@ const facetName = (label: string, count: number) =>
  * filters All projects / This project / No project / Skills and facets by project, spec, agent (and
  * skill under Skills), searched by what was said (#82). A session of this project opens in its tab;
  * one of another project, or of none, opens in its own window; a search hit opens at its block. Workers are not sessions: their output stays on the Build screen.
+ * Sessions selected are deleted after a confirmation; one in a turn or with a take-over worktree is
+ * refused, a take-over offering Hand back and Discard take-over. Each card exports as Markdown (#83).
  */
 export function Sessions() {
   const bridge = useBridge()
+  const client = useQueryClient()
   const project = useProject()
   const recents = useRecentProjects()
   const start = useNewSession()
@@ -54,6 +76,10 @@ export function Sessions() {
   const [facets, setFacets] = useState<SessionFacetChoice>({})
   const [search, setSearch] = useState("")
   const [notice, setNotice] = useState<string>()
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
+  const [confirming, setConfirming] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [refused, setRefused] = useState<readonly Refused[]>([])
   const words = search.trim()
   const { data, error } = useSessionHistory({
     scope,
@@ -83,6 +109,51 @@ export function Sessions() {
     else bridge.openSession(to).catch((e: unknown) => setNotice(t("sessions.notOpened", { reason: reasonOf(e) })))
   }
 
+  /** The sessions selected that the list shows: a filter never deletes what it hides. */
+  const chosen = (data?.sessions ?? []).filter((summary) => selected.has(summary.session.id))
+  const select = (id: string, on: boolean) =>
+    setSelected((was) => {
+      const next = new Set(was)
+      if (on) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  const remove = async () => {
+    setDeleting(true)
+    setNotice(undefined)
+    try {
+      const { deleted, refused: kept } = await bridge.deleteSessions(chosen.map((summary) => summary.session.id))
+      setSelected((was) => new Set([...was].filter((id) => !deleted.includes(id))))
+      setRefused(kept.flatMap((refusal) => chosen.filter((s) => s.session.id === refusal.session).map((summary) => ({ refusal, summary }))))
+      // A deleted session's tab in this window closes with it.
+      const open = useUiStore.getState().tabs.filter((tab) => tab.kind === "session" && deleted.includes(tab.ref))
+      if (open.length > 0)
+        void changeTabs(bridge, project, (ui) => {
+          for (const tab of open) ui.closeTab(tab)
+        })
+    } catch (e) {
+      setNotice(t("sessions.delete.failed", { reason: reasonOf(e) }))
+    } finally {
+      setDeleting(false)
+      setConfirming(false)
+      void client.invalidateQueries({ queryKey: sessionHistoryKey() })
+      void client.invalidateQueries({ queryKey: chatSessionsKey(project) })
+      void client.invalidateQueries({ queryKey: chatSessionsKey(null) })
+    }
+  }
+  /** Exports the session as Markdown to the path the save dialog gives; nothing when it is cancelled. */
+  const exportSession = async (summary: SessionSummary) => {
+    setNotice(undefined)
+    try {
+      const path = await bridge.chooseSavePath({ name: exportName(summary) })
+      if (path === null) return
+      await bridge.exportSession({ session: summary.session.id, path })
+      setNotice(t("sessions.exported", { path }))
+    } catch (e) {
+      setNotice(t("sessions.exportFailed", { reason: reasonOf(e) }))
+    }
+  }
+
   let list: ReactNode
   if (error) list = <p style={note}>{t("sessions.notRead", { reason: reasonOf(error) })}</p>
   else if (data === undefined) list = <p style={note}>{t("sessions.loading")}</p>
@@ -95,7 +166,14 @@ export function Sessions() {
         <ul style={plainList}>
           {items.map((summary) => (
             <li key={summary.session.id}>
-              <SessionCard summary={summary} recents={recents} onOpen={() => open(summary)} />
+              <SessionCard
+                summary={summary}
+                recents={recents}
+                onOpen={() => open(summary)}
+                selected={selected.has(summary.session.id)}
+                onSelect={(on) => select(summary.session.id, on)}
+                onExport={() => void exportSession(summary)}
+              />
             </li>
           ))}
         </ul>
@@ -130,12 +208,38 @@ export function Sessions() {
           ))}
         </fieldset>
         <p style={note}>{t("sessions.workers")}</p>
+        {chosen.length > 0 ? (
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <span style={note}>{chosen.length === 1 ? t("sessions.selected.one") : t("sessions.selected", { count: chosen.length })}</span>
+            <button type="button" onClick={() => setConfirming(true)} style={secondaryButton()}>
+              {chosen.length === 1 ? t("sessions.delete.one") : t("sessions.delete", { count: chosen.length })}
+            </button>
+          </div>
+        ) : null}
         {notice ? (
           <p role="alert" style={note}>
             {notice}
           </p>
         ) : null}
         {list}
+        {confirming ? (
+          <Dialog
+            title={chosen.length === 1 ? t("sessions.delete.title.one") : t("sessions.delete.title", { count: chosen.length })}
+            onCancel={() => setConfirming(false)}
+          >
+            <p style={note}>{t("sessions.delete.body")}</p>
+            <Buttons>
+              {/* biome-ignore lint/a11y/noAutofocus: the confirmation's safe choice takes the focus. */}
+              <button type="button" autoFocus onClick={() => setConfirming(false)} style={secondaryButton()}>
+                {t("sessions.delete.cancel")}
+              </button>
+              <button type="button" disabled={deleting} onClick={() => void remove()} style={secondaryButton(deleting)}>
+                {t(deleting ? "sessions.delete.working" : "sessions.delete.confirm")}
+              </button>
+            </Buttons>
+          </Dialog>
+        ) : null}
+        {refused.length > 0 ? <Refusals refused={refused} onClose={() => setRefused([])} /> : null}
       </section>
       <Facets
         facets={data?.facets}
@@ -151,16 +255,70 @@ export function Sessions() {
   )
 }
 
+/** Why each session was not deleted; a take-over's offers Hand back and Discard take-over, which end it. */
+function Refusals({ refused, onClose }: { refused: readonly Refused[]; onClose: () => void }) {
+  return (
+    <Dialog title={t("sessions.refused.title")} onCancel={onClose}>
+      <ul style={{ ...plainList, gap: 12 }}>
+        {refused.map(({ refusal, summary }) => (
+          <li key={refusal.session} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {refusal.reason === "turn" ? (
+              <p style={note}>{t("sessions.refused.turn", { title: titleOf(summary) })}</p>
+            ) : (
+              <RefusedTakeOver summary={summary} ticket={refusal.ticket} />
+            )}
+          </li>
+        ))}
+      </ul>
+      <Buttons>
+        {/* biome-ignore lint/a11y/noAutofocus: closing is the dialog's only choice of its own. */}
+        <button type="button" autoFocus onClick={onClose} style={secondaryButton()}>
+          {t("sessions.refused.close")}
+        </button>
+      </Buttons>
+    </Dialog>
+  )
+}
+
+/** A take-over refused for deletion: the session's own Hand back and Discard take-over, then that it can go. */
+function RefusedTakeOver({ summary, ticket }: { summary: SessionSummary; ticket: number }) {
+  const { data } = useChatSession(summary.session.id)
+  const [notice, setNotice] = useState<string>()
+  const session = data?.session ?? summary.session
+  const ended = session.takeoverTicket === undefined
+  return (
+    <>
+      <p style={note}>{t("sessions.refused.takeover", { title: titleOf(summary), ticket })}</p>
+      {ended ? <p style={note}>{t("sessions.refused.ended")}</p> : null}
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <TakeOverActions session={session} working={data?.status.working ?? false} onNotice={setNotice} />
+      </div>
+      {notice ? (
+        <p role="alert" style={note}>
+          {notice}
+        </p>
+      ) : null}
+    </>
+  )
+}
+
 function SessionCard({
-  summary: { session, agent, spec, lastLine, hit },
+  summary,
   recents,
-  onOpen
+  onOpen,
+  selected,
+  onSelect,
+  onExport
 }: {
   summary: SessionSummary
   recents: readonly RecentProject[] | undefined
   onOpen: () => void
+  selected: boolean
+  onSelect: (on: boolean) => void
+  onExport: () => void
 }) {
-  const title = session.title === "" ? t("chat.untitled") : session.title
+  const { session, agent, spec, lastLine, hit } = summary
+  const title = titleOf(summary)
   const recent = session.project === null ? undefined : recents?.find((r) => r.path === session.project)
   const where =
     session.project === null
@@ -170,11 +328,28 @@ function SessionCard({
         : t("sessions.projectSource", { project: recent.name, source: t(`project.source.${recent.source}`) })
   return (
     <article aria-label={title} style={card}>
-      <h3 style={{ margin: 0, fontSize: 14 }}>
-        <button type="button" onClick={onOpen} style={titleButton}>
-          {title}
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        {/* The label makes the whole 32 px square the checkbox's target. */}
+        <label
+          style={{ width: target, height: target, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}
+        >
+          <input
+            type="checkbox"
+            aria-label={t("sessions.select", { title })}
+            checked={selected}
+            onChange={(e) => onSelect(e.target.checked)}
+            style={{ width: 16, height: 16, margin: 0 }}
+          />
+        </label>
+        <h3 style={{ margin: 0, fontSize: 14, flex: 1, minWidth: 0 }}>
+          <button type="button" onClick={onOpen} style={titleButton}>
+            {title}
+          </button>
+        </h3>
+        <button type="button" aria-label={t("sessions.export.label", { title })} onClick={onExport} style={secondaryButton()}>
+          {t("sessions.export")}
         </button>
-      </h3>
+      </div>
       <p style={meta}>
         <span>{where}</span>
         {spec === undefined ? null : <span>{t("sessions.spec", { number: spec })}</span>}

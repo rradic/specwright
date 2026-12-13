@@ -221,6 +221,8 @@ export interface AppState {
   sessionRefs(session: string): readonly StoredSessionRef[]
   /** The Sessions screen (#81): the sessions a filter and facets leave, and the facets' counts. */
   sessionHistory(query: SessionHistoryQuery): SessionHistory
+  /** Removes a session's rows (#83): the session, its blocks, its refs and its tabs. */
+  deleteSession(id: string): void
   close(): void
 }
 
@@ -530,6 +532,19 @@ export function openAppState(file: string = APP_DB): AppState {
         const row = lastLine.get(id)
         return row === undefined ? "" : lastLineOf(String(row.text))
       })
+    },
+    deleteSession: (id) => {
+      db.exec("BEGIN")
+      try {
+        db.prepare("DELETE FROM session_events WHERE session = ?").run(id)
+        db.prepare("DELETE FROM session_refs WHERE session = ?").run(id)
+        db.prepare("DELETE FROM tabs WHERE kind = 'session' AND ref = ?").run(id)
+        db.prepare("DELETE FROM sessions WHERE id = ?").run(id)
+        db.exec("COMMIT")
+      } catch (e) {
+        db.exec("ROLLBACK")
+        throw e
+      }
     },
     close: () => db.close()
   }
