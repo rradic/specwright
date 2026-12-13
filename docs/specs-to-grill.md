@@ -53,7 +53,7 @@ Already settled for every spec: `docs/brief.md`, `GLOSSARY.md`, `docs/adr/0001`â
 
 ## v0.3: build, chat, terminal, Graph, Kanban
 
-### C. Build, chat and terminal
+### ~~C. Build, chat and terminal~~ (#50)
 
 The Build screen, chat with artifacts, and the terminal panel: one place where an agent's work streams in blocks, and where a human takes over.
 
