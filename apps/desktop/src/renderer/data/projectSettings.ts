@@ -1,5 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import type { OnboardingAnswers, ProjectSettingsView, SettingsRefusal, SettingsResult } from "../../shared/bridge"
+import {
+  isMachineQuestion,
+  type OnboardingAnswers,
+  type ProjectSettingsView,
+  type SettingsRefusal,
+  type SettingsResult
+} from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 import { overviewKey } from "./overview"
 
@@ -35,7 +41,7 @@ function withChange(view: ProjectSettingsView, change: OnboardingAnswers): Proje
   return {
     ...view,
     questions: view.questions.map((q) => {
-      const answer = q.id === "claude" || q.id === "github" || q.id === "sandbox" ? undefined : answers[q.id]
+      const answer = isMachineQuestion(q.id) ? undefined : answers[q.id]
       return answer === undefined ? q : { ...q, answer }
     }),
     settled: {

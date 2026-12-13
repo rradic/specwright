@@ -8,8 +8,11 @@ import {
   type CommandRunner,
   connectEngine,
   createGitHubAuth,
+  createInitialCommit,
   describeProject,
   type Endpoint,
+  gitPrerequisites,
+  initializeGit,
   KeychainUnavailableError,
   loginShellPath,
   machineAccounts,
@@ -23,6 +26,7 @@ import {
   readCredentials,
   SANDBOX_DOWNLOAD,
   saveProjectSettings,
+  setGitIdentity,
   startSandbox,
   storeClaudeCredential
 } from "@specwright/engine"
@@ -222,6 +226,12 @@ void app.whenReady().then(async () => {
         apply: async (project, answers) => applyOnboarding(project, answers, await machine(project, answers)),
         settings: (project) => projectSettingsView(project),
         saveSettings: (project, change) => saveProjectSettings(project, change)
+      },
+      git: {
+        initialize: (project, base) => initializeGit(project, base),
+        setIdentity: (project, identity) => setGitIdentity(project, identity),
+        missing: async (project) => gitPrerequisites(project),
+        initialCommit: (project) => createInitialCommit(project)
       },
       credentials: {
         list: () => appState.credentials(),

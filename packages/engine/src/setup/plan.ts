@@ -5,7 +5,7 @@
 import type { ClaudeCredentialLabel } from "../app-state/credential-label.js"
 import { type AgentRole, DEFAULT_ADR, DEFAULT_GLOSSARY } from "../config.js"
 import type { SandboxStatus } from "./sandbox.js"
-import type { RepoScan } from "./scan.js"
+import { missingPrerequisites, type RepoScan } from "./scan.js"
 
 /** What a person answers with onboarding's questions; a key is absent until it is answered. */
 export interface QuestionAnswers {
@@ -54,10 +54,20 @@ export interface MachineAccounts {
  * A question answered in `project.yaml`; an account (GitHub, Claude for builds), answered by a
  * credential stored for the user; or the sandbox, answered by its image being built on this machine.
  */
-export type QuestionId = keyof QuestionAnswers | "github" | "claude" | "sandbox"
+export type QuestionId = keyof QuestionAnswers | "github" | "claude" | "sandbox" | GitQuestionId
+
+/**
+ * A git prerequisite the folder lacks, answered by meeting it (ticket #40): `git` by initializing
+ * a repository, `identity` by setting `user.name` and `user.email` for it. The first commit is no
+ * question: it waits until onboarding's files exist, and the Overview offers it.
+ */
+export type GitQuestionId = "git" | "identity"
 
 /** The questions this machine answers (the user's accounts, the sandbox) rather than `project.yaml`. */
 export const ACCOUNT_QUESTIONS: readonly QuestionId[] = ["github", "claude", "sandbox"]
+
+/** The questions the repository answers by meeting a git prerequisite, not with a value in `project.yaml`. */
+export const GIT_QUESTIONS: readonly QuestionId[] = ["git", "identity"]
 
 /** Why an option is recommended or disabled, as data; the renderer words it. */
 export type Reason =
@@ -73,6 +83,9 @@ export type Reason =
   | { readonly kind: "deviceFlow" }
   | { readonly kind: "ghInstalled" }
   | { readonly kind: "sandbox"; readonly status: SandboxStatus }
+  | { readonly kind: "noGit" }
+  /** `user.name` or `user.email` is unset; what is set prefills the fields. */
+  | { readonly kind: "identity"; readonly name?: string; readonly email?: string }
 
 export interface QuestionOption {
   readonly value: string
@@ -93,7 +106,8 @@ export const DEFAULT_BASE = "main"
 export { DEFAULT_ADR, DEFAULT_GLOSSARY }
 
 /**
- * The questions in order: Source, PR, base, GitHub account (when the source or PR is GitHub),
+ * The questions in order: the git prerequisites the scan found missing (a repository, then an
+ * identity), Source, PR, base, GitHub account (when the source or PR is GitHub),
  * Claude for builds, the sandbox (when its status is known), ADR folder, glossary. A question the existing `config` already settles counts
  * as answered; `answers` (this session's) override it. The accounts are answered by the
  * credentials in `accounts`, never by the config, so a configured repo on a fresh machine asks
@@ -137,7 +151,26 @@ export function onboardingPlan(scan: RepoScan, config: QuestionAnswers, answers:
   const onGitHub = asked.some((q) => (q.id === "source" || q.id === "pr") && q.answer === "github")
   const afterBase = asked.findIndex((q) => q.id === "base") + 1
   const machine = accounts.sandbox === undefined ? [claude] : [claude, sandboxQuestion(accounts.sandbox)]
-  return [...asked.slice(0, afterBase), ...(onGitHub ? [githubAccount(scan, accounts)] : []), ...machine, ...asked.slice(afterBase)]
+  return [
+    ...gitQuestions(scan),
+    ...asked.slice(0, afterBase),
+    ...(onGitHub ? [githubAccount(scan, accounts)] : []),
+    ...machine,
+    ...asked.slice(afterBase)
+  ]
+}
+
+/** One open question per git prerequisite onboarding meets; each leaves the plan once the scan no longer finds it missing. */
+function gitQuestions(scan: RepoScan): Question[] {
+  return missingPrerequisites(scan).flatMap((missing): Question[] => {
+    if (missing === "git") return [{ id: "git", options: [{ value: "init" }], recommended: "init", reason: { kind: "noGit" } }]
+    if (missing === "identity") {
+      const { name, email } = scan.identity
+      const reason: Reason = { kind: "identity", ...(name === undefined ? {} : { name }), ...(email === undefined ? {} : { email }) }
+      return [{ id: "identity", options: [{ value: "repo" }], recommended: "repo", reason }]
+    }
+    return []
+  })
 }
 
 /** The configured runtime, answered once it runs and holds the image for the current Dockerfile; its status says what to do next. */

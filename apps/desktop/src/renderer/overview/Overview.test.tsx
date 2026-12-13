@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query"
-import { act, fireEvent, render, screen, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
-import type { ProjectOverview } from "../../shared/bridge"
+import type { Prerequisite, ProjectOverview } from "../../shared/bridge"
 import { BridgeProvider } from "../bridge/BridgeProvider"
 import { createFakeBridge, type FakeBridge, type FakeBridgeImpl } from "../bridge/fakeBridge"
 import { ProjectData } from "../data/ProjectData"
@@ -38,6 +38,7 @@ function fake(overrides: FakeBridgeImpl = {}) {
       calls.resume.push(path)
       return undefined
     },
+    gitPrerequisites: async () => [],
     ...overrides
   })
   return { bridge, calls }
@@ -137,5 +138,62 @@ describe("Overview", () => {
     await expect.poll(() => calls.resume).toEqual([PROJECT])
     expect(calls.refresh).toEqual([PROJECT])
     expect(calls.pause).toEqual([PROJECT])
+  })
+
+  it("says nothing can build while the repository has no commits, until Create initial commit makes one", async () => {
+    let missing: Prerequisite[] = ["commits"]
+    const committed: string[] = []
+    const { bridge } = fake({
+      gitPrerequisites: async () => missing,
+      createInitialCommit: async (path) => {
+        committed.push(path)
+        missing = []
+        return undefined
+      }
+    })
+    renderOverview(bridge)
+
+    const blocked = await screen.findByRole("region", { name: "Nothing can build yet" })
+    expect(within(blocked).getByText("The repository has no commits, and a lane branches from the base's first commit.")).toBeTruthy()
+    // The specs still show; only building waits for the commit.
+    expect(await screen.findByRole("table", { name: "Specs" })).toBeTruthy()
+
+    fireEvent.click(within(blocked).getByRole("button", { name: "Create initial commit" }))
+
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Nothing can build yet" })).toBeNull())
+    expect(committed).toEqual([PROJECT])
+  })
+
+  it("keeps the reason and says why when the initial commit fails", async () => {
+    const { bridge } = fake({
+      gitPrerequisites: async () => ["commits"],
+      createInitialCommit: async () => {
+        throw new Error("Author identity unknown")
+      }
+    })
+    renderOverview(bridge)
+
+    const blocked = await screen.findByRole("region", { name: "Nothing can build yet" })
+    fireEvent.click(within(blocked).getByRole("button", { name: "Create initial commit" }))
+
+    expect((await within(blocked).findByRole("alert")).textContent).toBe("The initial commit failed: Author identity unknown")
+    expect(screen.getByRole("region", { name: "Nothing can build yet" })).toBeTruthy()
+  })
+
+  it("offers no commit while the identity is missing, and points to the identity first", async () => {
+    const { bridge } = fake({ gitPrerequisites: async () => ["identity", "commits"] })
+    renderOverview(bridge)
+
+    const blocked = await screen.findByRole("region", { name: "Nothing can build yet" })
+    expect(within(blocked).queryByRole("button", { name: "Create initial commit" })).toBeNull()
+    expect(within(blocked).getByText("Set the git identity first; the initial commit is made under it.")).toBeTruthy()
+  })
+
+  it("shows nothing about git for a repository ready to build", async () => {
+    const { bridge } = fake()
+    renderOverview(bridge)
+    await screen.findByRole("table", { name: "Specs" })
+
+    expect(screen.queryByRole("region", { name: "Nothing can build yet" })).toBeNull()
   })
 })

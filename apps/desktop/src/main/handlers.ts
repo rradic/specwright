@@ -9,6 +9,7 @@ import type {
   ImageBuilt,
   OnboardingAnswers,
   OnboardingView,
+  Prerequisite,
   ProjectOverview,
   ProjectSummary,
   RecentProject,
@@ -50,6 +51,13 @@ export interface HandlerDeps {
     apply(project: string, answers: OnboardingAnswers): Promise<void>
     settings(project: string): Promise<SettingsResult>
     saveSettings(project: string, change: OnboardingAnswers): Promise<SettingsResult>
+  }
+  /** The project's git prerequisites (the engine's `initializeGit`, `setGitIdentity`, `missingPrerequisites` and `createInitialCommit`). */
+  readonly git: {
+    initialize(project: string, base: string): Promise<void>
+    setIdentity(project: string, identity: { readonly name: string; readonly email: string }): Promise<void>
+    missing(project: string): Promise<readonly Prerequisite[]>
+    initialCommit(project: string): Promise<void>
   }
   /** The user's credentials: app state's rows, sealed and opened with `safeStorage` (the engine's `storeClaudeCredential` and `readCredentials`). */
   readonly credentials: {
@@ -120,6 +128,19 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     onboarding: ({ project, answers }) => deps.setup.view(project, answers),
     applyOnboarding: async ({ project, answers }) => {
       await deps.setup.apply(project, answers)
+      return undefined
+    },
+    initializeGit: async ({ project, base }) => {
+      await deps.git.initialize(project, base)
+      return undefined
+    },
+    setGitIdentity: async ({ project, name, email }) => {
+      await deps.git.setIdentity(project, { name, email })
+      return undefined
+    },
+    gitPrerequisites: (project) => deps.git.missing(project),
+    createInitialCommit: async (project) => {
+      await deps.git.initialCommit(project)
       return undefined
     },
     projectSettings: (project) => deps.setup.settings(project),

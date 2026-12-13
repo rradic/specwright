@@ -1,21 +1,19 @@
 import { useCallback, useEffect, useState } from "react"
-import type { OnboardingAnswers, OnboardingView, Question } from "../../shared/bridge"
+import { isMachineQuestion, type OnboardingAnswers, type OnboardingView, type Question } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 import { t } from "../i18n/t"
 import { colors, fonts, radius, target } from "../theme/tokens"
 import { ClaudeQuestion } from "./ClaudeQuestion"
 import { FoundInRepo } from "./FoundInRepo"
 import { GitHubQuestion } from "./GitHubQuestion"
+import { GitQuestion, IdentityQuestion } from "./GitQuestions"
 import { QuestionCard } from "./QuestionCard"
 import { SandboxQuestion } from "./SandboxQuestion"
 
-/** The questions this machine answers (an account, the sandbox), not `project.yaml`. */
-const isAccount = (q: Question) => q.id === "claude" || q.id === "github" || q.id === "sandbox"
-
-/** Every open question of `project.yaml` answered with its recommendation, as "Skip, use defaults" does; an account has no default. */
+/** Every open question of `project.yaml` answered with its recommendation, as "Skip, use defaults" does; a machine question has no default. */
 function withDefaults(questions: readonly Question[], answers: OnboardingAnswers): OnboardingAnswers {
   return Object.fromEntries([
-    ...questions.filter((q) => !isAccount(q)).map((q) => [q.id, q.answer ?? q.recommended] as const),
+    ...questions.filter((q) => !isMachineQuestion(q.id)).map((q) => [q.id, q.answer ?? q.recommended] as const),
     ...Object.entries(answers).filter(([, value]) => value !== undefined)
   ]) as OnboardingAnswers
 }
@@ -55,6 +53,9 @@ export function Onboarding({ project, onCreated }: { project: string; onCreated:
   const open = view.questions.filter((q) => q.answer === undefined).length
   const name = view.scan.root.split(/[\\/]/).filter(Boolean).pop() ?? view.scan.root
   const reasonId = "onboarding-create-reason"
+  // "Initialize git" creates the repository on the base the form holds: the answer, else the recommendation.
+  const baseQuestion = view.questions.find((q) => q.id === "base")
+  const base = answers.base ?? baseQuestion?.answer ?? baseQuestion?.recommended ?? ""
 
   const create = async () => {
     setCreating(true)
@@ -90,6 +91,10 @@ export function Onboarding({ project, onCreated }: { project: string; onCreated:
             <ClaudeQuestion key={q.id} project={project} question={q} onSaved={machineChanged} />
           ) : q.id === "sandbox" ? (
             <SandboxQuestion key={q.id} project={project} answers={answers} question={q} onChanged={machineChanged} />
+          ) : q.id === "git" ? (
+            <GitQuestion key={q.id} project={project} question={q} base={base} onChanged={machineChanged} />
+          ) : q.id === "identity" ? (
+            <IdentityQuestion key={q.id} project={project} question={q} onChanged={machineChanged} />
           ) : q.id === "github" ? (
             <GitHubQuestion key={q.id} question={q} onConnected={machineChanged} />
           ) : (

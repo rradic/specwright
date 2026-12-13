@@ -60,8 +60,15 @@ export interface SettledAnswers {
 /** Everything onboarding and Settings → Project write to `project.yaml` (the engine's `OnboardingAnswers`). */
 export interface OnboardingAnswers extends QuestionAnswers, SettledAnswers {}
 
-/** A question `project.yaml` answers; an account (GitHub, Claude for builds), which the user's stored credentials answer; or the sandbox, which its built image answers. */
-export type QuestionId = keyof QuestionAnswers | "github" | "claude" | "sandbox"
+/**
+ * A question `project.yaml` answers; an account (GitHub, Claude for builds), which the user's stored
+ * credentials answer; the sandbox, which its built image answers; or a git prerequisite (a
+ * repository, an identity), which meeting it answers.
+ */
+export type QuestionId = keyof QuestionAnswers | "github" | "claude" | "sandbox" | "git" | "identity"
+
+/** What a lane needs from git that the folder lacks (the engine's `Prerequisite`). */
+export type Prerequisite = "git" | "identity" | "commits"
 
 /** The container runtime a project's sandbox runs on (`project.yaml`'s `sandbox`). */
 export type SandboxRuntime = "docker" | "podman"
@@ -92,6 +99,16 @@ export type Reason =
   | { readonly kind: "deviceFlow" }
   | { readonly kind: "ghInstalled" }
   | { readonly kind: "sandbox"; readonly status: SandboxStatus }
+  | { readonly kind: "noGit" }
+  | { readonly kind: "identity"; readonly name?: string; readonly email?: string }
+
+/** The questions `project.yaml` does not answer: an account, the sandbox, or a git prerequisite. */
+export type MachineQuestionId = "github" | "claude" | "sandbox" | "git" | "identity"
+
+/** True for a question this machine or the repository's git state answers, not a value in `project.yaml`. */
+export function isMachineQuestion(id: QuestionId): id is MachineQuestionId {
+  return id === "github" || id === "claude" || id === "sandbox" || id === "git" || id === "identity"
+}
 
 export interface Question {
   readonly id: QuestionId
@@ -276,6 +293,14 @@ export const channels = {
   onboarding: channel<OnboardingRequest, OnboardingView>(),
   /** Writes the project's setup from complete answers; nothing is committed. */
   applyOnboarding: channel<OnboardingRequest, undefined>(),
+  /** "Initialize git": `git init` in the project's folder, on the chosen base branch. */
+  initializeGit: channel<{ readonly project: string; readonly base: string }, undefined>(),
+  /** Sets `user.name` and `user.email` in the project's repository config. */
+  setGitIdentity: channel<{ readonly project: string; readonly name: string; readonly email: string }, undefined>(),
+  /** What the project's folder lacks from git before a lane can build: a repository, an identity, a first commit. */
+  gitPrerequisites: channel<string, readonly Prerequisite[]>(),
+  /** "Create initial commit": commits everything not ignored, the onboarding files included. */
+  createInitialCommit: channel<string, undefined>(),
   /** Settings → Project of a set-up project: the questions onboarding asks and the values it settled. */
   projectSettings: channel<string, SettingsResult>(),
   /**

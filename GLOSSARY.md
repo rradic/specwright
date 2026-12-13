@@ -30,6 +30,10 @@ _Avoid_: scope, area, lock
 A ticket (or spec) that must be done before another can start.
 _Avoid_: dependency, prerequisite
 
+**Git prerequisite**:
+What a folder needs from git before a lane can be cut from it: a repository, a git identity (`user.name` and `user.email`) to commit under, and a first commit on the base. Onboarding asks for the first two; the Overview says nothing can build until the last exists and offers "Create initial commit". Not a **Blocker**, which is between tickets.
+_Avoid_: blocker, requirement
+
 **Diagnostic**:
 A problem the source found while reading a project's specs and tickets (a malformed file, a duplicate number, a missing parent, a blocker cycle, a blocker in another repo), reported with the file and the reason instead of stopping the read. An item with an error-level diagnostic is left out of every build.
 _Avoid_: error, warning (as the noun for the record), lint
