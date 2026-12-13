@@ -19,7 +19,7 @@ export function ArtifactCard({
   session,
   project,
   block,
-  decision
+  decision: decided
 }: {
   session: string
   project: string | null
@@ -30,6 +30,9 @@ export function ArtifactCard({
   const open = useArtifactPanel((s) => s.open)
   const { data, error } = useArtifact(session, block.id)
   const [notice, setNotice] = useState<string>()
+  // What the human just chose shows at once; it gives way to the stored decision, or is rolled back.
+  const [chosen, setChosen] = useState<ArtifactDecision>()
+  const decision = decided ?? chosen
   const path = shownPath(project, block.path)
   const change = block.before === null ? t("artifact.card.created") : t("artifact.card.edited")
   const state =
@@ -41,10 +44,12 @@ export function ArtifactCard({
   const lines = data === undefined ? [] : lineDiff(block.before, data.after)
   const decide = async (choice: ArtifactDecision) => {
     setNotice(undefined)
+    setChosen(choice)
     try {
       if (choice === "accepted") await bridge.chatAccept({ session, id: block.id })
       else await bridge.chatDiscard({ session, id: block.id })
     } catch (e) {
+      setChosen(undefined)
       const reason = e instanceof Error ? e.message : String(e)
       setNotice(t(choice === "accepted" ? "artifact.card.notAccepted" : "artifact.card.notDiscarded", { reason }))
     }

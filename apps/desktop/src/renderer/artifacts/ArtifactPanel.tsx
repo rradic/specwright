@@ -245,7 +245,7 @@ function Body(props: {
         </fieldset>
         <span style={{ flex: 1 }} />
         {onSave ? (
-          <button type="button" onClick={onSave} style={primary}>
+          <button type="button" onClick={onSave} style={secondaryButton()}>
             {t("artifact.panel.save")}
           </button>
         ) : null}
@@ -306,14 +306,3 @@ const modeButton = (on: boolean): CSSProperties => ({
   ...secondaryButton(),
   background: on ? colors.raised : "transparent"
 })
-const primary: CSSProperties = {
-  minHeight: target,
-  padding: "0 14px",
-  border: "none",
-  borderRadius: radius.control,
-  background: colors.accent,
-  color: colors.onAccent,
-  fontWeight: 600,
-  cursor: "pointer",
-  font: "inherit"
-}

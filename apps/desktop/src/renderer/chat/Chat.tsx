@@ -191,9 +191,6 @@ function Header({ view }: { view: SessionView }) {
 }
 
 /** The blocks in order, each tool call folded with its result into one pill, then the queued messages. */
-/** The tools whose file becomes an artifact card (the engine's `FILE_TOOLS`); their pills give way to the card. */
-const FILE_TOOLS: ReadonlySet<string> = new Set(["Write", "Edit", "MultiEdit"])
-
 function Transcript({
   session,
   project,
@@ -207,7 +204,9 @@ function Transcript({
 }) {
   const results = new Map<string, ToolResult>()
   const decisions = new Map<string, ArtifactDecision>()
+  const carded = new Set<string>()
   for (const { block } of events) {
+    if (block.kind === "artifact") carded.add(block.id)
     if (block.kind === "tool-result") results.set(block.id, block)
     else if (block.kind === "artifact-decision") decisions.set(block.id, block.decision)
   }
@@ -217,8 +216,8 @@ function Transcript({
         if (block.kind === "artifact")
           return <ArtifactCard key={seq} session={session} project={project} block={block} decision={decisions.get(block.id)} />
         const result = block.kind === "tool-call" ? results.get(block.id) : undefined
-        // A file tool that succeeded shows as its file's card; one that failed stays a pill, saying so.
-        if (block.kind === "tool-call" && FILE_TOOLS.has(block.name) && result !== undefined && !result.isError) return null
+        // A file edit that made its card (the card's id is the call's id) gives way to it; any other call stays a pill.
+        if (block.kind === "tool-call" && carded.has(block.id)) return null
         return <Block key={seq} block={block} result={result} />
       })}
       {queued.length > 0 ? (

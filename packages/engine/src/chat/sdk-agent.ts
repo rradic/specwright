@@ -17,6 +17,7 @@
  */
 import { type HookCallbackMatcher, type Options, query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
 import type { AgentEvent, ChatAgent, ToolHooks } from "./agent.js"
+import { FILE_TOOLS } from "./chat.js"
 
 /** What `sdkChatAgent` needs of the SDK's `query`; a test hands in its own. */
 export type QueryFn = (params: { prompt: AsyncIterable<SDKUserMessage>; options?: Options }) => AsyncIterable<SDKMessage> & {
@@ -87,7 +88,7 @@ export function agentEvents(message: SDKMessage, interrupted: boolean): AgentEve
 }
 
 /** The tools whose file the chat snapshots (the chat's `FILE_TOOLS`), as a hook matcher. */
-const FILE_TOOL_MATCHER = "Write|Edit|MultiEdit"
+const FILE_TOOL_MATCHER = [...FILE_TOOLS].join("|")
 
 /** The SDK hooks that call the chat's tool hooks before and after a file tool. */
 function toolHooks(tools: ToolHooks): Options["hooks"] {

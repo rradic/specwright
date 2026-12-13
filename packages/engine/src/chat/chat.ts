@@ -281,6 +281,11 @@ export function createChat({
     if (block === undefined) throw new Error(`No artifact ${artifact} in session ${id}`)
     return { block, decision }
   }
+  /** A decided card leaves the turn's cards: the next edit of its file snapshots again and makes a new card. */
+  const release = (id: string, artifact: string) => {
+    const cards = live.get(id)?.cards
+    if (cards) for (const [path, card] of cards) if (card === artifact) cards.delete(path)
+  }
   const undecided = (id: string, artifact: string) => {
     const found = card(id, artifact)
     if (found.decision !== undefined) throw new Error(`The artifact ${found.block.path} was already ${found.decision}.`)
@@ -350,12 +355,14 @@ export function createChat({
     accept: async (id, artifact) => {
       undecided(id, artifact)
       append(id, { kind: "artifact-decision", id: artifact, decision: "accepted" })
+      release(id, artifact)
     },
     discard: async (id, artifact) => {
       const { path, before } = undecided(id, artifact)
       if (before === null) await rm(path, { force: true })
       else await writeFile(path, before)
       append(id, { kind: "artifact-decision", id: artifact, decision: "discarded" })
+      release(id, artifact)
     },
     saveFile: async (id, artifact, content) => {
       await writeFile(card(id, artifact).block.path, content)

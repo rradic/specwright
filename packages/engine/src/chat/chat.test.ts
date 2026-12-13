@@ -287,6 +287,17 @@ describe("file artifacts (#61)", () => {
     await expect(chat.accept(session.id, "t1")).rejects.toThrow(/already/)
   })
 
+  it("a file edited again after its card was decided mid-turn gets a new undecided card", async () => {
+    const { root, chat, session, tool, artifacts } = await project()
+    await writeFile(join(root, "a.ts"), "one\n")
+    await tool("t1", "Edit", "a.ts", () => writeFile(join(root, "a.ts"), "two\n"))
+    await chat.discard(session.id, "t1")
+    await tool("t2", "Edit", "a.ts", () => writeFile(join(root, "a.ts"), "three\n"))
+
+    expect(artifacts().at(-1)).toEqual({ kind: "artifact", id: "t2", path: join(root, "a.ts"), before: "one\n" })
+    expect(await chat.artifact(session.id, "t2")).not.toHaveProperty("decision")
+  })
+
   it("saves a card's file from the artifact panel", async () => {
     const { root, chat, session, tool } = await project()
     await tool("t1", "Write", "b.md", () => writeFile(join(root, "b.md"), "# New\n"))
