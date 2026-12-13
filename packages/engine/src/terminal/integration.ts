@@ -22,9 +22,10 @@ export interface ShellLaunch {
 
 /**
  * How to start `shell` (a path, as `$SHELL`) as a login shell with integration from `dir` (where
- * `writeShellIntegration` wrote it). `userZdotdir` is the user's own `ZDOTDIR`, when set.
+ * `writeShellIntegration` wrote it; `undefined` when it could not, which gives a plain login shell). `userZdotdir` is the user's own `ZDOTDIR`, when set.
  */
-export function shellLaunch(shell: string, dir: string, userZdotdir?: string): ShellLaunch {
+export function shellLaunch(shell: string, dir: string | undefined, userZdotdir?: string): ShellLaunch {
+  if (dir === undefined) return { file: shell, args: ["-l"], env: {}, integrated: false }
   switch (basename(shell)) {
     case "zsh":
       return {

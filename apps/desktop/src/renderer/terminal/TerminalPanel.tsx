@@ -8,7 +8,7 @@ import { type TerminalChip, useComposerInbox } from "../chat/composerInbox"
 import { useProject } from "../data/ProjectData"
 import { t } from "../i18n/t"
 import { secondaryButton } from "../settings/buttons"
-import { colors, fonts, radius, statusColors, target } from "../theme/tokens"
+import { colors, fonts, radius, target } from "../theme/tokens"
 
 /** How the panel shares the right column with the artifact panel: beside it, hidden to a bar, or in its place. */
 export type TerminalLayout = "normal" | "hidden" | "maximized"
@@ -386,7 +386,7 @@ function drawCommandBlocks(term: Terminal) {
       const code = params.find((p) => /^-?\d+$/.test(p))
       const ms = Number(params.find((p) => p.startsWith("duration="))?.slice("duration=".length))
       const label = blockLabel(code === undefined ? undefined : Number(code), Number.isFinite(ms) ? ms : undefined)
-      const color = code === undefined ? statusColors.blocked : code === "0" ? statusColors.done : statusColors.failed
+      const color = colors.textMuted
       term.registerDecoration({ marker, width: term.cols })?.onRender((element) => {
         element.textContent = label
         Object.assign(element.style, {

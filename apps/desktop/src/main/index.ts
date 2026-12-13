@@ -165,7 +165,7 @@ const spawnSetupToken = ({ cols, rows }: PtySize): Pty =>
 const spawnShell =
   (integration: string | undefined): SpawnPty =>
   ({ cwd, cols, rows }) => {
-    const launch = integration === undefined ? { file: SHELL, args: ["-l"], env: {} } : shellLaunch(SHELL, integration, process.env.ZDOTDIR)
+    const launch = shellLaunch(SHELL, integration, process.env.ZDOTDIR)
     const env = { ...process.env, ...launch.env }
     return toPty(spawnPty(launch.file, [...launch.args], { name: "xterm-256color", cols, rows, cwd, env }))
   }
