@@ -62,6 +62,15 @@ export interface RoundPlan {
   readonly waiting?: readonly Waiting[]
 }
 
+/**
+ * Why a plan sends no ticket (spec #50, #54): open tickets wait (`nothing-can-start`), or none is
+ * left open, so the lane is ready for its PR (`all-done`); `undefined` when a ticket goes.
+ */
+export function emptyPlan(plan: RoundPlan): "nothing-can-start" | "all-done" | undefined {
+  if (plan.goes.length > 0) return undefined
+  return plan.waits.length === 0 && (plan.waiting ?? []).length === 0 ? "all-done" : "nothing-can-start"
+}
+
 const LIMIT: RoundWaitReason = { kind: "limit", sentence: "parallel limit reached" }
 const RUNS_ALONE: RoundWaitReason = { kind: "runs-alone", sentence: "runs alone" }
 const EXHAUSTED: EmptySlotReason = { kind: "exhausted", sentence: "frontier exhausted" }

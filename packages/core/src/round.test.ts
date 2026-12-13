@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest"
-import { planRound, prioritize, type Ticket } from "./index.js"
+import { emptyPlan, planRound, prioritize, type Ticket } from "./index.js"
 
 /** A ready ticket; `touches` lists its keys, or `undefined` for a ticket with no Touches. */
 const ticket = (number: number, touches: string[] | undefined, blockedBy: number[] = []): Ticket => ({
@@ -113,5 +113,21 @@ describe("planRound", () => {
 
   test("an empty frontier leaves every slot empty", () => {
     expect(plan([], 3)).toEqual({ goes: [], waits: [], slots: { free: 3, empty: [{ kind: "exhausted", sentence: "frontier exhausted" }] } })
+  })
+})
+
+describe("emptyPlan (#54)", () => {
+  const blocked = { ticket: ticket(9, ["a"], [8]), reasons: [{ kind: "blocked" as const, blockers: [8], sentence: "blocked by #8" }] }
+
+  test("a plan with a ticket going is not empty", () => {
+    expect(emptyPlan(plan([ticket(1, ["a"])], 2))).toBeUndefined()
+  })
+
+  test("nothing going while open tickets wait: nothing can start now", () => {
+    expect(emptyPlan({ ...plan([], 2), waiting: [blocked] })).toBe("nothing-can-start")
+  })
+
+  test("nothing going and nothing open: every ticket is done", () => {
+    expect(emptyPlan({ ...plan([], 2), waiting: [] })).toBe("all-done")
   })
 })

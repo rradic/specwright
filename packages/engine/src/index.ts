@@ -44,6 +44,7 @@ export {
   type RunHistory,
   type RunSummary,
   type Started,
+  type StartOptions,
   type WorkerOutput
 } from "./build/engine.js"
 export { containerImages, DEFAULT_DOCKERFILE, effectiveImage, type Image, type Images } from "./build/image.js"

@@ -7,7 +7,8 @@ const run = (project: string, spec: number): LiveRun => ({
   run: `run-${spec}`,
   lane: `spec-${spec}-x`,
   spec,
-  since: "2026-12-13T10:00:00.000Z"
+  since: "2026-12-13T10:00:00.000Z",
+  notify: true
 })
 
 describe("the tray while a run is live (#48)", () => {
