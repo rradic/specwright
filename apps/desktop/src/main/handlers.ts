@@ -8,6 +8,7 @@ import {
   type DeviceCodeResult,
   type GitHubClientId,
   type ImageBuilt,
+  type LiveRun,
   type OnboardingAnswers,
   type OnboardingView,
   type Prerequisite,
@@ -15,6 +16,9 @@ import {
   type ProjectSummary,
   type ProjectTabs,
   type RecentProject,
+  type RoundPlan,
+  type RunHistory,
+  type RunSummary,
   type SandboxRuntime,
   type SandboxStatus,
   type SaveCredentialResult,
@@ -40,6 +44,9 @@ export interface ProjectEngine {
   pause(): Promise<void>
   resume(): Promise<void>
   start(spec: number, options: { readonly credentials: Credentials }): Promise<Started>
+  plan(spec: number): Promise<RoundPlan>
+  history(spec: number, run: string): Promise<RunHistory>
+  runs(spec: number): Promise<readonly RunSummary[]>
 }
 
 /** What a handler asks of the chat (the engine's `Chat`, run in main). */
@@ -132,6 +139,8 @@ export interface HandlerDeps {
   }
   /** Whether `claude` is on the PATH (the engine's `onPath`). */
   readonly agents: () => Promise<AgentAvailability>
+  /** The runs live now across every project (`createProjectEngines`'s `live`). */
+  readonly liveRuns: () => readonly LiveRun[]
   /** The engine of each open project (`createProjectEngines`); `get` throws for a project with none. */
   readonly engines: {
     get(path: string): ProjectEngine
@@ -253,6 +262,10 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       const engine = deps.engines.get(project)
       return engine.start(spec, { credentials: await deps.credentials.read() })
     },
+    buildPlan: ({ project, spec }) => deps.engines.get(project).plan(spec),
+    runs: ({ project, spec }) => deps.engines.get(project).runs(spec),
+    runHistory: ({ project, spec, run }) => deps.engines.get(project).history(spec, run),
+    liveRuns: (project) => deps.liveRuns().filter((r) => r.project === project),
     chatSessions: (project) => deps.chat.sessions(project).map((session) => ({ session, status: deps.chat.status(session.id) })),
     chatSession: (id) => {
       const session = deps.chat.session(id)

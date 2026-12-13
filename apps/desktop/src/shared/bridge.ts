@@ -12,6 +12,11 @@
  * main to a window, each declared once in `events`.
  */
 
+import type { FinishReason, LiveRun, OutputBlock, RoundPlan, RunEvent } from "@specwright/core"
+
+/** Run events, output blocks, round plans and live runs cross with core's types: one shape everywhere (CODING_STANDARDS, Boundaries 5). */
+export type { LiveRun, OutputBlock, RoundPlan, RunEvent }
+
 /** A channel's payload and result types; the value carries no data at runtime. */
 export interface Channel<Payload, Result> {
   readonly payload?: Payload
@@ -188,7 +193,7 @@ export interface SpecSummary {
   readonly lane?: string
 }
 
-/** What a tab shows within its project (the engine's `Tab`): a spec by its number, a run by its id, a session by its id, or onboarding (`ref` empty). */
+/** What a tab shows within its project (the engine's `Tab`): a spec by its number, a spec's run (`run`, #52) by the spec's number, a session by its id, or onboarding (`ref` empty). */
 export interface Tab {
   readonly kind: "spec" | "run" | "session" | "onboarding"
   readonly ref: string
@@ -348,6 +353,29 @@ export type ChatUpdate =
 export const sessionOf = (update: ChatUpdate): string =>
   update.kind === "event" ? update.event.session : update.kind === "status" ? update.session : update.session.id
 
+/** A run's events (in the order written) and output blocks (in `seq` order), as its log folder holds them (the engine's `RunHistory`). */
+export interface RunHistory {
+  readonly events: readonly RunEvent[]
+  readonly blocks: readonly OutputBlock[]
+}
+
+/** One of a lane's runs, as its folder tells it (the engine's `RunSummary`); `end` and `reason` are absent without a `run.finish`. */
+export interface RunSummary {
+  readonly run: string
+  readonly start: string
+  readonly end?: string
+  readonly reason?: FinishReason
+  readonly message?: string
+  readonly merged: readonly number[]
+  readonly failed: readonly number[]
+}
+
+/** A lane by its spec in a project's folder. */
+export interface LaneRequest {
+  readonly project: string
+  readonly spec: number
+}
+
 export interface StartRequest {
   /** The project's folder. */
   readonly project: string
@@ -447,7 +475,15 @@ export const channels = {
   chatSend: channel<{ readonly session: string; readonly text: string }, undefined>(),
   /** Stops the session's turn. */
   chatInterrupt: channel<string, undefined>(),
-  chatRename: channel<{ readonly session: string; readonly title: string }, SessionRecord>()
+  chatRename: channel<{ readonly session: string; readonly title: string }, SessionRecord>(),
+  /** The dry-run: the lane's next round plan, written nowhere (the engine's `plan`). */
+  buildPlan: channel<LaneRequest, RoundPlan>(),
+  /** The lane's runs, newest first, read from their log folders. */
+  runs: channel<LaneRequest, readonly RunSummary[]>(),
+  /** A run's events and output blocks so far; a screen then follows `runEvent` and `workerOutput`, skipping every `seq` it has. */
+  runHistory: channel<LaneRequest & { readonly run: string }, RunHistory>(),
+  /** The project's runs live now; `runEvent` tells their starts and finishes after. */
+  liveRuns: channel<string, readonly LiveRun[]>()
 }
 
 /** An event's payload type; the value carries no data at runtime. */
@@ -472,7 +508,11 @@ export const events = {
   /** The stored credentials changed outside this window: an account was connected, or GitHub answered 401 and marked it. */
   credentialsChanged: event<null>(),
   /** A session of the window's project showed a block, changed status, or was created or renamed. */
-  chatUpdated: event<ChatUpdate>()
+  chatUpdated: event<ChatUpdate>(),
+  /** An event of a run of the window's project, live (#52). */
+  runEvent: event<RunEvent>(),
+  /** A worker output block of a run of the window's project, live (#52). */
+  workerOutput: event<OutputBlock>()
 }
 
 export type Events = typeof events

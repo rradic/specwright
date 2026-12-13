@@ -62,7 +62,7 @@ export interface StoredCredential extends CredentialSummary {
   readonly blob: Uint8Array
 }
 
-/** What a tab shows within its project (#47): a spec by its number, a run by its id, a session by its id (#57), or onboarding (`ref` empty). */
+/** What a tab shows within its project (#47): a spec by its number, a spec's run (#52) by the spec's number, a session by its id (#57), or onboarding (`ref` empty). */
 export interface Tab {
   readonly kind: "spec" | "run" | "session" | "onboarding"
   readonly ref: string
