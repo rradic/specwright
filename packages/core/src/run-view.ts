@@ -20,6 +20,15 @@ export interface RunWorker {
   readonly steps: Readonly<Record<Step, StepState>>
   /** Why it failed (`worker.failed`'s reason). */
   readonly reason?: string
+  /** What became of the instructions sent to it, in the order the run told it (#55). */
+  readonly instructions: readonly InstructionOutcome[]
+}
+
+/** An instruction's end: it reached the agent during `step`, or the worker finished first (#55). */
+export interface InstructionOutcome {
+  readonly seq?: number
+  readonly text: string
+  readonly outcome: { readonly kind: "delivered"; readonly step: Step } | { readonly kind: "dropped" }
 }
 
 export interface RunRound {
@@ -31,7 +40,15 @@ export interface RunRound {
 export interface RunView {
   readonly rounds: readonly RunRound[]
   /** Absent until its `run.finish`. */
-  readonly finish?: { readonly reason: FinishReason; readonly message?: string }
+  readonly finish?: RunFinishView
+}
+
+/** How a run ended: its reason and message, when a rate limit lifts, and the lane's PR (#55). */
+export interface RunFinishView {
+  readonly reason: FinishReason
+  readonly message?: string
+  readonly until?: string
+  readonly pr?: string
 }
 
 const pending = (): Record<Step, StepState> => ({ implement: "pending", review: "pending", fix: "pending", merge: "pending" })
@@ -62,7 +79,10 @@ export function runView(events: readonly RunEvent[]): RunView {
   for (const e of events) {
     switch (e.kind) {
       case "round.start":
-        rounds.push({ round: e.round, workers: e.tickets.map((ticket) => ({ ticket, state: "queued", steps: pending() })) })
+        rounds.push({
+          round: e.round,
+          workers: e.tickets.map((ticket) => ({ ticket, state: "queued", steps: pending(), instructions: [] }))
+        })
         break
       case "worker.start":
         update(e.ticket, (w) => ({ ...w, state: "running" }))
@@ -79,8 +99,23 @@ export function runView(events: readonly RunEvent[]): RunView {
       case "worker.failed":
         update(e.ticket, (w) => ({ ...w, state: "failed", reason: e.reason, steps: ended(w.steps, "failed") }))
         break
+      case "instruction.delivered":
+      case "instruction.dropped": {
+        const outcome: InstructionOutcome = {
+          ...(e.seq === undefined ? {} : { seq: e.seq }),
+          text: e.text,
+          outcome: e.kind === "instruction.delivered" ? { kind: "delivered", step: e.step } : { kind: "dropped" }
+        }
+        update(e.ticket, (w) => ({ ...w, instructions: [...w.instructions, outcome] }))
+        break
+      }
       case "run.finish":
-        finish = e.message === undefined ? { reason: e.reason } : { reason: e.reason, message: e.message }
+        finish = {
+          reason: e.reason,
+          ...(e.message === undefined ? {} : { message: e.message }),
+          ...(e.until === undefined ? {} : { until: e.until }),
+          ...(e.pr === undefined ? {} : { pr: e.pr })
+        }
         break
       default:
         break
@@ -93,4 +128,36 @@ export function runView(events: readonly RunEvent[]): RunView {
 export function firstRunning(view: RunView): number | undefined {
   for (const round of view.rounds) for (const w of round.workers) if (w.state === "running") return w.ticket
   return view.rounds.at(-1)?.workers[0]?.ticket
+}
+
+/** Why an instruction can't be sent to a worker now: the run ended, the worker isn't building, or it is merging (#55). */
+export type InstructionRefusal = "run-ended" | "not-running" | "merging"
+
+/** Why the worker can't take an instruction now, or `undefined` when it can; `live` is whether its run is live. */
+export function instructionRefusal(worker: RunWorker | undefined, live: boolean): InstructionRefusal | undefined {
+  if (!live) return "run-ended"
+  if (worker?.state !== "running") return "not-running"
+  if (worker.steps.merge === "active") return "merging"
+  return undefined
+}
+
+/** An instruction this screen sent: its text, and how many outcomes the worker had when it was sent. */
+export interface SentInstruction {
+  readonly text: string
+  readonly after: number
+}
+
+/**
+ * The texts of `sent` instructions no outcome answered yet, in the order sent: an outcome answers
+ * the first unanswered instruction with its text that was sent before it arrived.
+ */
+export function queuedInstructions(outcomes: readonly InstructionOutcome[], sent: readonly SentInstruction[]): string[] {
+  const used = new Set<number>()
+  const queued: string[] = []
+  for (const s of sent) {
+    const at = outcomes.findIndex((o, i) => i >= s.after && !used.has(i) && o.text === s.text)
+    if (at === -1) queued.push(s.text)
+    else used.add(at)
+  }
+  return queued
 }

@@ -18,6 +18,7 @@ import {
   loadProjectConfig,
   localTracker,
   type OverviewUpdate,
+  RateLimited,
   type Sandbox,
   type SandcastleRun,
   sandcastleSandbox,
@@ -1150,6 +1151,38 @@ describe("stop, crash and instructions", () => {
     expect(events.some((e) => e.kind === "round.start" || e.kind === "worker.start")).toBe(false)
   })
 
+  test("a rate limit that holds the tracker past the cut-off ends the run as rate-limited, with when it lifts (#55)", async () => {
+    const root = await project({}, GREEN())
+    const config = await loadProjectConfig(root)
+    const inner = localTracker({ root, specsDir: "specs", base: config.base })
+    const until = "2026-12-12T11:00:00.000Z"
+    const tracker: typeof inner = {
+      ...inner,
+      tickets: async () => {
+        throw new RateLimited(`GitHub's rate limit holds requests until ${until}, more than 15 minutes away.`, until)
+      }
+    }
+    const sandbox = fakeSandbox({ implementer, reviewer: approves })
+    const engine = createEngine({
+      root,
+      config,
+      tracker,
+      sandbox,
+      images: fakeImages([(await effectiveImage(root, config)).tag]),
+      clock: () => AT
+    })
+    const h = hostOver(root, engine, sandbox)
+    await engine.start(1, { credentials: CREDENTIALS })
+    const events = await h.finished
+
+    expect(events.at(-1)).toMatchObject({
+      kind: "run.finish",
+      reason: "rate-limited",
+      until,
+      message: expect.stringContaining("rate limit")
+    })
+  })
+
   test("a start reverts an ungated merge a dead run left on the lane", async () => {
     const root = await project({}, GREEN())
     const dead = spawn("true")
@@ -1571,13 +1604,15 @@ describe("publishing the lane", () => {
   test("one draft PR, updated in place: a person's text above the loop's part is kept, Closes only once every ticket is closed", async () => {
     seed()
     const { start } = await publishing("github")
-    await start()
+    const h0 = await start()
     expect(fake.pulls).toHaveLength(1)
     const pull = fake.pulls[0]
     expect(pull).toMatchObject({ head: LANE, base: "main", title: "Spec: Ticket graph", draft: true })
     expect(pull?.body).toContain("- #3 Unowned")
     expect(pull?.body).toContain("GitHub keeps ETags per URL")
     expect(pull?.body).not.toContain("Closes #1")
+    // The run's end links the lane's PR, for the Build screen's banner (#55).
+    expect(h0.events.at(-1)).toMatchObject({ kind: "run.finish", pr: `https://github.com/acme/widgets/pull/${pull?.number}` })
 
     if (pull) pull.body = `My summary.\n\n${pull.body}`
     fake.issue(4).assignees = []

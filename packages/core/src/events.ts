@@ -49,7 +49,11 @@ export const RunStart = event("run.start", { ...common, spec: SpecNumber })
 export const RunFinish = event("run.finish", {
   ...common,
   reason: FinishReason,
-  message: Schema.optionalKey(Schema.NonEmptyString)
+  message: Schema.optionalKey(Schema.NonEmptyString),
+  /** With `rate-limited`: when the limit lifts, so a screen can say until when a new run would be held (#55). */
+  until: Schema.optionalKey(Timestamp),
+  /** The lane's pull request, when it has one on GitHub (#55). */
+  pr: Schema.optionalKey(Schema.NonEmptyString)
 })
 /** The tracker is waiting out a rate limit until `until`. */
 export const TrackerWaiting = event("tracker.waiting", { ...common, until: Timestamp })

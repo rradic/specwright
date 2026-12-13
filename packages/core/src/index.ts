@@ -54,7 +54,22 @@ export {
   type RoundWaitReason,
   type TouchesClash
 } from "./round.js"
-export { firstRunning, type RunRound, type RunView, type RunWorker, runView, STEPS, type StepState, type WorkerState } from "./run-view.js"
+export {
+  firstRunning,
+  type InstructionOutcome,
+  type InstructionRefusal,
+  instructionRefusal,
+  queuedInstructions,
+  type RunFinishView,
+  type RunRound,
+  type RunView,
+  type RunWorker,
+  runView,
+  type SentInstruction,
+  STEPS,
+  type StepState,
+  type WorkerState
+} from "./run-view.js"
 export { TICKET_STATES, type TicketState, type TicketStateInput, ticketState } from "./state.js"
 export { parseTouches, runsAlone, SHARED, type Ticket, type Touches } from "./ticket.js"
 export { checkTouches, type TouchesProject, type TouchesWarning, type TouchesWarningKind } from "./touches-check.js"
