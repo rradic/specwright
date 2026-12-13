@@ -78,6 +78,8 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
     remove: () => {},
     read: async () => ({})
   },
+  terminals: { start: () => {}, input: () => {} },
+  agents: async () => ({ claude: true }),
   ...overrides
 })
 
@@ -106,6 +108,9 @@ describe("the typed bridge", () => {
       "specwright:credentials",
       "specwright:saveClaudeCredential",
       "specwright:removeCredential",
+      "specwright:setupTokenStart",
+      "specwright:terminalInput",
+      "specwright:agents",
       "specwright:start"
     ])
   })
@@ -194,6 +199,29 @@ describe("the typed bridge", () => {
     expect(await bridge.start({ project: "/repos/app", spec: 7 })).toEqual({ ok: true, run: "spec-7-run-1" })
     expect(reads).toBe(1)
     expect(handed).toEqual([{ spec: 7, credentials: { claude: "sk-ant-oat01-second2222" } }])
+  })
+
+  it("hands the terminal's start, keys and size to that project's terminal, and says whether claude is installed (#43)", async () => {
+    const calls: unknown[] = []
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          terminals: {
+            start: (project, size) => calls.push(["start", project, size]),
+            input: (project, data) => calls.push(["input", project, data])
+          },
+          agents: async () => ({ claude: false })
+        })
+      )
+    )
+    await bridge.setupTokenStart({ project: "/repos/app", size: { cols: 80, rows: 20 } })
+    await bridge.terminalInput({ project: "/repos/app", data: "abc\r" })
+
+    expect(calls).toEqual([
+      ["start", "/repos/app", { cols: 80, rows: 20 }],
+      ["input", "/repos/app", "abc\r"]
+    ])
+    expect(await bridge.agents()).toEqual({ claude: false })
   })
 
   it("rejects the renderer's call with the reason main's handler failed with, unwrapped", async () => {

@@ -53,6 +53,7 @@ function fakeFactory() {
 }
 
 const noEngines: ProjectEngineHost = { start: () => {}, stop: () => {} }
+const noTerminals = { stop: () => {} }
 
 /** Engines that record which projects run one, handing each its update listener. */
 function fakeEngines() {
@@ -84,7 +85,13 @@ const at = { x: 10, y: 20, width: 1200, height: 800 }
 describe("project windows", () => {
   it("opens a window per project and focuses it when the project is opened again", async () => {
     const fake = fakeFactory()
-    const windows = createProjectWindows({ appState: state, describeProject, factory: fake.factory, engines: noEngines })
+    const windows = createProjectWindows({
+      appState: state,
+      describeProject,
+      factory: fake.factory,
+      engines: noEngines,
+      terminals: noTerminals
+    })
 
     await windows.open(join(dir, "a"))
     await windows.open(join(dir, "a"))
@@ -96,7 +103,13 @@ describe("project windows", () => {
 
   it("shows Welcome on a first launch and closes it once a project opens", async () => {
     const fake = fakeFactory()
-    const windows = createProjectWindows({ appState: state, describeProject, factory: fake.factory, engines: noEngines })
+    const windows = createProjectWindows({
+      appState: state,
+      describeProject,
+      factory: fake.factory,
+      engines: noEngines,
+      terminals: noTerminals
+    })
 
     await windows.restore()
     expect(fake.welcome).toHaveLength(1)
@@ -107,7 +120,13 @@ describe("project windows", () => {
 
   it("restores the projects open at quit at their bounds, not the ones closed before", async () => {
     const before = fakeFactory()
-    const first = createProjectWindows({ appState: state, describeProject, factory: before.factory, engines: noEngines })
+    const first = createProjectWindows({
+      appState: state,
+      describeProject,
+      factory: before.factory,
+      engines: noEngines,
+      terminals: noTerminals
+    })
     await first.open(join(dir, "a"))
     await first.open(join(dir, "b"))
     await first.open(join(dir, "c"))
@@ -119,7 +138,13 @@ describe("project windows", () => {
     before.project[1]?.events.closed()
 
     const after = fakeFactory()
-    await createProjectWindows({ appState: state, describeProject, factory: after.factory, engines: noEngines }).restore()
+    await createProjectWindows({
+      appState: state,
+      describeProject,
+      factory: after.factory,
+      engines: noEngines,
+      terminals: noTerminals
+    }).restore()
 
     expect(after.welcome).toHaveLength(0)
     expect(after.project.map((w) => [w.path, w.bounds])).toEqual([
@@ -130,13 +155,25 @@ describe("project windows", () => {
 
   it("does not reorder recents when restoring windows at launch", async () => {
     const before = fakeFactory()
-    const first = createProjectWindows({ appState: state, describeProject, factory: before.factory, engines: noEngines })
+    const first = createProjectWindows({
+      appState: state,
+      describeProject,
+      factory: before.factory,
+      engines: noEngines,
+      terminals: noTerminals
+    })
     await first.open(join(dir, "a"))
     const opened = state.recentProjects()
     first.quitting()
     before.project[0]?.events.closed()
 
-    await createProjectWindows({ appState: state, describeProject, factory: fakeFactory().factory, engines: noEngines }).restore()
+    await createProjectWindows({
+      appState: state,
+      describeProject,
+      factory: fakeFactory().factory,
+      engines: noEngines,
+      terminals: noTerminals
+    }).restore()
 
     expect(state.recentProjects()).toEqual(opened)
   })
@@ -144,7 +181,13 @@ describe("project windows", () => {
   it("runs an engine per open project while its window is open, its updates sent to that window only (#38)", async () => {
     const fake = fakeFactory()
     const engines = fakeEngines()
-    const windows = createProjectWindows({ appState: state, describeProject, factory: fake.factory, engines: engines.host })
+    const windows = createProjectWindows({
+      appState: state,
+      describeProject,
+      factory: fake.factory,
+      engines: engines.host,
+      terminals: noTerminals
+    })
 
     await windows.open(join(dir, "a"))
     await windows.open(join(dir, "b"))
@@ -157,5 +200,26 @@ describe("project windows", () => {
 
     fake.project[1]?.events.closed()
     expect([...engines.running.keys()]).toEqual([join(dir, "a")])
+  })
+
+  it("sends a project's terminal events to its window only, and ends its terminal when the window closes (#43)", async () => {
+    const fake = fakeFactory()
+    const stopped: string[] = []
+    const windows = createProjectWindows({
+      appState: state,
+      describeProject,
+      factory: fake.factory,
+      engines: noEngines,
+      terminals: { stop: (path) => stopped.push(path) }
+    })
+    await windows.open(join(dir, "a"))
+    await windows.open(join(dir, "b"))
+
+    windows.send(join(dir, "a"), "specwright:event:terminalOutput", "hello")
+    windows.send(join(dir, "c"), "specwright:event:terminalOutput", "nobody")
+    expect(fake.project.map((w) => w.sent)).toEqual([[["specwright:event:terminalOutput", "hello"]], []])
+
+    fake.project[0]?.events.closed()
+    expect(stopped).toEqual([join(dir, "a")])
   })
 })

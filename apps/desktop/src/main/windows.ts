@@ -38,6 +38,8 @@ export interface ProjectWindowsDeps {
   readonly factory: WindowFactory
   /** Each open project's engine lives while its window is open (spec #35, ticket #38). */
   readonly engines: ProjectEngineHost
+  /** A project's setup-token terminal ends with its window (ticket #43). */
+  readonly terminals: { stop(path: string): void }
 }
 
 export interface ProjectWindows {
@@ -51,10 +53,12 @@ export interface ProjectWindows {
   quitting(): void
   /** Whether any window is open. */
   any(): boolean
+  /** Sends a bridge event to the project's window, if it has one open. */
+  send(path: string, ipcName: string, payload: unknown): void
 }
 
 /** One window per project, remembered in the engine's app state (spec #35, ticket #37). */
-export function createProjectWindows({ appState, describeProject, factory, engines }: ProjectWindowsDeps): ProjectWindows {
+export function createProjectWindows({ appState, describeProject, factory, engines, terminals }: ProjectWindowsDeps): ProjectWindows {
   const open = new Map<string, WindowHandle>()
   let welcomeWindow: WindowHandle | undefined
 
@@ -68,6 +72,7 @@ export function createProjectWindows({ appState, describeProject, factory, engin
         closed: () => {
           open.delete(project.path)
           engines.stop(project.path)
+          terminals.stop(project.path)
           appState.windowClosed(project.path)
         }
       })
@@ -101,7 +106,8 @@ export function createProjectWindows({ appState, describeProject, factory, engin
       })
     },
     quitting: () => appState.quitting(),
-    any: () => open.size > 0 || welcomeWindow !== undefined
+    any: () => open.size > 0 || welcomeWindow !== undefined,
+    send: (path, ipcName, payload) => open.get(path)?.send(ipcName, payload)
   }
   return self
 }

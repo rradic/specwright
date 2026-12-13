@@ -40,6 +40,7 @@ export {
 export { containerImages, DEFAULT_DOCKERFILE, effectiveImage, type Image, type Images } from "./build/image.js"
 export type { AgentRequest, AgentResult, ExecResult, OpenSandbox, Sandbox, SandboxSession } from "./build/sandbox.js"
 export { type SandcastleRun, type SandcastleSandboxOptions, sandcastleSandbox } from "./build/sandcastle.js"
+export { captureSetupToken, maskSetupToken, maskSetupTokenOutput, watchSetupToken } from "./claude-auth/setup-token.js"
 export {
   type AgentConfig,
   type AgentRole,
@@ -61,6 +62,7 @@ export {
   serveEngine
 } from "./host/ipc.js"
 export { openProjectEngine, type ProjectHostOptions, serveProject } from "./host/project.js"
+export { loginShellPath } from "./host/shell-path.js"
 export { type LocalTrackerOptions, localTracker } from "./local/tracker.js"
 export { type Prompt, type PromptRun, renderPrompt, type UnknownPlaceholder } from "./prompts/render.js"
 export { applyOnboarding, LOGS_IGNORE, type OnboardingView, onboardingView, onboardingYaml, type YamlLine } from "./setup/apply.js"
@@ -73,7 +75,7 @@ export {
   type QuestionOption,
   type Reason
 } from "./setup/plan.js"
-export { type Remote, type RepoScan, type ScanOptions, scanRepo } from "./setup/scan.js"
+export { onPath, type Remote, type RepoScan, type ScanOptions, scanRepo } from "./setup/scan.js"
 export {
   type Change,
   Conflict,
