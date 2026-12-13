@@ -110,4 +110,16 @@ describe("the terminal panel (#65)", () => {
     await waitFor(() => expect(shellTabs()).toEqual(["Shell 1"]))
     expect(calls.map((c) => c.name)).toEqual(["open"])
   })
+
+  it("toggles with ⌃` even when a focused element stops the key from bubbling, as xterm's textarea does", async () => {
+    renderPanel()
+    await within(panel()).findByRole("button", { name: "New shell" })
+    const field = document.createElement("textarea")
+    field.addEventListener("keydown", (event) => event.stopPropagation())
+    document.body.append(field)
+    field.focus()
+    fireEvent.keyDown(field, { key: "`", code: "Backquote", ctrlKey: true })
+    expect(within(panel()).queryByRole("tab", { name: "Terminal" })).toBeNull()
+    field.remove()
+  })
 })
