@@ -45,15 +45,21 @@ export function ProjectWindow({ project, screens }: { project: string; screens: 
   useEffect(() => {
     if (!setUp) return
     let live = true
-    bridge.chatPendingMove(project).then(
-      (session) => {
-        if (live) setMoving(session ?? undefined)
-      },
-      // No move known: the project's screens show as usual.
-      () => {}
-    )
+    const check = () => {
+      bridge.chatPendingMove(project).then(
+        (session) => {
+          if (live && session !== null) setMoving(session)
+        },
+        // No move known: the project's screens show as usual.
+        () => {}
+      )
+    }
+    check()
+    // An open window is only focused when the folder is picked again: look again then.
+    window.addEventListener("focus", check)
     return () => {
       live = false
+      window.removeEventListener("focus", check)
     }
   }, [bridge, project, setUp])
 

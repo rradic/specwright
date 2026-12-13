@@ -616,12 +616,13 @@ export function createChat({
       const folder = resolve(to)
       const from = scratchOf(id)
       const kept = new Set((await clashes(id, folder)).filter((file) => !replace.includes(file)))
+      // The transcript first: it is what can still fail, and a copy of it left behind harms nothing.
+      if (session.sdkSessionId !== undefined) await agent.moveTranscript(session.sdkSessionId, from, folder)
       for (const file of await filesUnder(from)) {
         if (kept.has(file)) continue
         await mkdir(dirname(join(folder, file)), { recursive: true })
         await copyFile(join(from, file), join(folder, file))
       }
-      if (session.sdkSessionId !== undefined) await agent.moveTranscript(session.sdkSessionId, from, folder)
       // The live agent runs in the scratch folder: the next message opens one in the project, resuming.
       l?.connection?.close()
       live.delete(id)

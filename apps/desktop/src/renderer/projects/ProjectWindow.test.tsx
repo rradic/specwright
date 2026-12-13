@@ -90,6 +90,28 @@ describe("ProjectWindow", () => {
     expect(useUiStore.getState().activeTab).toEqual({ kind: "session", ref: "s-1" })
   })
 
+  it("in a project window already open, shows the waiting move when the window is focused again (#63)", async () => {
+    useUiStore.setState(initialUiState)
+    let pending: string | null = null
+    renderWindow("github", {
+      chatPendingMove: async () => pending,
+      chatMoveClashes: async () => [],
+      chatSession: async () => ({
+        session: { id: "s-1", project: null, title: "An idea", permissionMode: "default", created: "t", updated: "t" },
+        status: { working: false, queued: [] },
+        events: []
+      })
+    })
+    expect(await screen.findByRole("button", { name: /Project shop/ })).toBeTruthy()
+    expect(screen.queryByRole("region", { name: "Move a session into this project" })).toBeNull()
+
+    pending = "s-1"
+    act(() => {
+      window.dispatchEvent(new Event("focus"))
+    })
+    expect(await screen.findByRole("region", { name: "Move a session into this project" })).toBeTruthy()
+  })
+
   it("starts onboarding for a folder without a project.yaml, and leaves it once the project is created", async () => {
     renderWindow("unset")
 
