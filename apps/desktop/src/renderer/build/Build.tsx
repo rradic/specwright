@@ -27,6 +27,7 @@ import { useUiStore } from "../ui/store"
 import { BuildSpec } from "./BuildDialog"
 import { secondary } from "./buttons"
 import { PlanBody } from "./Plan"
+import { RunLog } from "./RunLog"
 import { InstructionCard, InstructionField, type InstructionState, PastRuns, RunBanner, StopRun } from "./Steering"
 
 /**
@@ -115,6 +116,15 @@ function RunScreen({ spec, run, live }: { spec: number; run: string; live: boole
           <Note text={t("build.noWorkers")} />
         )}
       </div>
+      <RunLog
+        spec={spec}
+        run={run}
+        lane={stream.events[0]?.lane}
+        live={isLive}
+        events={stream.events}
+        blocks={stream.blocks}
+        selected={selected}
+      />
     </div>
   )
 }

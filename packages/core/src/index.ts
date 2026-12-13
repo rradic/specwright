@@ -55,6 +55,7 @@ export {
   type RoundWaitReason,
   type TouchesClash
 } from "./round.js"
+export { filterRunLog, LOG_FILTERS, type LogFilter, type RunLogLine, runLog } from "./run-log.js"
 export {
   canStopWorker,
   failedWorkers,

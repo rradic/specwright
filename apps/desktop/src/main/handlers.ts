@@ -59,6 +59,7 @@ export interface ProjectEngine {
   plan(spec: number): Promise<RoundPlan>
   history(spec: number, run: string): Promise<RunHistory>
   runs(spec: number): Promise<readonly RunSummary[]>
+  exportRun(spec: number, run: string, path: string): Promise<void>
   stopRun(run: string): Promise<void>
   stopWorker(run: string, ticket: number): Promise<void>
   instruct(run: string, ticket: number, text: string): Promise<void>
@@ -115,7 +116,12 @@ export interface HandlerDeps {
   /** The engine's `describeProject`. */
   readonly describeProject: (path: string) => Promise<ProjectSummary>
   /** The project windows (`createProjectWindows`) and the folder dialog. */
-  readonly windows: { open(path: string): Promise<void>; openFolder(): Promise<void> }
+  readonly windows: {
+    open(path: string): Promise<void>
+    openFolder(): Promise<void>
+    /** The OS save dialog, offering `name`; `null` when cancelled. */
+    chooseSavePath(name: string): Promise<string | null>
+  }
   /** The engine's `onboardingView`, `applyOnboarding`, `projectSettingsView` and `saveProjectSettings`. */
   readonly setup: {
     view(project: string, answers: OnboardingAnswers): Promise<OnboardingView>
@@ -332,6 +338,11 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     },
     instruct: async ({ project, run, ticket, text }) => {
       await deps.engines.get(project).instruct(run, ticket, text)
+      return undefined
+    },
+    chooseSavePath: ({ name }) => deps.windows.chooseSavePath(name),
+    exportRun: async ({ project, spec, run, path }) => {
+      await deps.engines.get(project).exportRun(spec, run, path)
       return undefined
     },
     openPullRequest: async (url) => {

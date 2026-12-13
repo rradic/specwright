@@ -76,6 +76,7 @@ function fakeEngine(calls: string[] = []) {
     plan: async (): Promise<RoundPlan> => ({ goes: [], waits: [], slots: { free: 2, empty: [] } }),
     history: async (): Promise<RunHistory> => ({ events: [], blocks: [] }),
     runs: async (): Promise<readonly RunSummary[]> => [],
+    exportRun: async () => {},
     chipChoices: async () => ({ specs: [], adrs: [] }),
     attachments: async () => [],
     stopRun: async () => {},
@@ -90,7 +91,7 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
   version: "1.4.0",
   appState: { recentProjects: () => [], tabs: () => ({ tabs: [] }), saveTabs: () => {} },
   describeProject: async (path) => ({ path, name: "app", source: "unset" }),
-  windows: { open: async () => {}, openFolder: async () => {} },
+  windows: { open: async () => {}, openFolder: async () => {}, chooseSavePath: async () => null },
   setup: {
     view: async () => {
       throw new Error("no view in this test")
@@ -282,6 +283,8 @@ describe("the typed bridge", () => {
       "specwright:stopRun",
       "specwright:stopWorker",
       "specwright:instruct",
+      "specwright:chooseSavePath",
+      "specwright:exportRun",
       "specwright:openPullRequest"
     ])
   })
@@ -359,6 +362,40 @@ describe("the typed bridge", () => {
       ["stopRun", "/repos/app", "r1"],
       ["stopWorker", "/repos/app", "r1", 8],
       ["instruct", "/repos/app", "r1", 8, "Use the fake clock"]
+    ])
+  })
+
+  it("asks main's save dialog for a path and exports the run there through that project's engine (#53)", async () => {
+    const asked: unknown[] = []
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          windows: {
+            open: async () => {},
+            openFolder: async () => {},
+            chooseSavePath: async (name) => {
+              asked.push(["chooseSavePath", name])
+              return "/tmp/run.log"
+            }
+          },
+          engines: {
+            reload: () => {},
+            get: (project) => ({
+              ...fakeEngine(),
+              exportRun: async (spec, run, path) => {
+                asked.push(["exportRun", project, spec, run, path])
+              }
+            })
+          }
+        })
+      )
+    )
+    const path = await bridge.chooseSavePath({ name: "r1.log" })
+    expect(path).toBe("/tmp/run.log")
+    await bridge.exportRun({ project: "/repos/app", spec: 7, run: "r1", path: "/tmp/run.log" })
+    expect(asked).toEqual([
+      ["chooseSavePath", "r1.log"],
+      ["exportRun", "/repos/app", 7, "r1", "/tmp/run.log"]
     ])
   })
 
@@ -457,7 +494,8 @@ describe("the typed bridge", () => {
             open: async (path) => {
               opened.push(path)
             },
-            openFolder: async () => {}
+            openFolder: async () => {},
+            chooseSavePath: async () => null
           }
         })
       )

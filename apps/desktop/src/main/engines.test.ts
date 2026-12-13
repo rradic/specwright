@@ -46,6 +46,7 @@ function fakeSpawn() {
         plan: async () => ({ goes: [], waits: [], slots: { free: 0, empty: [] } }),
         history: async () => ({ events: [], blocks: [] }),
         runs: async () => [],
+        exportRun: async () => {},
         stopRun: async (run) => {
           stoppedRuns.push(`${path} ${run}`)
         },
