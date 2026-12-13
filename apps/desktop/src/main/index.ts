@@ -292,7 +292,8 @@ void app.whenReady().then(async () => {
       windows.send(project, eventChannel("runEvent"), event)
       notifier.notify(project, event, run)
     },
-    onOutput: (project, block) => windows.send(project, eventChannel("workerOutput"), block)
+    onOutput: (project, block) => windows.send(project, eventChannel("workerOutput"), block),
+    onLibraryChange: (project) => windows.send(project, eventChannel("libraryChanged"), null)
   })
   // The engine raises no notification (#19): main maps run events to them, for runs started with Notify on (#56).
   const notifier = createRunNotifier({

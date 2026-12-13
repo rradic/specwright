@@ -116,14 +116,17 @@ function fakeEngine(calls: string[] = []) {
         global: "/home/u/.specwright/knowledge"
       }
     }),
-    knowledgeDocument: async () => ({ content: "" }),
+    knowledgeDocument: async () => ({ content: "", hash: "" }),
     rules: async () => [],
-    ruleDocument: async () => ({ content: "" }),
+    ruleDocument: async () => ({ content: "", hash: "" }),
     skills: async () => [],
     skillDocument: async () => ({ content: "" }),
     inclusion: async () => ({ items: [], estimate: ESTIMATE }),
     setInclusion: async () => {},
-    includedItems: async () => []
+    includedItems: async () => [],
+    saveDocument: async () => ({ ok: true as const, hash: "" }),
+    createDocument: async () => ({ tab: "knowledge" as const, scope: "project" as const, path: "docs/x.md" }),
+    deleteDocument: async () => {}
   }
 }
 
@@ -408,6 +411,9 @@ describe("the typed bridge", () => {
       "specwright:skillDocument",
       "specwright:inclusion",
       "specwright:setInclusion",
+      "specwright:saveDocument",
+      "specwright:createDocument",
+      "specwright:deleteDocument",
       "specwright:item",
       "specwright:saveItem",
       "specwright:markReady",

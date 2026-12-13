@@ -576,10 +576,7 @@ function Composer({ id, working, project, mode }: { id: string; working: boolean
   useEffect(() => {
     if (waiting === 0) return
     const arrived = useComposerInbox.getState().take(id)
-    setChips((all) => [
-      ...all,
-      ...arrived.filter((chip) => !all.some((a) => sameChip(a.chip, chip))).map((chip) => ({ chip, label: chip.label }))
-    ])
+    setChips((all) => [...all, ...arrived.filter((w) => !all.some((a) => sameChip(a.chip, w.chip)))])
     input.current?.focus()
   }, [waiting, id])
   // A skill the command palette started this session with (#84): typed, not sent.

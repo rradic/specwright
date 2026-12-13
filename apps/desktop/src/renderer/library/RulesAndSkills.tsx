@@ -18,11 +18,11 @@ const sameRule = (a: RuleItem | undefined, b: RuleItem) => a?.scope === b.scope 
 const sameSkill = (a: SkillItem | undefined, b: SkillItem) => a?.scope === b.scope && a.path === b.path
 
 /** A global item's path as the user knows it: under `~`. */
-const shownPath = (scope: string, path: string) => (scope === "global" ? `~/${path}` : path)
+export const shownPath = (scope: string, path: string) => (scope === "global" ? `~/${path}` : path)
 
 const ruleTitle = (rule: RuleItem) => (rule.group === "build" ? t(promptLabel[rule.prompt]) : rule.title)
 
-const buildState = (rule: Extract<RuleItem, { group: "build" }>) =>
+export const buildState = (rule: Extract<RuleItem, { group: "build" }>) =>
   t(rule.state === "customized" ? "library.rules.build.customized" : "library.rules.build.default")
 
 export const skillName = (skill: SkillItem) =>

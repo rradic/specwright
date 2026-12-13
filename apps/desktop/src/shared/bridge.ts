@@ -617,11 +617,26 @@ export interface Citation {
 /** A knowledge document's text, and an ADR's status (only when stated), Cited by and glossary terms (the engine's `KnowledgeDocument`, #71). */
 export interface KnowledgeDocument {
   readonly content: string
+  /** The content's hash at this read; Save is checked against it (#73). */
+  readonly hash: string
   readonly adr?: {
     readonly status?: string
     readonly citedBy: { readonly ok: true; readonly items: readonly Citation[] } | { readonly ok: false; readonly reason: string }
     readonly terms: readonly string[]
   }
+}
+
+/** The Library tabs whose items can be edited (the engine's `EditableTab`, #73). */
+export type EditableTab = "knowledge" | "rules"
+
+/** What the Library's "New" creates (the engine's `NewKind`, #73). */
+export type NewKind = "doc" | "rule"
+
+/** A document or rule as its tab lists it (the engine's `DocumentRef`, #73). */
+export interface DocumentRef {
+  readonly tab: EditableTab
+  readonly scope: LibraryScope
+  readonly path: string
 }
 
 /** A spec or ticket as the artifact panel edits it, with the hash to save against (the engine's `ItemView`). */
@@ -997,7 +1012,10 @@ export const channels = {
   /** The Library's rules: what Claude Code always loads, the agent rules and the build prompts (#72). */
   rules: channel<string, readonly RuleItem[]>(),
   /** A listed rule's text, for the Library's Preview (#72). */
-  ruleDocument: channel<{ readonly project: string; readonly scope: RuleScope; readonly path: string }, { readonly content: string }>(),
+  ruleDocument: channel<
+    { readonly project: string; readonly scope: RuleScope; readonly path: string },
+    { readonly content: string; readonly hash: string }
+  >(),
   /** The Library's skills and commands: the project's, the user's and the plugins' (#72). */
   skills: channel<string, readonly SkillItem[]>(),
   /** A listed skill's text, for the Library's Preview (#72). */
@@ -1013,6 +1031,28 @@ export const channels = {
       readonly path: string
       readonly inclusion: Inclusion
     },
+    undefined
+  >(),
+  /** Saves an edited doc or rule to the working tree, refused with theirs when it changed since `hash` (#73). */
+  saveDocument: channel<
+    {
+      readonly project: string
+      readonly tab: EditableTab
+      readonly scope: RuleScope
+      readonly path: string
+      readonly content: string
+      readonly hash: string
+    },
+    SaveItemResult
+  >(),
+  /** "New" (#73): creates a doc or an agent rule, project or global, and answers where the Library lists it. */
+  createDocument: channel<
+    { readonly project: string; readonly scope: LibraryScope; readonly kind: NewKind; readonly name: string },
+    DocumentRef
+  >(),
+  /** Deletes a doc or rule, a Claude-loaded one too (#73). */
+  deleteDocument: channel<
+    { readonly project: string; readonly tab: EditableTab; readonly scope: RuleScope; readonly path: string },
     undefined
   >(),
   /** A spec or ticket for the artifact panel. */
@@ -1070,6 +1110,8 @@ const event = <Payload>(): BridgeEvent<Payload> => ({})
 export const events = {
   /** The window's project engine read the overview again after its tracker changed. */
   overviewUpdated: event<OverviewUpdate>(),
+  /** A file under the window's project's Library folders changed outside the app (#73). */
+  libraryChanged: event<null>(),
   /** Output of the window's terminal, as the command wrote it. */
   terminalOutput: event<string>(),
   /** The terminal's command ended, with its exit code. */
