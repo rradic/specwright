@@ -60,6 +60,10 @@ _Avoid_: sandcastle, AFK loop
 One start of the build on one lane; it plays rounds until nothing is ready or the round cap is hit. At most one run per lane at a time.
 _Avoid_: job, session
 
+**Live run**:
+A run between its `run.start` and its end: its `run.finish`, a `lock.takeover` naming it as the dead run, or its project's engine process exiting. Derived from run events alone; while any run is live the app keeps a tray icon, and quitting asks Stop or Keep in background (ADR 0003).
+_Avoid_: active build, running job
+
 **Run event**:
 One thing that happened in a run (`run.start`, `round.start`, `worker.start`, `step.start`, `step.finish`, `gate.result` (preflight, merge or lane-end, passed or not), `worker.failed`, `worker.merged`, `decision.raised`, `tracker.waiting`, `lock.takeover` (a start took over a dead run's lock), `instruction.dropped` (the worker finished before an instruction reached it), `round.finish`, and `run.finish` with why the run ended: `done`, `nothing-ready`, `round-cap`, `stopped`, `rate-limited`, `lane-conflict` or `error`), naming its run, lane and time; one schema in core, sent over IPC and written as one line of `events.jsonl`.
 _Avoid_: log line, message

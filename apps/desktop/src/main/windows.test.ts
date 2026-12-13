@@ -222,4 +222,25 @@ describe("project windows", () => {
     fake.project[0]?.events.closed()
     expect(stopped).toEqual([join(dir, "a")])
   })
+
+  it("closeAll closes every window, Welcome included, for Keep in background (#48)", async () => {
+    const fake = fakeFactory()
+    const engines = fakeEngines()
+    const windows = createProjectWindows({
+      appState: state,
+      describeProject,
+      factory: fake.factory,
+      engines: engines.host,
+      terminals: noTerminals
+    })
+    await windows.open(join(dir, "a"))
+    await windows.open(join(dir, "b"))
+    windows.welcome()
+
+    windows.closeAll()
+
+    expect([...fake.project.map((w) => w.closed), ...fake.welcome.map((w) => w.closed)]).toEqual([true, true, true])
+    expect(windows.any()).toBe(false)
+    expect([...engines.running.keys()]).toEqual([])
+  })
 })

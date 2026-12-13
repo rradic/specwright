@@ -1,3 +1,4 @@
+import type { LiveRun, RunEvent } from "@specwright/core"
 import { describe, expect, it } from "vitest"
 import type { OverviewUpdate, ProjectOverview } from "../shared/bridge"
 import { createProjectEngines, type EngineProcess } from "./engines"
@@ -10,6 +11,8 @@ function fakeSpawn() {
   const stopped: string[] = []
   const listeners = new Map<string, (u: OverviewUpdate) => void>()
   const exits = new Map<string, (code: number) => void>()
+  const events = new Map<string, (e: RunEvent) => void>()
+  const stoppedRuns: string[] = []
   const spawn = (path: string, onExit: (code: number) => void): EngineProcess => {
     spawned.push(path)
     exits.set(path, onExit)
@@ -26,6 +29,13 @@ function fakeSpawn() {
         subscribeOverview: (l) => {
           listeners.set(path, l)
           return () => listeners.delete(path)
+        },
+        subscribe: (l) => {
+          events.set(path, l)
+          return () => events.delete(path)
+        },
+        stopRun: async (run) => {
+          stoppedRuns.push(`${path} ${run}`)
         }
       },
       stop: () => {
@@ -33,7 +43,7 @@ function fakeSpawn() {
       }
     }
   }
-  return { spawn, spawned, stopped, listeners, exits }
+  return { spawn, spawned, stopped, listeners, exits, events, stoppedRuns }
 }
 
 describe("project engines (#38)", () => {
@@ -111,5 +121,103 @@ describe("project engines (#38)", () => {
 
     expect(fake.spawned).toEqual(["/a", "/b", "/a", "/b"])
     expect(fake.stopped).toEqual(["/a", "/b"])
+  })
+})
+
+const at = "2026-12-13T10:00:00.000Z"
+const runStart = (run: string, spec: number): RunEvent => ({ kind: "run.start", run, lane: `spec-${spec}-x`, at, spec })
+const runFinish = (run: string, spec: number): RunEvent => ({ kind: "run.finish", run, lane: `spec-${spec}-x`, at, reason: "done" })
+
+describe("project engines with a live run (#48)", () => {
+  it("report the live runs of every project as their events come, and a dead process ends its runs", () => {
+    const fake = fakeSpawn()
+    const reported: (readonly LiveRun[])[] = []
+    const engines = createProjectEngines(fake.spawn, { onRuns: (live) => reported.push(live) })
+    engines.start("/a", () => {})
+    engines.start("/b", () => {})
+
+    fake.events.get("/a")?.(runStart("run-1", 3))
+    fake.events.get("/b")?.(runStart("run-2", 5))
+    fake.events.get("/b")?.(runFinish("run-2", 5))
+    fake.exits.get("/a")?.(1)
+
+    expect(reported.map((live) => live.map((r) => `${r.project} ${r.run}`))).toEqual([
+      ["/a run-1"],
+      ["/a run-1", "/b run-2"],
+      ["/a run-1"],
+      []
+    ])
+    expect(engines.live()).toEqual([])
+  })
+
+  it("end a run whose engine is replaced by a reload, since the old process takes it down", () => {
+    const fake = fakeSpawn()
+    const reported: (readonly LiveRun[])[] = []
+    const engines = createProjectEngines(fake.spawn, { onRuns: (live) => reported.push(live) })
+    engines.start("/a", () => {})
+    fake.events.get("/a")?.(runStart("run-1", 3))
+
+    engines.reload("/a")
+
+    expect(engines.live()).toEqual([])
+    expect(reported.at(-1)).toEqual([])
+  })
+
+  it("keep a closed project's engine while its run is live, and stop it once the run ends", () => {
+    const fake = fakeSpawn()
+    const engines = createProjectEngines(fake.spawn)
+    const got: OverviewUpdate[] = []
+    engines.start("/a", (u) => got.push(u))
+    fake.events.get("/a")?.(runStart("run-1", 3))
+
+    engines.stop("/a")
+    fake.listeners.get("/a")?.({ ok: false, reason: "nobody sees this" })
+    expect(fake.stopped).toEqual([])
+    expect(engines.live().map((r) => r.run)).toEqual(["run-1"])
+
+    fake.events.get("/a")?.(runFinish("run-1", 3))
+    expect(fake.stopped).toEqual(["/a"])
+    expect(got).toEqual([])
+  })
+
+  it("give a project reopened during its run the engine that plays it, reporting to the new window", () => {
+    const fake = fakeSpawn()
+    const engines = createProjectEngines(fake.spawn)
+    engines.start("/a", () => {})
+    fake.events.get("/a")?.(runStart("run-1", 3))
+    engines.stop("/a")
+
+    const got: OverviewUpdate[] = []
+    engines.start("/a", (u) => got.push(u))
+    fake.listeners.get("/a")?.({ ok: false, reason: "gone" })
+    fake.events.get("/a")?.(runFinish("run-1", 3))
+
+    expect(fake.spawned).toEqual(["/a"])
+    expect(fake.stopped).toEqual([])
+    expect(got).toEqual([{ ok: false, reason: "gone" }])
+  })
+
+  it("stopRuns stops each live run and settles once none is live", async () => {
+    const fake = fakeSpawn()
+    const engines = createProjectEngines(fake.spawn)
+    engines.start("/a", () => {})
+    engines.start("/b", () => {})
+    fake.events.get("/a")?.(runStart("run-1", 3))
+    fake.events.get("/b")?.(runStart("run-2", 5))
+    engines.stop("/b")
+
+    let settled = false
+    const stopping = engines.stopRuns().then(() => {
+      settled = true
+    })
+    await Promise.resolve()
+    expect(fake.stoppedRuns).toEqual(["/a run-1", "/b run-2"])
+    fake.events.get("/a")?.(runFinish("run-1", 3))
+    await Promise.resolve()
+    expect(settled).toBe(false)
+
+    fake.exits.get("/b")?.(0)
+    await stopping
+    expect(settled).toBe(true)
   })
 })

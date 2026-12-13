@@ -265,5 +265,14 @@
   "shell.tab.state.closed": "Closed",
   "shell.tab.state.settingUp": "Setting up",
   "shell.tab.state.unknown": "State unknown",
-  "shell.statusBar.lane": "Lane"
+  "shell.statusBar.lane": "Lane",
+  "runs.live.run": "{project}: spec #{spec} on {lane}",
+  "tray.title.one": "Specwright: {count} build running",
+  "tray.title.other": "Specwright: {count} builds running",
+  "tray.quit": "Quit Specwright",
+  "quit.liveRuns.message.one": "{count} build is running",
+  "quit.liveRuns.message.other": "{count} builds are running",
+  "quit.liveRuns.detail": "Stop ends them now, keeping each worker's work as WIP. Keep in background closes the windows and leaves the builds running in the menu bar.\n\n{runs}",
+  "quit.liveRuns.stop": "Stop",
+  "quit.liveRuns.keep": "Keep in background"
 }

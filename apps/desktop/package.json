@@ -30,6 +30,7 @@
     "vite": "8.4.2"
   },
   "dependencies": {
+    "@specwright/core": "workspace:*",
     "@specwright/engine": "workspace:*",
     "@tanstack/react-query": "^5.108.7",
     "node-pty": "^1.1.0",
