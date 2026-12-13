@@ -1,8 +1,12 @@
 import type { ComponentType } from "react"
 import type { MessageKey } from "../i18n/t"
+import { overviewScreen } from "../overview/screen"
 
-/** The activity bar's screens in the prototype's order; Settings is pinned apart at the bottom. */
-export const screenOrder = ["chat", "graph", "kanban", "build", "uml", "library", "sessions"] as const
+/**
+ * The activity bar's screens in the prototype's order, after Overview (which the prototype lacks,
+ * spec #35); Settings is pinned apart at the bottom.
+ */
+export const screenOrder = ["overview", "chat", "graph", "kanban", "build", "uml", "library", "sessions"] as const
 
 export type ScreenId = (typeof screenOrder)[number]
 
@@ -21,4 +25,4 @@ export function orderScreens(screens: readonly ScreenDefinition[]): ScreenDefini
 }
 
 /** Every screen the app ships; later tickets register theirs here. */
-export const registeredScreens: readonly ScreenDefinition[] = []
+export const registeredScreens: readonly ScreenDefinition[] = [overviewScreen]

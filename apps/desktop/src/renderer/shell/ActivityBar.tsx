@@ -2,7 +2,7 @@ import type { ReactNode } from "react"
 import { t } from "../i18n/t"
 import type { ScreenDefinition } from "../screens/registry"
 import { colors, radius, sizes } from "../theme/tokens"
-import type { ActiveScreen } from "./Shell"
+import type { ActiveScreen } from "../ui/store"
 
 interface ActivityBarProps {
   /** Already in the prototype's order. */

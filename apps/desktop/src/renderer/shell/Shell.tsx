@@ -1,12 +1,11 @@
 import { type ReactNode, useEffect, useState } from "react"
 import { useBridge } from "../bridge/BridgeProvider"
-import { orderScreens, type ScreenDefinition, type ScreenId } from "../screens/registry"
+import { orderScreens, type ScreenDefinition } from "../screens/registry"
 import { colors, fonts } from "../theme/tokens"
+import { useUiStore } from "../ui/store"
 import { ActivityBar } from "./ActivityBar"
 import { StatusBar } from "./StatusBar"
 import { TopBar, type TopBarSlots } from "./TopBar"
-
-export type ActiveScreen = ScreenId | "settings"
 
 export interface ShellProps {
   /** The registered screens; the activity bar shows exactly these, in the prototype's order. */
@@ -22,7 +21,9 @@ export interface ShellProps {
 export function Shell({ screens, slots = {}, decisionsWaiting = 0, content }: ShellProps) {
   const bridge = useBridge()
   const ordered = orderScreens(screens)
-  const [active, setActive] = useState<ActiveScreen | undefined>(ordered[0]?.id)
+  const chosen = useUiStore((s) => s.activeScreen)
+  const setActive = useUiStore((s) => s.setActiveScreen)
+  const active = chosen ?? ordered[0]?.id
   const [version, setVersion] = useState<string>()
 
   useEffect(() => {
