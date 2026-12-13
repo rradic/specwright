@@ -596,7 +596,7 @@ function toSession(r: Record<string, unknown>): SessionRecord {
  * makes \`OR\`, \`NOT\`, \`*\` and parentheses plain words; \`undefined\` when no word is left.
  */
 function matchExpression(words: string): string | undefined {
-  const tokens = words.split(/[^\p{L}\p{N}]+/u).filter((w) => w !== "")
+  const tokens = words.split(/[^\p{L}\p{N}\p{M}]+/u).filter((w) => w !== "")
   return tokens.length === 0 ? undefined : tokens.map((w) => `"${w}"*`).join(" ")
 }
 

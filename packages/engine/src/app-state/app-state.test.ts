@@ -534,6 +534,10 @@ describe("appState full-text search (#82)", () => {
     expect(found(state, "token")).toEqual([{ id: "b1", seq: 1, snippet: "Rename the [tokenizer]" }])
   })
 
+  it("finds a word typed with a combining mark (decomposed form)", () => {
+    expect(found(state, "c\u0301irilic").map((h) => h.id)).toEqual(["a1"])
+  })
+
   it("matches every word, in any order", () => {
     expect(found(state, "brief labels").map((h) => h.id)).toEqual(["a1"])
     expect(found(state, "brief tokenizer")).toEqual([])
