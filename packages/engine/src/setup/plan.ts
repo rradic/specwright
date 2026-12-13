@@ -2,6 +2,7 @@
  * Onboarding's fixed questions (ADR 0006): each with its options, the option the repo scan
  * recommends and why, and the answer given so far. The renderer turns each reason into text.
  */
+import { DEFAULT_ADR, DEFAULT_GLOSSARY } from "../config.js"
 import type { RepoScan } from "./scan.js"
 
 /** What a person answers in onboarding; a key is absent until it is answered. */
@@ -42,17 +43,19 @@ export interface Question {
 }
 
 export const DEFAULT_BASE = "main"
-export const DEFAULT_ADR = "docs/adr/"
-export const DEFAULT_GLOSSARY = "GLOSSARY.md"
+export { DEFAULT_ADR, DEFAULT_GLOSSARY }
 
-/** The questions in order: Source, PR, base, ADR folder, glossary. */
-export function onboardingPlan(scan: RepoScan, answers: OnboardingAnswers): Question[] {
+/**
+ * The questions in order: Source, PR, base, ADR folder, glossary. A question the existing
+ * `config` already settles counts as answered; `answers` (this session's) override it.
+ */
+export function onboardingPlan(scan: RepoScan, config: OnboardingAnswers, answers: OnboardingAnswers): Question[] {
   const github: Reason = scan.github === undefined ? { kind: "noGithubRemote" } : { kind: "githubRemote", repo: scan.github }
   const githubOption: QuestionOption = scan.github === undefined ? { value: "github", disabled: github } : { value: "github" }
   const questions: Omit<Question, "answer">[] = [
     {
       id: "source",
-      options: [{ value: "local" }, githubOption],
+      options: [{ value: "local" }, { value: "github" }],
       recommended: scan.github === undefined ? "local" : "github",
       reason: github
     },
@@ -67,7 +70,7 @@ export function onboardingPlan(scan: RepoScan, answers: OnboardingAnswers): Ques
     knowledge("glossary", scan.glossary, DEFAULT_GLOSSARY, { kind: "skeleton" })
   ]
   return questions.map((q) => {
-    const answer = answers[q.id]
+    const answer = answers[q.id] ?? config[q.id]
     const allowed = q.options.some((o) => o.value === answer && o.disabled === undefined) || (answer !== undefined && isFreeForm(q.id))
     return allowed ? { ...q, answer } : q
   })

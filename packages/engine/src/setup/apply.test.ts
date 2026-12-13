@@ -4,7 +4,7 @@ import { dirname, join } from "node:path"
 import { simpleGit } from "simple-git"
 import { afterEach, describe, expect, it } from "vitest"
 import { loadProjectConfig } from "../config.js"
-import { applyOnboarding, onboardingYaml } from "./apply.js"
+import { applyOnboarding, onboardingView, onboardingYaml } from "./apply.js"
 import type { OnboardingAnswers } from "./plan.js"
 import type { RepoScan } from "./scan.js"
 
@@ -123,6 +123,25 @@ describe("applyOnboarding", () => {
     const root = await repo()
 
     await expect(applyOnboarding(root, { ...answers, base: undefined })).rejects.toThrow(/base/)
+  })
+
+  it("takes the questions an existing config settles from it", async () => {
+    const root = await repo({
+      ".specwright/project.yaml": "source: unset\npr: none\nbase: dev\npaths:\n  adr: decisions/\n  glossary: TERMS.md\n"
+    })
+    const view = await onboardingView(root, {})
+
+    expect(view.questions.filter((q) => q.answer === undefined).map((q) => q.id)).toEqual(["source"])
+    expect(view.yaml.filter((l) => l.undecided).map((l) => l.text)).toEqual(["source: "])
+    await applyOnboarding(root, { source: "local" })
+    expect(await readFile(join(root, ".specwright/project.yaml"), "utf8")).toMatch(/base: dev/)
+  })
+
+  it.each(["../outside.md", "/tmp/outside.md"])("refuses a glossary path outside the repo (%s), writing nothing", async (glossary) => {
+    const root = await repo()
+
+    await expect(applyOnboarding(root, { ...answers, glossary })).rejects.toThrow(/outside the repo/)
+    await expect(readFile(join(root, ".specwright/project.yaml"), "utf8")).rejects.toThrow()
   })
 })
 
