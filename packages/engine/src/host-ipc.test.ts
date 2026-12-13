@@ -147,6 +147,14 @@ function scriptedEngine() {
       calls.push(["saveItem", number, body, hash])
       return { ok: false, theirs: "Theirs\n", hash: "h2" }
     },
+    async problems() {
+      calls.push(["problems"])
+      return []
+    },
+    async projectFile(path) {
+      calls.push(["projectFile", path])
+      return { path, content: "" }
+    },
     async trackerTool(name, input) {
       calls.push(["trackerTool", name, input])
       return { text: "#1 Spec: Login (open, 0 tickets)", isError: false }

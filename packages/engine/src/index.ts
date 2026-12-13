@@ -126,6 +126,15 @@ export {
 export { openProjectEngine, type ProjectHostOptions, serveProject } from "./host/project.js"
 export { loginShellPath } from "./host/shell-path.js"
 export { type LocalTrackerOptions, localTracker } from "./local/tracker.js"
+export {
+  collectProblems,
+  type Problem,
+  type ProblemSource,
+  type ProblemTarget,
+  type ProblemTracker,
+  type ProjectFile,
+  readProjectFile
+} from "./problems/problems.js"
 export { type Prompt, type PromptRun, renderPrompt, type UnknownPlaceholder } from "./prompts/render.js"
 export {
   applyOnboarding,

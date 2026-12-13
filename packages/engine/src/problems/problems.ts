@@ -1,0 +1,183 @@
+/**
+ * The Problems tab's list (spec #50, ticket #67): what needs fixing in the project before or after
+ * a build, collected in one list, each with where it came from (`source`) and what a click opens
+ * (`target`). Tracker diagnostics (spec #11), the Touches warnings of every ticket not done, the
+ * placeholders the project's prompts or rules leave unfilled (ADR 0004) and each lane's last gate
+ * when its latest run left it red. Never the project's compiler or lint errors.
+ */
+import { readFile } from "node:fs/promises"
+import { isAbsolute, join, relative, resolve } from "node:path"
+import { checkTouches, type Gate, type RunEvent, type Ticket } from "@specwright/core"
+import { listRuns, readHistory, specLogDir } from "../build/run-log.js"
+import type { AgentRole, ProjectConfig } from "../config.js"
+import { type PromptRun, renderPrompt } from "../prompts/render.js"
+import { type Diagnostic, type DiagnosticKind, Invalid, type Tracker } from "../tracker.js"
+
+/** What a problem's click opens: a project file (relative to the root), a spec or ticket, or a gate's output in a run. */
+export type ProblemTarget =
+  | { readonly kind: "file"; readonly path: string }
+  | { readonly kind: "item"; readonly number: number }
+  /** The run's gate output on the Build screen; `ticket` for a merge gate, whose output is its worker's. */
+  | { readonly kind: "gate"; readonly spec: number; readonly run: string; readonly ticket?: number }
+
+export type Problem =
+  | {
+      readonly source: "tracker"
+      readonly level: Diagnostic["level"]
+      readonly kind: DiagnosticKind
+      readonly message: string
+      readonly target: ProblemTarget
+    }
+  | {
+      readonly source: "touches"
+      readonly level: "warning"
+      readonly ticket: number
+      readonly message: string
+      readonly target: ProblemTarget
+    }
+  | { readonly source: "placeholder"; readonly level: "warning"; readonly name: string; readonly target: ProblemTarget }
+  | {
+      readonly source: "gate"
+      readonly level: "error"
+      readonly spec: number
+      readonly lane: string
+      readonly gate: Gate
+      readonly at: string
+      /** The ticket whose merge the gate checked; absent for preflight and lane-end. */
+      readonly ticket?: number
+      readonly target: ProblemTarget
+    }
+
+export type ProblemTracker = Pick<Tracker, "specs" | "tickets" | "done">
+
+export interface ProblemSource {
+  readonly root: string
+  readonly config: ProjectConfig
+  readonly tracker: ProblemTracker
+}
+
+/** The project's problems now: diagnostics, then Touches warnings, unfilled placeholders and red gates. */
+export async function collectProblems({ root, config, tracker }: ProblemSource): Promise<Problem[]> {
+  const specs = await tracker.specs()
+  const perSpec = await Promise.all(
+    specs.value.map(async (s) => {
+      const [tickets, done] = await Promise.all([tracker.tickets(s.number), tracker.done(s.number)])
+      return { spec: s.number, tickets, done }
+    })
+  )
+  const diagnostics = uniqueDiagnostics([...specs.diagnostics, ...perSpec.flatMap((s) => s.tickets.diagnostics)])
+  const all = perSpec.flatMap((s) => s.tickets.value)
+  const notDone = perSpec.flatMap((s) => s.tickets.value.filter((t) => t.open && !s.done.has(t.number)))
+  const [placeholders, gates] = await Promise.all([
+    unfilledPlaceholders(root, config),
+    Promise.all(specs.value.map((s) => redGate(root, s.number)))
+  ])
+  return [
+    ...diagnostics.map((d) => diagnosticProblem(d, config.source)),
+    ...notDone.flatMap((t) => touchesProblems(t, all)),
+    ...placeholders,
+    ...gates.flatMap((g) => (g === undefined ? [] : [g]))
+  ]
+}
+
+/** A diagnostic both reads report (a spec's file read for the spec list and for its tickets) is listed once. */
+function uniqueDiagnostics(diagnostics: readonly Diagnostic[]): Diagnostic[] {
+  const seen = new Set<string>()
+  return diagnostics.filter((d) => {
+    const key = JSON.stringify([d.file, d.item, d.kind, d.reason])
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+const ISSUE_REF = /#(\d+)$/
+
+/** On the local source a diagnostic opens its file; on GitHub its issue. */
+function diagnosticProblem(d: Diagnostic, source: ProjectConfig["source"]): Problem {
+  const issue = d.item ?? Number(ISSUE_REF.exec(d.file)?.[1] ?? Number.NaN)
+  const target: ProblemTarget =
+    source === "github" && Number.isInteger(issue) ? { kind: "item", number: issue } : { kind: "file", path: d.file }
+  return { source: "tracker", level: d.level, kind: d.kind, message: d.reason, target }
+}
+
+function touchesProblems(ticket: Ticket, all: readonly Ticket[]): Problem[] {
+  return checkTouches(ticket, { tickets: all, ignore: [] }).map((w) => ({
+    source: "touches",
+    level: "warning",
+    ticket: ticket.number,
+    message: w.message,
+    target: { kind: "item", number: ticket.number }
+  }))
+}
+
+/** A value for every placeholder a run fills, so only the ones nothing fills come back unknown. */
+const sampleRun = (role: AgentRole): PromptRun => {
+  const shared = { issue: "-", spec: "-", base: "-" }
+  switch (role) {
+    case "implementer":
+      return { role, ...shared, branch: "-", commits: "-" }
+    case "reviewer":
+      return { role, ...shared, decisions: "-" }
+    case "fixer":
+      return { role, ...shared, branch: "-", commits: "-", findings: "-" }
+  }
+}
+
+const ROLES: readonly AgentRole[] = ["implementer", "reviewer", "fixer"]
+
+async function unfilledPlaceholders(root: string, config: ProjectConfig): Promise<Problem[]> {
+  const problems: Problem[] = []
+  const seen = new Set<string>()
+  for (const role of ROLES) {
+    const prompt = await renderPrompt(root, config, sampleRun(role))
+    for (const u of prompt.unknown) {
+      const path = relative(root, u.file)
+      const key = `${path}\0${u.name}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      problems.push({ source: "placeholder", level: "warning", name: u.name, target: { kind: "file", path } })
+    }
+  }
+  return problems
+}
+
+type GateEvent = Extract<RunEvent, { kind: "gate.result" }>
+
+/** The lane's last gate in its latest run that ran one, when it is red. */
+async function redGate(root: string, spec: number): Promise<Problem | undefined> {
+  for (const summary of await listRuns(root, spec)) {
+    const history = await readHistory(join(specLogDir(root, spec), summary.run))
+    const last = history.events.findLast((e): e is GateEvent => e.kind === "gate.result")
+    if (last === undefined) continue
+    if (last.passed) return undefined
+    // A merge gate's output is its worker's: the gate output written last before the result names the ticket.
+    const before = last.seq ?? Number.POSITIVE_INFINITY
+    const ticket = last.gate === "merge" ? history.blocks.findLast((b) => b.kind === "gate-output" && b.seq < before)?.ticket : undefined
+    const owner = ticket === undefined ? {} : { ticket }
+    return {
+      source: "gate",
+      level: "error",
+      spec,
+      lane: last.lane,
+      gate: last.gate,
+      at: last.at,
+      ...owner,
+      target: { kind: "gate", spec, run: summary.run, ...owner }
+    }
+  }
+  return undefined
+}
+
+/** A project file as the artifact panel previews it: its path relative to the root, and its text. */
+export interface ProjectFile {
+  readonly path: string
+  readonly content: string
+}
+
+/** A file under the project's root, for a problem's click; `Invalid` for a path outside it. */
+export async function readProjectFile(root: string, path: string): Promise<ProjectFile> {
+  const inside = isAbsolute(path) ? "" : relative(resolve(root), resolve(root, path))
+  if (inside === "" || inside.startsWith("..") || isAbsolute(inside)) throw new Invalid(`${path} is outside the project.`)
+  return { path: inside, content: await readFile(join(root, inside), "utf8") }
+}

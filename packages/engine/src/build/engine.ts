@@ -59,6 +59,7 @@ import { type Proposal, type PublishResult, publishProposal, runTrackerTool, typ
 import { NO_GATES, type ProjectConfig } from "../config.js"
 import { githubPulls, type PullRequests } from "../github/pulls.js"
 import { findLane, lanesOf } from "../local/lane.js"
+import { collectProblems, type Problem, type ProjectFile, readProjectFile } from "../problems/problems.js"
 import { renderPrompt } from "../prompts/render.js"
 import { Invalid, NotFound, RateLimited, type SpecSummary, type Tracker } from "../tracker.js"
 import { readDecisions, updateDecisions } from "./decisions.js"
@@ -174,6 +175,10 @@ export interface Engine {
   item(number: number): Promise<ItemView>
   /** Saves the panel's edit of a spec or ticket through the tracker, refused as a value when it changed since `hash` (#61). */
   saveItem(number: number, body: string, hash: string): Promise<SaveItemResult>
+  /** The Problems tab's list (#67): tracker diagnostics, Touches warnings, unfilled placeholders and each lane's red gate. */
+  problems(): Promise<Problem[]>
+  /** A project file for the artifact panel (#67), `path` relative to the root; `Invalid` outside the project. */
+  projectFile(path: string): Promise<ProjectFile>
   /** Runs one of the chat agent's tracker tools over the tracker (ADR 0007, #62); a proposal in the answer is not published. */
   trackerTool(name: string, input: unknown): Promise<ToolAnswer>
   /** Publishes a proposal the human accepted through the tracker; an edit against `hash` when given (Overwrite). */
@@ -1233,6 +1238,8 @@ export function createEngine(options: EngineOptions): Engine {
     attachments: (chips) => readAttachments(chips, { tracker, root }),
     item: (number) => readItem(tracker, number),
     saveItem: (number, body, hash) => saveItem(tracker, number, body, hash),
+    problems: () => collectProblems({ root, config, tracker }),
+    projectFile: (path) => readProjectFile(root, path),
     trackerTool: (name, input) => runTrackerTool(tracker, name, input),
     publishProposal: (proposal, hash) => publishProposal(tracker, proposal, hash),
     subscribeOverview(onUpdate) {
