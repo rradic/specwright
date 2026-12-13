@@ -1,0 +1,176 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { simpleGit } from "simple-git"
+import { afterEach, describe, expect, it } from "vitest"
+import { loadProjectConfig } from "../config.js"
+import { applyOnboarding, onboardingView, onboardingYaml } from "./apply.js"
+import type { OnboardingAnswers } from "./plan.js"
+import type { RepoScan } from "./scan.js"
+
+const roots: string[] = []
+
+/** A git repo on `main` with one commit holding `files`, and a GitHub origin. */
+async function repo(files: Record<string, string> = {}): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "specwright-apply-"))
+  roots.push(root)
+  await write(root, { "README.md": "# App\n", ...files })
+  const git = simpleGit(root)
+  await git.init(["-b", "main"])
+  await git.addConfig("user.name", "Ada").addConfig("user.email", "ada@example.com")
+  await git.addRemote("origin", "https://github.com/acme/shop.git")
+  await git.add(".").commit("Seed")
+  return root
+}
+
+async function write(root: string, files: Record<string, string>): Promise<void> {
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true })
+    await writeFile(join(root, path), content)
+  }
+}
+
+const read = (root: string, path: string) => readFile(join(root, path), "utf8")
+
+const answers: Required<OnboardingAnswers> = {
+  source: "local",
+  pr: "github",
+  base: "main",
+  adr: "docs/adr/",
+  glossary: "GLOSSARY.md"
+}
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+})
+
+describe("applyOnboarding", () => {
+  it("writes a project.yaml the loader reads, taking github.repo from the remote and the brief's defaults", async () => {
+    const root = await repo()
+
+    await applyOnboarding(root, answers)
+
+    expect(await loadProjectConfig(root)).toMatchObject({
+      source: "local",
+      pr: "github",
+      base: "main",
+      github: { repo: "acme/shop" },
+      paths: { specs: join(root, "specs"), adr: "docs/adr/", glossary: "GLOSSARY.md" },
+      build: { maxParallel: 4 },
+      agents: {
+        implementer: { agent: "claude-code", model: "claude-opus-5-5" },
+        fixer: { agent: "claude-code", model: "claude-sonnet-5-5" }
+      }
+    })
+    expect(await read(root, ".specwright/project.yaml")).toContain("triage:\n  ready_by: human\n")
+  })
+
+  it("keeps unknown keys and comments of an existing project.yaml", async () => {
+    const root = await repo({
+      ".specwright/project.yaml":
+        "# Our team's config\nsource: github # where specs live\nbase: develop\npr: none\nlater_spec:\n  key: 1 # kept\n"
+    })
+
+    await applyOnboarding(root, answers)
+
+    const text = await read(root, ".specwright/project.yaml")
+    expect(text).toContain("# Our team's config\n")
+    expect(text).toContain("source: local # where specs live\n")
+    expect(text).toContain("later_spec:\n  key: 1 # kept\n")
+    expect(await loadProjectConfig(root)).toMatchObject({ source: "local", base: "main", pr: "github" })
+  })
+
+  it("adds .specwright/logs/ to .gitignore once", async () => {
+    const root = await repo({ ".gitignore": "node_modules" })
+
+    await applyOnboarding(root, answers)
+    await applyOnboarding(root, answers)
+
+    expect(await read(root, ".gitignore")).toBe("node_modules\n.specwright/logs/\n")
+  })
+
+  it("creates a skeleton glossary when there is none", async () => {
+    const root = await repo()
+
+    await applyOnboarding(root, { ...answers, glossary: "docs/terms.md" })
+
+    const glossary = await read(root, "docs/terms.md")
+    expect(glossary).toMatch(/^# .+\n\n.+\.\n\n## Language\n$/)
+  })
+
+  it("leaves an existing glossary untouched and creates no ADR or specs folder", async () => {
+    const root = await repo({ "GLOSSARY.md": "# Shop\n\nOur words.\n" })
+
+    await applyOnboarding(root, answers)
+
+    expect(await read(root, "GLOSSARY.md")).toBe("# Shop\n\nOur words.\n")
+    await expect(read(root, "docs/adr")).rejects.toThrow()
+    await expect(read(root, "specs")).rejects.toThrow()
+  })
+
+  it("commits nothing: git status shows the changes", async () => {
+    const root = await repo()
+    const git = simpleGit(root)
+
+    await applyOnboarding(root, answers)
+
+    expect(await git.raw(["rev-list", "--count", "HEAD"])).toBe("1\n")
+    const status = await git.status()
+    expect([...status.not_added].sort()).toEqual([".gitignore", ".specwright/project.yaml", "GLOSSARY.md"])
+  })
+
+  it("refuses while a question is open", async () => {
+    const root = await repo()
+
+    await expect(applyOnboarding(root, { ...answers, base: undefined })).rejects.toThrow(/base/)
+  })
+
+  it("takes the questions an existing config settles from it", async () => {
+    const root = await repo({
+      ".specwright/project.yaml": "source: unset\npr: none\nbase: dev\npaths:\n  adr: decisions/\n  glossary: TERMS.md\n"
+    })
+    const view = await onboardingView(root, {})
+
+    expect(view.questions.filter((q) => q.answer === undefined).map((q) => q.id)).toEqual(["source"])
+    expect(view.yaml.filter((l) => l.undecided).map((l) => l.text)).toEqual(["source: "])
+    await applyOnboarding(root, { source: "local" })
+    expect(await readFile(join(root, ".specwright/project.yaml"), "utf8")).toMatch(/base: dev/)
+  })
+
+  it.each(["../outside.md", "/tmp/outside.md"])("refuses a glossary path outside the repo (%s), writing nothing", async (glossary) => {
+    const root = await repo()
+
+    await expect(applyOnboarding(root, { ...answers, glossary })).rejects.toThrow(/outside the repo/)
+    await expect(readFile(join(root, ".specwright/project.yaml"), "utf8")).rejects.toThrow()
+  })
+})
+
+const scan: RepoScan = {
+  root: "/work/app",
+  git: true,
+  hasCommits: true,
+  identity: {},
+  remotes: [{ name: "origin", url: "git@github.com:acme/shop.git" }],
+  github: "acme/shop",
+  stack: [],
+  claudeMd: false,
+  skills: [],
+  config: false,
+  gh: false,
+  claude: false
+}
+
+describe("onboardingYaml", () => {
+  it("marks undecided values and fills in the decided ones", () => {
+    const lines = onboardingYaml(undefined, scan, { source: "github" })
+
+    expect(lines.slice(0, 5)).toEqual([
+      { text: "source: github", undecided: false },
+      { text: "pr: ", undecided: true },
+      { text: "base: ", undecided: true },
+      { text: "github:", undecided: false },
+      { text: "  repo: acme/shop", undecided: false }
+    ])
+    expect(lines).toContainEqual({ text: "  adr: ", undecided: true })
+  })
+})

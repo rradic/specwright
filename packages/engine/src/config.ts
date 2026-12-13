@@ -13,9 +13,10 @@ import { parse } from "yaml"
 /** The project folder, relative to the project root. */
 export const PROJECT_DIR = ".specwright"
 export const CONFIG_FILE = join(PROJECT_DIR, "project.yaml")
-const DEFAULT_SPECS = "specs/"
-const DEFAULT_ADR = "docs/adr/"
-const DEFAULT_GLOSSARY = "GLOSSARY.md"
+export const DEFAULT_SPECS = "specs/"
+export const DEFAULT_ADR = "docs/adr/"
+export const DEFAULT_GLOSSARY = "GLOSSARY.md"
+export const DEFAULT_MAX_PARALLEL = 4
 
 const PACKAGE_FILE = "package.json"
 
@@ -61,7 +62,7 @@ export interface ProjectConfig {
   readonly agents: { readonly [R in AgentRole]: AgentConfig }
 }
 
-const DEFAULT_AGENTS: ProjectConfig["agents"] = {
+export const DEFAULT_AGENTS: ProjectConfig["agents"] = {
   implementer: { agent: "claude-code", model: "claude-opus-5-5" },
   reviewer: { agent: "claude-code", model: "claude-opus-5-5" },
   fixer: { agent: "claude-code", model: "claude-sonnet-5-5" }
@@ -166,7 +167,7 @@ export async function loadProjectConfig(root: string): Promise<ProjectConfig> {
       install,
       gates,
       sync: build.sync ?? "merge",
-      maxParallel: build.max_parallel ?? 4,
+      maxParallel: build.max_parallel ?? DEFAULT_MAX_PARALLEL,
       maxRounds: build.max_rounds ?? 12
     },
     agents: { implementer: role("implementer"), reviewer: role("reviewer"), fixer: role("fixer") }

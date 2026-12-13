@@ -30,6 +30,69 @@ export interface RecentProject extends ProjectSummary {
   readonly lastOpened: string
 }
 
+/** Onboarding's answers so far (the engine's `OnboardingAnswers`); a key is absent until answered. */
+export interface OnboardingAnswers {
+  readonly source?: "local" | "github"
+  readonly pr?: "github" | "none"
+  readonly base?: string
+  readonly adr?: string
+  readonly glossary?: string
+}
+
+export type QuestionId = keyof OnboardingAnswers
+
+/** Why an option is recommended or disabled, as data; the renderer words it from the locale. */
+export type Reason =
+  | { readonly kind: "githubRemote"; readonly repo: string }
+  | { readonly kind: "noGithubRemote" }
+  | { readonly kind: "originHead"; readonly branch: string }
+  | { readonly kind: "currentBranch"; readonly branch: string }
+  | { readonly kind: "noBranch" }
+  | { readonly kind: "found"; readonly path: string }
+  | { readonly kind: "createdLater" }
+  | { readonly kind: "skeleton" }
+
+export interface Question {
+  readonly id: QuestionId
+  readonly options: readonly { readonly value: string; readonly disabled?: Reason }[]
+  readonly recommended: string
+  readonly reason: Reason
+  readonly answer?: string
+}
+
+/** What the engine's `scanRepo` saw in the folder. */
+export interface RepoScan {
+  readonly root: string
+  readonly git: boolean
+  readonly hasCommits: boolean
+  readonly identity: { readonly name?: string; readonly email?: string }
+  readonly remotes: readonly { readonly name: string; readonly url: string }[]
+  readonly github?: string
+  readonly originHead?: string
+  readonly currentBranch?: string
+  readonly stack: readonly string[]
+  readonly claudeMd: boolean
+  readonly skills: readonly string[]
+  readonly adr?: string
+  readonly glossary?: string
+  readonly config: boolean
+  readonly gh: boolean
+  readonly claude: boolean
+}
+
+/** The onboarding screen's data: the scan, the questions and the live `project.yaml`, line by line. */
+export interface OnboardingView {
+  readonly scan: RepoScan
+  readonly questions: readonly Question[]
+  readonly yaml: readonly { readonly text: string; readonly undecided: boolean }[]
+}
+
+export interface OnboardingRequest {
+  /** The project's folder. */
+  readonly project: string
+  readonly answers: OnboardingAnswers
+}
+
 export const channels = {
   /** The running app's version, as packaged. */
   appVersion: channel<undefined, string>(),
@@ -40,7 +103,11 @@ export const channels = {
   /** Asks for a folder and opens it as `openProject` does; does nothing when the dialog is cancelled. */
   openFolder: channel<undefined, undefined>(),
   /** The name, path and source of the project at a folder. */
-  projectInfo: channel<string, ProjectSummary>()
+  projectInfo: channel<string, ProjectSummary>(),
+  /** Scans the project and returns onboarding's questions and the `project.yaml` the answers would write. */
+  onboarding: channel<OnboardingRequest, OnboardingView>(),
+  /** Writes the project's setup from complete answers; nothing is committed. */
+  applyOnboarding: channel<OnboardingRequest, undefined>()
 }
 
 export type Channels = typeof channels

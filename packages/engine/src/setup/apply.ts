@@ -1,0 +1,148 @@
+/**
+ * Writes what onboarding decided (spec #35): `.specwright/project.yaml`, the logs line in
+ * `.gitignore` and a skeleton glossary when none exists. Nothing is committed; the developer
+ * reviews and commits the setup.
+ */
+import { access, mkdir, readFile, writeFile } from "node:fs/promises"
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
+import { Document, isMap, parseDocument } from "yaml"
+import { CONFIG_FILE, DEFAULT_AGENTS, DEFAULT_MAX_PARALLEL, DEFAULT_SPECS } from "../config.js"
+import { type OnboardingAnswers, onboardingPlan, type Question, type QuestionId } from "./plan.js"
+import { type RepoScan, type ScanOptions, scanRepo } from "./scan.js"
+
+/** The line `.gitignore` gains, so run logs never land in a commit. */
+export const LOGS_IGNORE = ".specwright/logs/"
+
+/** One line of the `project.yaml` onboarding would write; `undecided` while its value waits on a question. */
+export interface YamlLine {
+  readonly text: string
+  readonly undecided: boolean
+}
+
+/** Stands in for an undecided value while the YAML is rendered; never written. */
+const UNDECIDED = "__specwright_undecided__"
+
+/** The brief's defaults (docs/brief.md §8) for what "Skip, use defaults" settles; written only where the file has no value. */
+const DEFAULTS: ReadonlyArray<readonly [readonly string[], unknown, boolean?]> = [
+  [["build", "max_parallel"], DEFAULT_MAX_PARALLEL],
+  [["agents", "implementer"], DEFAULT_AGENTS.implementer, true],
+  [["agents", "reviewer"], DEFAULT_AGENTS.reviewer, true],
+  [["agents", "fixer"], DEFAULT_AGENTS.fixer, true],
+  [["triage", "ready_by"], "human"]
+]
+
+/** The answers an existing `project.yaml` already holds; a value of the wrong type is not an answer. */
+export function configAnswers(existing: string | undefined): OnboardingAnswers {
+  if (existing === undefined) return {}
+  const doc = parseDocument(existing)
+  const text = (...path: string[]) => {
+    const v: unknown = doc.getIn(path)
+    return typeof v === "string" && v !== "" ? v : undefined
+  }
+  const source = text("source")
+  const pr = text("pr")
+  const answers: { -readonly [K in keyof OnboardingAnswers]: OnboardingAnswers[K] } = {}
+  if (source === "local" || source === "github") answers.source = source
+  if (pr === "github" || pr === "none") answers.pr = pr
+  const base = text("base")
+  const adr = text("paths", "adr")
+  const glossary = text("paths", "glossary")
+  if (base !== undefined) answers.base = base
+  if (adr !== undefined) answers.adr = adr
+  if (glossary !== undefined) answers.glossary = glossary
+  return answers
+}
+
+/** `existing` with the answers set (over what it already holds): comments and keys it has are kept. */
+function projectDocument(existing: string | undefined, scan: RepoScan, given: OnboardingAnswers): Document {
+  const answers = { ...configAnswers(existing), ...given }
+  const doc = existing === undefined || existing.trim() === "" ? new Document({}) : parseDocument(existing)
+  if (!isMap(doc.contents)) doc.contents = doc.createNode({})
+  const value = (v: string | undefined) => v ?? UNDECIDED
+  doc.setIn(["source"], value(answers.source))
+  doc.setIn(["pr"], value(answers.pr))
+  doc.setIn(["base"], value(answers.base))
+  if (scan.github !== undefined && (answers.source === "github" || answers.pr === "github")) doc.setIn(["github", "repo"], scan.github)
+  // Spec and ADR folders are recorded as paths only; the first spec or ADR creates its folder.
+  if (!doc.hasIn(["paths", "specs"])) doc.setIn(["paths", "specs"], DEFAULT_SPECS)
+  doc.setIn(["paths", "adr"], value(answers.adr))
+  doc.setIn(["paths", "glossary"], value(answers.glossary))
+  for (const [path, fallback, flow] of DEFAULTS) {
+    if (!doc.hasIn(path)) doc.setIn(path, flow ? doc.createNode(fallback, { flow: true }) : fallback)
+  }
+  return doc
+}
+
+/** The `project.yaml` the answers would write, line by line, for the live preview. */
+export function onboardingYaml(existing: string | undefined, scan: RepoScan, answers: OnboardingAnswers): YamlLine[] {
+  return String(projectDocument(existing, scan, answers))
+    .replace(/\n$/, "")
+    .split("\n")
+    .map((line) => (line.includes(UNDECIDED) ? { text: line.replace(UNDECIDED, ""), undecided: true } : { text: line, undecided: false }))
+}
+
+/** What the onboarding screen shows: the scan, the questions and the live `project.yaml`. */
+export interface OnboardingView {
+  readonly scan: RepoScan
+  readonly questions: readonly Question[]
+  readonly yaml: readonly YamlLine[]
+}
+
+export async function onboardingView(root: string, answers: OnboardingAnswers, options: ScanOptions = {}): Promise<OnboardingView> {
+  const scan = await scanRepo(root, options)
+  const existing = await readConfig(scan.root)
+  return { scan, questions: onboardingPlan(scan, configAnswers(existing), answers), yaml: onboardingYaml(existing, scan, answers) }
+}
+
+/** Writes the project's setup; rejects, writing nothing, while any question is open. */
+export async function applyOnboarding(root: string, answers: OnboardingAnswers, options: ScanOptions = {}): Promise<void> {
+  const scan = await scanRepo(root, options)
+  const existing = await readConfig(scan.root)
+  const open: QuestionId[] = onboardingPlan(scan, configAnswers(existing), answers)
+    .filter((q) => q.answer === undefined)
+    .map((q) => q.id)
+  if (open.length > 0) throw new Error(`Onboarding has open questions: ${open.join(", ")}`)
+
+  const glossary = { ...configAnswers(existing), ...answers }.glossary!
+  const glossaryFile = resolve(scan.root, glossary)
+  const outside = relative(scan.root, glossaryFile)
+  if (outside.startsWith("..") || isAbsolute(outside)) throw new Error(`The glossary path is outside the repo: ${glossary}`)
+
+  const file = join(scan.root, CONFIG_FILE)
+  await mkdir(dirname(file), { recursive: true })
+  await writeFile(file, String(projectDocument(existing, scan, answers)))
+  await ignoreLogs(scan.root)
+  await skeletonGlossary(scan.root, glossaryFile)
+}
+
+async function readConfig(root: string): Promise<string | undefined> {
+  return readText(join(root, CONFIG_FILE))
+}
+
+async function readText(file: string): Promise<string | undefined> {
+  try {
+    return await readFile(file, "utf8")
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined
+    throw e
+  }
+}
+
+async function ignoreLogs(root: string): Promise<void> {
+  const file = join(root, ".gitignore")
+  const text = (await readText(file)) ?? ""
+  if (text.split(/\r?\n/).some((line) => line.trim() === LOGS_IGNORE)) return
+  const separator = text === "" || text.endsWith("\n") ? "" : "\n"
+  await writeFile(file, `${text}${separator}${LOGS_IGNORE}\n`)
+}
+
+async function skeletonGlossary(root: string, file: string): Promise<void> {
+  const present = await access(file).then(
+    () => true,
+    () => false
+  )
+  if (present) return
+  await mkdir(dirname(file), { recursive: true })
+  const name = basename(root)
+  await writeFile(file, `# ${name}\n\nThe words ${name} uses for its domain, each with what it means and what to avoid.\n\n## Language\n`)
+}

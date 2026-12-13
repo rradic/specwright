@@ -1,0 +1,122 @@
+import { describe, expect, it } from "vitest"
+import { onboardingPlan } from "./plan.js"
+import type { RepoScan } from "./scan.js"
+
+const bare: RepoScan = {
+  root: "/work/app",
+  git: true,
+  hasCommits: true,
+  identity: { name: "Ada", email: "ada@example.com" },
+  remotes: [],
+  stack: [],
+  claudeMd: false,
+  skills: [],
+  config: false,
+  gh: false,
+  claude: false
+}
+const onGitHub: RepoScan = {
+  ...bare,
+  remotes: [{ name: "origin", url: "git@github.com:acme/shop.git" }],
+  github: "acme/shop",
+  originHead: "develop",
+  currentBranch: "feature/x"
+}
+
+const question = (scan: RepoScan, id: string, answers = {}) => onboardingPlan(scan, {}, answers).find((q) => q.id === id)
+
+describe("onboardingPlan", () => {
+  it("asks Source, PR, base, the ADR folder and the glossary, in that order", () => {
+    expect(onboardingPlan(bare, {}, {}).map((q) => q.id)).toEqual(["source", "pr", "base", "adr", "glossary"])
+  })
+
+  it("recommends the GitHub source and GitHub PRs from a GitHub remote", () => {
+    expect(question(onGitHub, "source")).toMatchObject({
+      options: [{ value: "local" }, { value: "github" }],
+      recommended: "github",
+      reason: { kind: "githubRemote", repo: "acme/shop" }
+    })
+    expect(question(onGitHub, "pr")).toMatchObject({
+      options: [{ value: "github" }, { value: "none" }],
+      recommended: "github",
+      reason: { kind: "githubRemote", repo: "acme/shop" }
+    })
+  })
+
+  it("recommends the local source and no PRs without a GitHub remote, with GitHub disabled for the PR only", () => {
+    expect(question(bare, "source")).toMatchObject({
+      options: [{ value: "local" }, { value: "github" }],
+      recommended: "local",
+      reason: { kind: "noGithubRemote" }
+    })
+    expect(question(bare, "pr")).toMatchObject({
+      options: [{ value: "github", disabled: { kind: "noGithubRemote" } }, { value: "none" }],
+      recommended: "none",
+      reason: { kind: "noGithubRemote" }
+    })
+  })
+
+  it("with the local source on a GitHub remote, still recommends PRs on the remote's repo", () => {
+    expect(question(onGitHub, "pr", { source: "local" })).toMatchObject({
+      recommended: "github",
+      reason: { kind: "githubRemote", repo: "acme/shop" }
+    })
+  })
+
+  it("proposes the base from origin/HEAD, else the current branch, else main", () => {
+    expect(question(onGitHub, "base")).toMatchObject({
+      options: [{ value: "develop" }, { value: "feature/x" }],
+      recommended: "develop",
+      reason: { kind: "originHead", branch: "develop" }
+    })
+    expect(question({ ...bare, currentBranch: "trunk" }, "base")).toMatchObject({
+      options: [{ value: "trunk" }],
+      recommended: "trunk",
+      reason: { kind: "currentBranch", branch: "trunk" }
+    })
+    expect(question({ ...bare, git: false }, "base")).toMatchObject({
+      options: [{ value: "main" }],
+      recommended: "main",
+      reason: { kind: "noBranch" }
+    })
+  })
+
+  it("recommends the ADR folder and glossary the repo has", () => {
+    const scan = { ...bare, adr: "doc/adr/", glossary: "docs/GLOSSARY.md" }
+    expect(question(scan, "adr")).toMatchObject({
+      options: [{ value: "doc/adr/" }],
+      recommended: "doc/adr/",
+      reason: { kind: "found", path: "doc/adr/" }
+    })
+    expect(question(scan, "glossary")).toMatchObject({
+      options: [{ value: "docs/GLOSSARY.md" }],
+      recommended: "docs/GLOSSARY.md",
+      reason: { kind: "found", path: "docs/GLOSSARY.md" }
+    })
+  })
+
+  it("proposes docs/adr/ and a new GLOSSARY.md when the repo has neither", () => {
+    expect(question(bare, "adr")).toMatchObject({ recommended: "docs/adr/", reason: { kind: "createdLater" } })
+    expect(question(bare, "glossary")).toMatchObject({ recommended: "GLOSSARY.md", reason: { kind: "skeleton" } })
+  })
+
+  it("marks the questions answered so far, with their answer", () => {
+    const plan = onboardingPlan(onGitHub, {}, { source: "local", base: "feature/x" })
+    expect(plan.map((q) => q.answer)).toEqual(["local", undefined, "feature/x", undefined, undefined])
+  })
+
+  it("counts a question the existing config settles as answered, this session's answer winning", () => {
+    const plan = onboardingPlan(onGitHub, { pr: "none", base: "dev", adr: "decisions/" }, { base: "main" })
+    expect(plan.map((q) => [q.id, q.answer])).toEqual([
+      ["source", undefined],
+      ["pr", "none"],
+      ["base", "main"],
+      ["adr", "decisions/"],
+      ["glossary", undefined]
+    ])
+  })
+
+  it("leaves a PR answer of github open when the repo has no GitHub remote", () => {
+    expect(question(bare, "pr", { pr: "github" })?.answer).toBeUndefined()
+  })
+})

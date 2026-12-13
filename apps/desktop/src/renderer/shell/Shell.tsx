@@ -14,10 +14,12 @@ export interface ShellProps {
   readonly slots?: TopBarSlots & { readonly statusStart?: ReactNode; readonly statusEnd?: ReactNode }
   /** Open decisions in the project; the top bar's counter is hidden at zero. */
   readonly decisionsWaiting?: number
+  /** Shown instead of the active screen, e.g. onboarding before the project is set up. */
+  readonly content?: ReactNode
 }
 
 /** The window frame from the prototype: top bar, activity bar, the active screen, status bar. */
-export function Shell({ screens, slots = {}, decisionsWaiting = 0 }: ShellProps) {
+export function Shell({ screens, slots = {}, decisionsWaiting = 0, content }: ShellProps) {
   const bridge = useBridge()
   const ordered = orderScreens(screens)
   const [active, setActive] = useState<ActiveScreen | undefined>(ordered[0]?.id)
@@ -49,7 +51,7 @@ export function Shell({ screens, slots = {}, decisionsWaiting = 0 }: ShellProps)
       <TopBar slots={slots} decisionsWaiting={decisionsWaiting} />
       <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
         <ActivityBar screens={ordered} active={active} onSelect={setActive} />
-        <main style={{ flex: 1, minWidth: 0, overflow: "auto" }}>{Body ? <Body /> : null}</main>
+        <main style={{ flex: 1, minWidth: 0, overflow: "auto" }}>{content ?? (Body ? <Body /> : null)}</main>
       </div>
       <StatusBar start={slots.statusStart} end={slots.statusEnd} version={version} />
     </div>

@@ -1,5 +1,5 @@
 import { join } from "node:path"
-import { describeProject, openAppState } from "@specwright/engine"
+import { applyOnboarding, describeProject, onboardingView, openAppState } from "@specwright/engine"
 import { app, BrowserWindow, dialog, ipcMain } from "electron"
 import { registerHandlers } from "../shared/bridge"
 import { createHandlers } from "./handlers"
@@ -65,6 +65,10 @@ void app.whenReady().then(async () => {
       version: app.getVersion(),
       appState,
       describeProject,
+      setup: {
+        view: (project, answers) => onboardingView(project, answers),
+        apply: (project, answers) => applyOnboarding(project, answers)
+      },
       windows: {
         open: (path) => windows.open(path),
         openFolder: async () => {

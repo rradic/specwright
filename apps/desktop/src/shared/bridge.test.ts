@@ -20,6 +20,12 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
   appState: { recentProjects: () => [] },
   describeProject: async (path) => ({ path, name: "app", source: "unset" }),
   windows: { open: async () => {}, openFolder: async () => {} },
+  setup: {
+    view: async () => {
+      throw new Error("no view in this test")
+    },
+    apply: async () => {}
+  },
   ...overrides
 })
 
@@ -38,7 +44,9 @@ describe("the typed bridge", () => {
       "specwright:recentProjects",
       "specwright:openProject",
       "specwright:openFolder",
-      "specwright:projectInfo"
+      "specwright:projectInfo",
+      "specwright:onboarding",
+      "specwright:applyOnboarding"
     ])
   })
 
