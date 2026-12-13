@@ -19,7 +19,6 @@ import {
 import { PROJECT_DIR, readInclusionSettings, writeInclusionSetting } from "../config.js"
 import { Invalid } from "../tracker.js"
 import { GLOBAL_KNOWLEDGE, type KnowledgeSource, type LibraryScope, listKnowledge } from "./library.js"
-import { regenerateRolesMap } from "./roles-map.js"
 import { listRules } from "./rules.js"
 
 /** The Library tabs whose items have an inclusion. */
@@ -174,7 +173,6 @@ export async function setInclusion(
   const item = (await listed(source)).find((i) => i.tab === tab && i.scope === scope && i.path === path)
   if (item === undefined) throw new Invalid(`${path} has no inclusion in the Library.`)
   await writeInclusionSetting(source.root, scope, item.key, inclusion)
-  await regenerateRolesMap(source)
 }
 
 /** The global items `local.yaml` sets that are not on this machine, by name, in the file's order. */

@@ -130,19 +130,21 @@ export function Problems({ project, problems }: { project: string; problems: rea
                     <span style={where}>{targetLabel(problem)}</span>
                   </button>
                   {problem.source === "inclusion" && problem.kind === "roles-drift" ? (
-                    <button
-                      type="button"
-                      disabled={regenerate.isPending}
-                      onClick={() => regenerate.mutate()}
-                      style={{ ...secondaryButton(regenerate.isPending), flex: "0 0 auto" }}
-                    >
-                      {t("terminal.problems.inclusion.regenerate")}
-                    </button>
-                  ) : null}
-                  {problem.source === "inclusion" && problem.kind === "roles-drift" && regenerate.error ? (
-                    <span role="alert" style={where}>
-                      {reasonOf(regenerate.error)}
-                    </span>
+                    <>
+                      <button
+                        type="button"
+                        disabled={regenerate.isPending}
+                        onClick={() => regenerate.mutate()}
+                        style={{ ...secondaryButton(regenerate.isPending), flex: "0 0 auto" }}
+                      >
+                        {t("terminal.problems.inclusion.regenerate")}
+                      </button>
+                      {regenerate.error ? (
+                        <span role="alert" style={where}>
+                          {reasonOf(regenerate.error)}
+                        </span>
+                      ) : null}
+                    </>
                   ) : null}
                 </li>
               ))}

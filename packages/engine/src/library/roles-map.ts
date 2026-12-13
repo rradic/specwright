@@ -7,7 +7,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { renderRolesMap, rolesMapDrifted } from "@specwright/core"
 import { PROJECT_DIR } from "../config.js"
-import { withInclusion } from "./inclusion.js"
+import { setInclusion, withInclusion } from "./inclusion.js"
 import type { KnowledgeSource } from "./library.js"
 
 /** Where the map is, relative to the project root. */
@@ -58,4 +58,13 @@ export async function addRolesImport({ root }: Pick<KnowledgeSource, "root">): P
   if (hasImport(claude)) return
   const separator = claude === "" || claude.endsWith("\n") ? "" : "\n"
   await writeFile(file, `${claude}${separator}${ROLES_IMPORT}\n`)
+}
+
+/** Sets an item's inclusion, then rewrites the map so it never goes stale through the app. */
+export async function setInclusionAndRegenerate(
+  source: KnowledgeSource,
+  ...change: Parameters<typeof setInclusion> extends [unknown, ...infer Rest] ? Rest : never
+): Promise<void> {
+  await setInclusion(source, ...change)
+  await regenerateRolesMap(source)
 }

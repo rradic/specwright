@@ -5,8 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { loadProjectConfig } from "../config.js"
 import { collectProblems } from "../problems/problems.js"
 import { createDocument, deleteDocument } from "./edit.js"
-import { setInclusion } from "./inclusion.js"
-import { addRolesImport, regenerateRolesMap, rolesMap } from "./roles-map.js"
+import { addRolesImport, regenerateRolesMap, rolesMap, setInclusionAndRegenerate as setInclusion } from "./roles-map.js"
 
 let root: string
 let home: string

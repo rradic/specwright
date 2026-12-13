@@ -366,4 +366,18 @@ describe("the roles map's drift in the Problems tab (#79)", () => {
     await waitFor(() => expect(within(panel()).getByRole("tab", { name: "Problems" })).toBeTruthy())
     expect(regenerated).toEqual([PROJECT])
   })
+
+  it("reads Problems again when a file changes outside the app, with the Library closed", async () => {
+    let drifted = false
+    const { bridge } = renderPanel([], {
+      problems: async () =>
+        drifted
+          ? [{ source: "inclusion", level: "warning", kind: "roles-drift", target: { kind: "file", path: ".specwright/roles.md" } }]
+          : []
+    })
+    await within(panel()).findByRole("tab", { name: "Problems" })
+    drifted = true
+    act(() => bridge.emit("libraryChanged", null))
+    expect(await within(panel()).findByRole("tab", { name: "Problems 1" })).toBeTruthy()
+  })
 })

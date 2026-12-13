@@ -78,11 +78,10 @@ import {
   type InclusionView,
   includedFor,
   includedItems,
-  listInclusion,
-  setInclusion
+  listInclusion
 } from "../library/inclusion.js"
 import { type KnowledgeDocument, type KnowledgeList, type LibraryScope, listKnowledge, readKnowledge } from "../library/library.js"
-import { addRolesImport, type RolesMapStatus, regenerateRolesMap, rolesMap } from "../library/roles-map.js"
+import { addRolesImport, type RolesMapStatus, regenerateRolesMap, rolesMap, setInclusionAndRegenerate } from "../library/roles-map.js"
 import {
   type BuildPrompt,
   listRules,
@@ -1440,7 +1439,8 @@ export function createEngine(options: EngineOptions): Engine {
       }
     },
     inclusion: () => listInclusion({ root, home, paths: config.paths }),
-    setInclusion: (tab, scope, path, inclusion) => setInclusion({ root, home, paths: config.paths }, tab, scope, path, inclusion),
+    setInclusion: (tab, scope, path, inclusion) =>
+      setInclusionAndRegenerate({ root, home, paths: config.paths }, tab, scope, path, inclusion),
     rolesMap: () => rolesMap({ root, home, paths: config.paths }),
     regenerateRolesMap: () => regenerateRolesMap({ root, home, paths: config.paths }),
     addRolesImport: () => addRolesImport({ root }),
