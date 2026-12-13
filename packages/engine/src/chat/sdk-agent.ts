@@ -23,6 +23,10 @@
  * `isError`), passed in the top-level `mcpServers`; and `allowedTools`, which lets tools run without
  * `canUseTool`.
  */
+
+import { cp, mkdir, stat } from "node:fs/promises"
+import { homedir } from "node:os"
+import { join } from "node:path"
 import {
   type CanUseTool,
   createSdkMcpServer,
@@ -188,8 +192,39 @@ function promptStream() {
   }
 }
 
-export function sdkChatAgent(run: QueryFn = query): ChatAgent {
+/** The longest folder name Claude Code uses as is; a longer one it shortens with a hash this can't reproduce. */
+const LONGEST_PROJECT_DIR = 200
+
+/** The folder Claude Code keeps the transcripts of sessions run in `cwd` in, under `<config>/projects`. */
+export function transcriptDir(config: string, cwd: string): string {
+  const name = cwd.replace(/[^a-zA-Z0-9]/g, "-")
+  if (name.length > LONGEST_PROJECT_DIR) throw new Error(`The folder ${cwd} is too long a path to move a session into.`)
+  return join(config, "projects", name)
+}
+
+const exists = async (path: string) => {
+  try {
+    await stat(path)
+    return true
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return false
+    throw e
+  }
+}
+
+export function sdkChatAgent(
+  run: QueryFn = query,
+  config: string = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude")
+): ChatAgent {
   return {
+    moveTranscript: async (session, from, to) => {
+      const source = transcriptDir(config, from)
+      const target = transcriptDir(config, to)
+      if (!(await exists(join(source, `${session}.jsonl`)))) throw new Error(`No transcript of the session ${session} in ${source}`)
+      await mkdir(target, { recursive: true })
+      await cp(join(source, `${session}.jsonl`), join(target, `${session}.jsonl`))
+      if (await exists(join(source, session))) await cp(join(source, session), join(target, session), { recursive: true })
+    },
     open(options, onEvent) {
       const prompt = promptStream()
       const q = run({

@@ -484,11 +484,13 @@ export type ChatUpdate =
   | { readonly kind: "event"; readonly event: SessionEvent }
   | { readonly kind: "status"; readonly session: string; readonly status: SessionStatus }
   | { readonly kind: "session"; readonly session: SessionRecord }
+  /** A session without a project was moved into the project it now names (#63). */
+  | { readonly kind: "moved"; readonly session: SessionRecord }
   | { readonly kind: "artifact"; readonly session: string; readonly id: string; readonly path: string }
 
 /** The id of the session a chat update is about. */
 export const sessionOf = (update: ChatUpdate): string =>
-  update.kind === "event" ? update.event.session : update.kind === "session" ? update.session.id : update.session
+  update.kind === "event" ? update.event.session : update.kind === "session" || update.kind === "moved" ? update.session.id : update.session
 
 /** A run's news as a notification (#56): an OS notification, or a toast while the project's window is focused. */
 export interface RunNotification {
@@ -629,12 +631,25 @@ export const channels = {
   agents: channel<undefined, AgentAvailability>(),
   /** Starts a run on the spec; main hands the project's engine the credentials, decrypted only then. */
   start: channel<StartRequest, Started>(),
-  /** The project's chat sessions, most recently updated first, each with its status. */
-  chatSessions: channel<string, readonly SessionListItem[]>(),
+  /** The project's chat sessions (`null`: those without a project), most recently updated first, each with its status. */
+  chatSessions: channel<string | null, readonly SessionListItem[]>(),
   /** A session with its stored blocks and status; fails for an unknown id. */
   chatSession: channel<string, SessionView>(),
   /** Starts a new session in the project, untitled until its first message, on `model` or else the agent picker's (#59). */
-  chatCreate: channel<{ readonly project: string; readonly model?: string }, SessionRecord>(),
+  chatCreate: channel<{ readonly project: string | null; readonly model?: string }, SessionRecord>(),
+  /** Asks for a folder; `null` when the dialog is cancelled. */
+  chooseFolder: channel<undefined, string | null>(),
+  /**
+   * "Make a project from this session" (#63): holds the session's move into `folder` and opens the
+   * folder's window, which runs onboarding (`startOnboarding`) and then finishes the move.
+   */
+  chatStartMove: channel<{ readonly session: string; readonly folder: string }, undefined>(),
+  /** The session whose move into the project waits for its window, if any (#63). */
+  chatPendingMove: channel<string, string | null>(),
+  /** The session's files the project already has with other content, relative to it (#63). */
+  chatMoveClashes: channel<{ readonly session: string; readonly folder: string }, readonly string[]>(),
+  /** Moves the session into the project: its files (a clash replaced only when in `replace`), its transcript and its project (#63). */
+  chatMove: channel<{ readonly session: string; readonly folder: string; readonly replace: readonly string[] }, SessionRecord>(),
   /** Sends a message, or queues it while the session's turn is on. */
   chatSend: channel<{ readonly session: string; readonly text: string; readonly chips?: readonly Chip[] }, undefined>(),
   /** The skills and commands the session's agent loads, for the "/" menu. */

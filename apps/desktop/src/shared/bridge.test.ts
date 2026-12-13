@@ -94,7 +94,7 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
   version: "1.4.0",
   appState: { recentProjects: () => [], tabs: () => ({ tabs: [] }), saveTabs: () => {} },
   describeProject: async (path) => ({ path, name: "app", source: "unset" }),
-  windows: { open: async () => {}, openFolder: async () => {}, chooseSavePath: async () => null },
+  windows: { open: async () => {}, openFolder: async () => {}, chooseFolder: async () => null, chooseSavePath: async () => null },
   setup: {
     view: async () => {
       throw new Error("no view in this test")
@@ -158,6 +158,7 @@ function stubChat(): ChatSessions & { sent: string[] } {
     for (const l of listeners) l(u)
   }
   const sent: string[] = []
+  const moves = new Map<string, string>()
   let defaultModel = "claude-opus-5-5"
   return {
     sent,
@@ -219,6 +220,19 @@ function stubChat(): ChatSessions & { sent: string[] } {
     },
     discardProposal: async (session, id) => {
       sent.push(`discard ${session} ${id}`)
+    },
+    startMove: (session, folder) => {
+      moves.set(folder, session)
+    },
+    pendingMove: (folder) => moves.get(folder),
+    moveClashes: async () => ["README.md"],
+    move: async (id, folder, replace) => {
+      sent.push(`move ${id} ${folder} ${replace.join(",")}`)
+      const session = { ...(sessions.get(id) as SessionRecord), project: folder }
+      sessions.set(id, session)
+      tell({ kind: "session", session })
+      tell({ kind: "moved", session })
+      return session
     },
     subscribe: (l) => {
       listeners.add(l)
@@ -285,6 +299,11 @@ describe("the typed bridge", () => {
       "specwright:chatSessions",
       "specwright:chatSession",
       "specwright:chatCreate",
+      "specwright:chooseFolder",
+      "specwright:chatStartMove",
+      "specwright:chatPendingMove",
+      "specwright:chatMoveClashes",
+      "specwright:chatMove",
       "specwright:chatSend",
       "specwright:chatCommands",
       "specwright:chipChoices",
@@ -401,6 +420,7 @@ describe("the typed bridge", () => {
           windows: {
             open: async () => {},
             openFolder: async () => {},
+            chooseFolder: async () => null,
             chooseSavePath: async (name) => {
               asked.push(["chooseSavePath", name])
               return "/tmp/run.log"
@@ -434,6 +454,46 @@ describe("the typed bridge", () => {
     await expect(bridge.openPullRequest("file:///etc/passwd")).rejects.toThrow(/not a GitHub pull request/)
     await expect(bridge.openPullRequest("https://github.com.evil.io/acme/shop/pull/4")).rejects.toThrow(/not a GitHub pull request/)
     expect(opened).toEqual(["https://github.com/acme/shop/pull/4"])
+  })
+
+  it("holds a session's move while the folder's window opens, then moves it and tells both kinds of window (#63)", async () => {
+    const chat = stubChat()
+    const opened: string[] = []
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          chat,
+          windows: {
+            open: async (path) => void opened.push(path),
+            openFolder: async () => {},
+            chooseFolder: async () => "/repos/idea",
+            chooseSavePath: async () => null
+          }
+        })
+      )
+    )
+    const forwarded: [string | null, ChatUpdate["kind"]][] = []
+    forwardChatUpdates(chat, (project, update) => forwarded.push([project, update.kind]))
+    const session = await bridge.chatCreate({ project: null })
+    forwarded.length = 0
+
+    const folder = await bridge.chooseFolder()
+    expect(folder).toBe("/repos/idea")
+    await bridge.chatStartMove({ session: session.id, folder: "/repos/idea" })
+    expect(opened).toEqual(["/repos/idea"])
+    expect(await bridge.chatPendingMove("/repos/idea")).toBe(session.id)
+    expect(await bridge.chatPendingMove("/repos/other")).toBeNull()
+    expect(await bridge.chatMoveClashes({ session: session.id, folder: "/repos/idea" })).toEqual(["README.md"])
+    expect(await bridge.chatMove({ session: session.id, folder: "/repos/idea", replace: ["README.md"] })).toMatchObject({
+      project: "/repos/idea"
+    })
+    expect(chat.sent).toEqual([`move ${session.id} /repos/idea README.md`])
+    expect(forwarded).toEqual([
+      ["/repos/idea", "session"],
+      [null, "moved"],
+      ["/repos/idea", "moved"]
+    ])
+    expect((await bridge.chatSessions(null)).map((s) => s.session.id)).toEqual([])
   })
 
   it("creates a session, sends to it and reads it back, and forwards its updates to its project's window (#57)", async () => {
@@ -542,6 +602,7 @@ describe("the typed bridge", () => {
               opened.push(path)
             },
             openFolder: async () => {},
+            chooseFolder: async () => null,
             chooseSavePath: async () => null
           }
         })

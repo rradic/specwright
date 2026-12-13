@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import type { CanUseTool, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
 import { describe, expect, it } from "vitest"
 import type { AgentEvent } from "./agent.js"
@@ -196,5 +199,29 @@ describe("sdkChatAgent's in-process tools (#62)", () => {
       content: [{ type: "text", text: "Tickets 1 → 2 → 1 are in a blocker cycle" }],
       isError: true
     })
+  })
+})
+
+describe("moving a transcript (#63)", () => {
+  it("copies the session's transcript and its folder to where Claude Code looks for them from the new cwd", async () => {
+    const config = await mkdtemp(join(tmpdir(), "specwright-claude-"))
+    try {
+      // Claude Code keeps a cwd's transcripts in `projects/<the cwd, each character not a letter or digit as "-">`.
+      const from = join(config, "projects", "-home-me--specwright-scratch-s-1")
+      await mkdir(join(from, "sdk-1", "subagents"), { recursive: true })
+      await writeFile(join(from, "sdk-1.jsonl"), '{"type":"user"}\n')
+      await writeFile(join(from, "sdk-1", "subagents", "agent-a.jsonl"), "{}\n")
+
+      await sdkChatAgent(fakeQuery(() => []).run, config).moveTranscript("sdk-1", "/home/me/.specwright/scratch/s-1", "/repos/my_app")
+
+      const to = join(config, "projects", "-repos-my-app")
+      expect(await readFile(join(to, "sdk-1.jsonl"), "utf8")).toBe('{"type":"user"}\n')
+      expect(await readFile(join(to, "sdk-1", "subagents", "agent-a.jsonl"), "utf8")).toBe("{}\n")
+      await expect(
+        sdkChatAgent(fakeQuery(() => []).run, config).moveTranscript("sdk-2", "/home/me/.specwright/scratch/s-1", "/repos/my_app")
+      ).rejects.toThrow(/sdk-2/)
+    } finally {
+      await rm(config, { recursive: true, force: true })
+    }
   })
 })
