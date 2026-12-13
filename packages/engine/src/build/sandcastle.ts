@@ -14,7 +14,7 @@ import { join } from "node:path"
 import { type AgentProvider, type AgentStreamEvent, claudeCode, type RunOptions, type RunResult, run } from "@ai-hero/sandcastle"
 import { docker } from "@ai-hero/sandcastle/sandboxes/docker"
 import { podman } from "@ai-hero/sandcastle/sandboxes/podman"
-import { claudeCredentialLabel } from "../app-state/credentials.js"
+import { claudeCredentialLabel } from "../app-state/credential-label.js"
 import type { Sandbox } from "./sandbox.js"
 
 /** Sandcastle's `run`, a port so tests can check the options the engine hands it. */

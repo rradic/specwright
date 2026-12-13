@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, expectTypeOf, it } from "vitest"
-import type { CredentialSummary, OnboardingView, Question } from "../../shared/bridge"
+import type { CredentialSummary, OnboardingView, Question, SaveCredentialResult } from "../../shared/bridge"
 import { BridgeProvider } from "../bridge/BridgeProvider"
 import { createFakeBridge, type FakeBridge } from "../bridge/fakeBridge"
 import { ProjectWindow } from "../projects/ProjectWindow"
@@ -13,7 +13,7 @@ const overview: ScreenDefinition = { id: "overview", label: "screen.overview", i
  * A machine with no Claude credential yet, opening a folder that is not set up: the fake keeps the
  * one secret main would seal, and answers onboarding's Claude question from it as the engine does.
  */
-function renderProject(options: { removeFails?: boolean } = {}) {
+function renderProject(options: { removeFails?: boolean; refuseSave?: SaveCredentialResult } = {}) {
   let secret: string | undefined
   const summary = (s: string): CredentialSummary => ({
     kind: "claude",
@@ -47,8 +47,9 @@ function renderProject(options: { removeFails?: boolean } = {}) {
     }),
     credentials: async () => (secret === undefined ? [] : [summary(secret)]),
     saveClaudeCredential: async (pasted) => {
+      if (options.refuseSave) return options.refuseSave
       secret = pasted.trim()
-      return summary(secret)
+      return { ok: true, summary: summary(secret) }
     },
     removeCredential: async () => {
       if (options.removeFails) throw new Error("The keychain is locked.")
@@ -97,6 +98,24 @@ describe("Settings → Accounts", () => {
     expect(screen.getByText("1 question left")).toBeTruthy()
   })
 
+  it("words a refusal from the locale file and leaves the accounts as they were", async () => {
+    renderProject({ refuseSave: { ok: false, refusal: "keychain" } })
+
+    await paste(await claudeQuestion(), "sk-ant-oat01-tokenWXYZ")
+
+    expect(await screen.findByText("The OS keychain is not available to store the credential.")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }))
+    expect(await within(await claudeRow()).findByText("Not connected")).toBeTruthy()
+  })
+
+  it("answers an empty paste on submit, with the reason in view", async () => {
+    renderProject()
+
+    fireEvent.click(within(await claudeQuestion()).getByRole("button", { name: "Save credential" }))
+
+    expect(await screen.findByText("Paste a token or key to save it.")).toBeTruthy()
+  })
+
   it("shows GitHub as a placeholder until it can be connected", async () => {
     renderProject()
     await claudeQuestion()
@@ -123,7 +142,7 @@ describe("Settings → Accounts", () => {
     type Listed = Awaited<ReturnType<FakeBridge["credentials"]>>[number]
     type Saved = Awaited<ReturnType<FakeBridge["saveClaudeCredential"]>>
     expectTypeOf<keyof Listed>().toEqualTypeOf<"kind" | "label" | "lastFour">()
-    expectTypeOf<Saved>().toEqualTypeOf<CredentialSummary>()
+    expectTypeOf<Saved>().toEqualTypeOf<SaveCredentialResult>()
     expectTypeOf<Awaited<ReturnType<FakeBridge["removeCredential"]>>>().toEqualTypeOf<undefined>()
     expectTypeOf<Awaited<ReturnType<FakeBridge["start"]>>>().toEqualTypeOf<
       { readonly ok: true; readonly run: string } | { readonly ok: false; readonly reason: string }

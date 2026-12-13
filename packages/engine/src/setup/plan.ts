@@ -2,7 +2,7 @@
  * Onboarding's fixed questions (ADR 0006): each with its options, the option the repo scan
  * recommends and why, and the answer given so far. The renderer turns each reason into text.
  */
-import type { ClaudeCredentialLabel } from "../app-state/credentials.js"
+import type { ClaudeCredentialLabel } from "../app-state/credential-label.js"
 import { DEFAULT_ADR, DEFAULT_GLOSSARY } from "../config.js"
 import type { RepoScan } from "./scan.js"
 

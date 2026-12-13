@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react"
 import type { CredentialSummary } from "../../shared/bridge"
-import { useCredentialSaved, useCredentials, useRemoveCredential } from "../data/credentials"
+import { useCredentials, useRemoveCredential } from "../data/credentials"
 import { t } from "../i18n/t"
 import { colors, radius } from "../theme/tokens"
 import { secondaryButton } from "./buttons"
@@ -51,12 +51,8 @@ function StoredAccounts() {
 
 function ClaudeAccount({ credential }: { credential: CredentialSummary | undefined }) {
   const [replacing, setReplacing] = useState(false)
-  const saved = useCredentialSaved()
   const remove = useRemoveCredential()
-  const onSaved = (summary: CredentialSummary) => {
-    saved(summary)
-    setReplacing(false)
-  }
+  const onSaved = () => setReplacing(false)
 
   return (
     <Account title={t("settings.accounts.claude")}>

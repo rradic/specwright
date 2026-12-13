@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { type AppState, openAppState } from "./app-state.js"
-import { type Cipher, machineAccounts, readCredentials, storeClaudeCredential } from "./credentials.js"
+import { type Cipher, KeychainUnavailableError, machineAccounts, readCredentials, storeClaudeCredential } from "./credentials.js"
 
 /** Stands in for `safeStorage`: the sealed bytes are the secret reversed and prefixed, never the plain text. */
 const cipher: Cipher = {
@@ -25,9 +25,10 @@ afterEach(async () => {
 
 describe("storeClaudeCredential", () => {
   it("stores an OAuth token sealed, named by its kind and last four", async () => {
-    const summary = await storeClaudeCredential(state, cipher, "  sk-ant-oat01-secretvalueWXYZ\n")
+    const result = await storeClaudeCredential(state, cipher, "  sk-ant-oat01-secretvalueWXYZ\n")
+    const summary = { kind: "claude", label: "oauthToken", lastFour: "WXYZ" }
 
-    expect(summary).toEqual({ kind: "claude", label: "oauthToken", lastFour: "WXYZ" })
+    expect(result).toEqual({ ok: true, summary })
     expect(state.credentials()).toEqual([summary])
     expect(await readCredentials(state, cipher)).toEqual({ claude: "sk-ant-oat01-secretvalueWXYZ" })
   })
@@ -41,8 +42,15 @@ describe("storeClaudeCredential", () => {
   })
 
   it("refuses an empty paste or one with spaces inside, storing nothing", async () => {
-    await expect(storeClaudeCredential(state, cipher, "   ")).rejects.toThrow(/empty/)
-    await expect(storeClaudeCredential(state, cipher, "two words")).rejects.toThrow(/space/)
+    expect(await storeClaudeCredential(state, cipher, "   ")).toEqual({ ok: false, refusal: "empty" })
+    expect(await storeClaudeCredential(state, cipher, "two words")).toEqual({ ok: false, refusal: "spaces" })
+    expect(state.credentials()).toEqual([])
+  })
+
+  it("refuses, storing nothing, when the keychain cannot seal", async () => {
+    const locked: Cipher = { ...cipher, encrypt: async () => Promise.reject(new KeychainUnavailableError()) }
+
+    expect(await storeClaudeCredential(state, locked, "sk-ant-oat01-abcd1234")).toEqual({ ok: false, refusal: "keychain" })
     expect(state.credentials()).toEqual([])
   })
 

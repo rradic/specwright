@@ -1,34 +1,43 @@
 import { useId, useState } from "react"
-import type { CredentialSummary } from "../../shared/bridge"
-import { useBridge } from "../bridge/BridgeProvider"
-import { t } from "../i18n/t"
+import type { CredentialRefusal } from "../../shared/bridge"
+import { useSaveClaudeCredential } from "../data/credentials"
+import { type MessageKey, t } from "../i18n/t"
 import { colors, fonts, radius, target } from "../theme/tokens"
 import { secondaryButton } from "./buttons"
+
+const refusalKey = {
+  empty: "credential.refusal.empty",
+  spaces: "credential.refusal.spaces",
+  keychain: "credential.refusal.keychain"
+} as const satisfies Record<CredentialRefusal, MessageKey>
 
 /**
  * The paste field for the Claude build credential, in onboarding and in Settings → Accounts: a
  * token from `claude setup-token` or an API key. The secret goes to main once, to be sealed; what
  * comes back names it only.
  */
-export function ClaudeCredentialField({ onSaved }: { onSaved: (saved: CredentialSummary) => void }) {
-  const bridge = useBridge()
+export function ClaudeCredentialField({ onSaved }: { onSaved: () => void }) {
+  const saveCredential = useSaveClaudeCredential()
   const id = useId()
   const [value, setValue] = useState("")
-  const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string>()
-  const empty = value.trim() === ""
 
   const save = async () => {
-    setSaving(true)
+    if (value.trim() === "") {
+      setError(t("credential.refusal.empty"))
+      return
+    }
     setError(undefined)
     try {
-      const saved = await bridge.saveClaudeCredential(value)
-      setValue("")
-      onSaved(saved)
+      const result = await saveCredential.mutateAsync(value)
+      if (result.ok) {
+        setValue("")
+        onSaved()
+      } else {
+        setError(t(refusalKey[result.refusal]))
+      }
     } catch (e) {
       setError(t("credential.field.failed", { reason: (e as Error).message }))
-    } finally {
-      setSaving(false)
     }
   }
 
@@ -36,7 +45,7 @@ export function ClaudeCredentialField({ onSaved }: { onSaved: (saved: Credential
     <form
       onSubmit={(e) => {
         e.preventDefault()
-        if (!empty && !saving) void save()
+        if (!saveCredential.isPending) void save()
       }}
       style={{ display: "flex", flexDirection: "column", gap: 6 }}
     >
@@ -66,23 +75,13 @@ export function ClaudeCredentialField({ onSaved }: { onSaved: (saved: Credential
             fontSize: 12
           }}
         />
-        <button
-          type="submit"
-          disabled={empty || saving}
-          aria-describedby={empty ? `${id}-empty` : undefined}
-          style={secondaryButton(empty || saving)}
-        >
+        <button type="submit" disabled={saveCredential.isPending} style={secondaryButton(saveCredential.isPending)}>
           {t("credential.field.save")}
         </button>
       </div>
       <span id={`${id}-hint`} style={{ fontSize: 12, color: colors.textMuted }}>
         {t("credential.field.hint")}
       </span>
-      {empty ? (
-        <span id={`${id}-empty`} hidden>
-          {t("credential.field.empty")}
-        </span>
-      ) : null}
       {error ? (
         <p role="alert" style={{ margin: 0, fontSize: 12 }}>
           {error}

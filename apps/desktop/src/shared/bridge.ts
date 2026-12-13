@@ -139,6 +139,13 @@ export interface CredentialSummary {
   readonly lastFour: string
 }
 
+/** Why a pasted credential was not stored; the renderer words it from its locale file. */
+export type CredentialRefusal = "empty" | "spaces" | "keychain"
+
+export type SaveCredentialResult =
+  | { readonly ok: true; readonly summary: CredentialSummary }
+  | { readonly ok: false; readonly refusal: CredentialRefusal }
+
 /** A run that started, or why the engine refused to start one (the engine's `Started`). */
 export type Started = { readonly ok: true; readonly run: string } | { readonly ok: false; readonly reason: string }
 
@@ -173,7 +180,7 @@ export const channels = {
   /** The user's stored credentials, global to every project: kind, label and last four only. */
   credentials: channel<undefined, readonly CredentialSummary[]>(),
   /** Stores a pasted Claude token or API key, sealed by the keychain, replacing the one before. */
-  saveClaudeCredential: channel<string, CredentialSummary>(),
+  saveClaudeCredential: channel<string, SaveCredentialResult>(),
   removeCredential: channel<CredentialKind, undefined>(),
   /** Starts a run on the spec; main hands the project's engine the credentials, decrypted only then. */
   start: channel<StartRequest, Started>()

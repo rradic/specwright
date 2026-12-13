@@ -18,9 +18,12 @@ export {
 export {
   type Cipher,
   type ClaudeCredentialLabel,
+  type CredentialRefusal,
   claudeCredentialLabel,
+  KeychainUnavailableError,
   machineAccounts,
   readCredentials,
+  type StoreResult,
   storeClaudeCredential
 } from "./app-state/credentials.js"
 export {

@@ -74,7 +74,7 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
   engines: { get: () => fakeEngine() },
   credentials: {
     list: () => [],
-    saveClaude: async () => ({ kind: "claude", label: "oauthToken", lastFour: "0000" }),
+    saveClaude: async () => ({ ok: true, summary: { kind: "claude", label: "oauthToken", lastFour: "0000" } }),
     remove: () => {},
     read: async () => ({})
   },
@@ -166,7 +166,7 @@ describe("the typed bridge", () => {
             list: () => [{ kind: "claude", label: "oauthToken", lastFour: stored.slice(-4) }],
             saveClaude: async (secret) => {
               stored = secret
-              return { kind: "claude", label: "oauthToken", lastFour: secret.slice(-4) }
+              return { ok: true, summary: { kind: "claude", label: "oauthToken", lastFour: secret.slice(-4) } }
             },
             remove: () => {},
             read: async () => {

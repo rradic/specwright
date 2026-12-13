@@ -6,6 +6,7 @@
 import type { Credentials } from "../build/engine.js"
 import type { MachineAccounts } from "../setup/plan.js"
 import type { AppState, CredentialKind, CredentialSummary } from "./app-state.js"
+import { type ClaudeCredentialLabel, claudeCredentialLabel } from "./credential-label.js"
 
 /** Main's `safeStorage`: `reseal` when the keychain's key rotated and the blob should be sealed again. */
 export interface Cipher {
@@ -13,21 +14,39 @@ export interface Cipher {
   decrypt(blob: Uint8Array): Promise<{ readonly plain: string; readonly reseal: boolean }>
 }
 
-export type ClaudeCredentialLabel = "oauthToken" | "apiKey"
+export type { ClaudeCredentialLabel }
+export { claudeCredentialLabel }
 
-/** API keys start `sk-ant-api`; anything else is taken as an OAuth token from `claude setup-token`. */
-export function claudeCredentialLabel(secret: string): ClaudeCredentialLabel {
-  return secret.startsWith("sk-ant-api") ? "apiKey" : "oauthToken"
+/** A `Cipher` throws this when the OS keychain cannot seal; the store reports it as a refusal. */
+export class KeychainUnavailableError extends Error {
+  constructor() {
+    super("The OS keychain is not available.")
+    this.name = "KeychainUnavailableError"
+  }
 }
 
-/** Seals a pasted Claude token or API key and stores it, replacing the one before; returns what may be shown of it. */
-export async function storeClaudeCredential(state: AppState, cipher: Cipher, pasted: string): Promise<CredentialSummary> {
+/** Why a pasted credential was not stored: data the renderer words from its locale file. */
+export type CredentialRefusal = "empty" | "spaces" | "keychain"
+
+export type StoreResult =
+  | { readonly ok: true; readonly summary: CredentialSummary }
+  | { readonly ok: false; readonly refusal: CredentialRefusal }
+
+/** Seals a pasted Claude token or API key and stores it, replacing the one before; returns what may be shown of it, or why it was refused. */
+export async function storeClaudeCredential(state: AppState, cipher: Cipher, pasted: string): Promise<StoreResult> {
   const secret = pasted.trim()
-  if (secret === "") throw new Error("The pasted credential is empty.")
-  if (/\s/.test(secret)) throw new Error("A token or API key has no spaces; paste only the credential.")
+  if (secret === "") return { ok: false, refusal: "empty" }
+  if (/\s/.test(secret)) return { ok: false, refusal: "spaces" }
   const summary: CredentialSummary = { kind: "claude", label: claudeCredentialLabel(secret), lastFour: secret.slice(-4) }
-  state.saveCredential({ ...summary, blob: await cipher.encrypt(secret) })
-  return summary
+  let blob: Uint8Array
+  try {
+    blob = await cipher.encrypt(secret)
+  } catch (e) {
+    if (e instanceof KeychainUnavailableError) return { ok: false, refusal: "keychain" }
+    throw e
+  }
+  state.saveCredential({ ...summary, blob })
+  return { ok: true, summary }
 }
 
 /** Every stored credential in clear, for `start` only: main calls this the moment a run starts. */

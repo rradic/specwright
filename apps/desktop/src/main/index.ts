@@ -5,6 +5,7 @@ import {
   connectEngine,
   describeProject,
   type Endpoint,
+  KeychainUnavailableError,
   machineAccounts,
   onboardingView,
   openAppState,
@@ -54,7 +55,7 @@ function spawnEngine(root: string, onExit: (code: number) => void): EngineProces
 /** The OS keychain (`safeStorage`) seals and opens credentials; nothing is stored when it is unavailable. */
 const keychain: Cipher = {
   async encrypt(plain) {
-    if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error("The OS keychain is not available to store the credential.")
+    if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new KeychainUnavailableError()
     return safeStorage.encryptStringAsync(plain)
   },
   async decrypt(blob) {

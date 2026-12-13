@@ -7,6 +7,7 @@ import type {
   ProjectOverview,
   ProjectSummary,
   RecentProject,
+  SaveCredentialResult,
   Started
 } from "../shared/bridge"
 
@@ -42,7 +43,7 @@ export interface HandlerDeps {
   /** The user's credentials: app state's rows, sealed and opened with `safeStorage` (the engine's `storeClaudeCredential` and `readCredentials`). */
   readonly credentials: {
     list(): readonly CredentialSummary[]
-    saveClaude(secret: string): Promise<CredentialSummary>
+    saveClaude(secret: string): Promise<SaveCredentialResult>
     remove(kind: CredentialKind): void
     /** Decrypts every stored credential; called only as a run starts. */
     read(): Promise<Credentials>
