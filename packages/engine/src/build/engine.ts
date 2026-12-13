@@ -26,6 +26,7 @@
  */
 
 import { access, writeFile } from "node:fs/promises"
+import { homedir } from "node:os"
 import { join } from "node:path"
 import {
   closeDecision,
@@ -58,6 +59,7 @@ import { type ItemView, readItem, type SaveItemResult, saveItem } from "../chat/
 import { type Proposal, type PublishResult, publishProposal, runTrackerTool, type ToolAnswer } from "../chat/tracker-tools.js"
 import { NO_GATES, type ProjectConfig } from "../config.js"
 import { githubPulls, type PullRequests } from "../github/pulls.js"
+import { type KnowledgeDocument, type KnowledgeList, type LibraryScope, listKnowledge, readKnowledge } from "../library/library.js"
 import { findLane, lanesOf } from "../local/lane.js"
 import { collectProblems, type Problem, type ProjectFile, readProjectFile } from "../problems/problems.js"
 import { renderPrompt } from "../prompts/render.js"
@@ -191,6 +193,10 @@ export interface Engine {
   problems(): Promise<Problem[]>
   /** A project file for the artifact panel (#67), `path` relative to the root; `Invalid` outside the project. */
   projectFile(path: string): Promise<ProjectFile>
+  /** The Library's knowledge (#71): the project's ADRs, glossary and docs and the user's global knowledge, with where it looked. */
+  knowledge(): Promise<KnowledgeList>
+  /** A listed knowledge document with an ADR's status, Cited by and glossary terms (#71); `Invalid` for anything not listed. */
+  knowledgeDocument(scope: LibraryScope, path: string): Promise<KnowledgeDocument>
   /** Runs one of the chat agent's tracker tools over the tracker (ADR 0007, #62); a proposal in the answer is not published. */
   trackerTool(name: string, input: unknown): Promise<ToolAnswer>
   /** Publishes a proposal the human accepted through the tracker; an edit against `hash` when given (Overwrite). */
@@ -220,6 +226,8 @@ export interface EngineOptions {
   readonly remote?: string
   /** With `pr: github`, the REST API root the lane's draft PR is opened through; GitHub.com's when absent. */
   readonly githubApi?: string
+  /** The user's home folder, holding their global knowledge (#71); `os.homedir()` when absent. */
+  readonly home?: string
 }
 
 export const COMPLETE = "<promise>COMPLETE</promise>"
@@ -253,6 +261,7 @@ interface GateRun {
 export function createEngine(options: EngineOptions): Engine {
   const { root, config, tracker, sandbox, images } = options
   const clock = options.clock ?? (() => new Date())
+  const home = options.home ?? homedir()
   const eventListeners = new Set<(event: RunEvent) => void>()
   const outputListeners = new Set<(output: WorkerOutput) => void>()
 
@@ -1287,6 +1296,8 @@ export function createEngine(options: EngineOptions): Engine {
     saveItem: (number, body, hash) => saveItem(tracker, number, body, hash),
     problems: () => collectProblems({ root, config, tracker }),
     projectFile: (path) => readProjectFile(root, path),
+    knowledge: () => listKnowledge({ root, home, paths: config.paths }),
+    knowledgeDocument: (scope, path) => readKnowledge({ root, home, paths: config.paths, tracker }, scope, path),
     trackerTool: (name, input) => runTrackerTool(tracker, name, input),
     publishProposal: (proposal, hash) => publishProposal(tracker, proposal, hash),
     subscribeOverview(onUpdate) {

@@ -14,6 +14,9 @@ import {
   type GitHubClientId,
   type ImageBuilt,
   type ItemView,
+  type KnowledgeDocument,
+  type KnowledgeList,
+  type LibraryScope,
   type LiveRun,
   type OnboardingAnswers,
   type OnboardingView,
@@ -77,6 +80,8 @@ export interface ProjectEngine {
   attachments(chips: readonly Chip[]): Promise<readonly SessionBlockOf<"attachment">[]>
   item(number: number): Promise<ItemView>
   problems(): Promise<readonly Problem[]>
+  knowledge(): Promise<KnowledgeList>
+  knowledgeDocument(scope: LibraryScope, path: string): Promise<KnowledgeDocument>
   projectFile(path: string): Promise<ProjectFile>
   saveItem(number: number, body: string, hash: string): Promise<SaveItemResult>
   /** One of the chat agent's tracker tools, run over the tracker (#62). */
@@ -461,6 +466,8 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     },
     problems: (project) => deps.engines.get(project).problems(),
     projectFile: ({ project, path }) => deps.engines.get(project).projectFile(path),
+    knowledge: (project) => deps.engines.get(project).knowledge(),
+    knowledgeDocument: ({ project, scope, path }) => deps.engines.get(project).knowledgeDocument(scope, path),
     item: ({ project, number }) => deps.engines.get(project).item(number),
     saveItem: ({ project, number, body, hash }) => deps.engines.get(project).saveItem(number, body, hash)
   }

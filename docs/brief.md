@@ -162,6 +162,7 @@ paths:
   specs: specs/
   adr: docs/adr/
   glossary: GLOSSARY.md
+  knowledge: [docs/] # folders whose .md files are knowledge docs in the Library
 sandbox: docker # docker | podman
 build:
   max_parallel: 4

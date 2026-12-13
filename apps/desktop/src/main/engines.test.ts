@@ -32,6 +32,16 @@ function fakeSpawn() {
         item: async () => ({ number: 1, title: "", body: "", hash: "" }),
         problems: async () => [],
         projectFile: async (path) => ({ path, content: "" }),
+        knowledge: async () => ({
+          items: [],
+          looked: {
+            adr: { path: "docs/adr/", found: false },
+            glossary: { path: "GLOSSARY.md", found: false },
+            knowledge: { paths: ["docs/"], found: false },
+            global: "/home/u/.specwright/knowledge"
+          }
+        }),
+        knowledgeDocument: async () => ({ content: "" }),
         saveItem: async () => ({ ok: true, hash: "" }),
         trackerTool: async () => ({ text: "", isError: false }),
         publishProposal: async () => ({ ok: true, numbers: [] }),

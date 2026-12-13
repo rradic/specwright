@@ -59,10 +59,23 @@ describe("loadProjectConfig", () => {
     expect((await loadProjectConfig(root)).paths).toEqual({
       specs: join(root, "specs"),
       adr: "architecture/decisions/",
-      glossary: "docs/terms.md"
+      glossary: "docs/terms.md",
+      knowledge: ["docs/"]
     })
     await writeConfig(`source: local\nbase: main\n${REPO}`)
     expect((await loadProjectConfig(root)).paths).toMatchObject({ adr: "docs/adr/", glossary: "GLOSSARY.md" })
+  })
+
+  it("reads paths.knowledge as a list of folders relative to the root, defaulting to docs/", async () => {
+    await writeConfig(`source: local\nbase: main\npaths:\n  knowledge: [docs/domain/, notes/]\n${REPO}`)
+    expect((await loadProjectConfig(root)).paths.knowledge).toEqual(["docs/domain/", "notes/"])
+    await writeConfig(`source: local\nbase: main\n${REPO}`)
+    expect((await loadProjectConfig(root)).paths.knowledge).toEqual(["docs/"])
+  })
+
+  it("refuses a paths.knowledge that is not a list of folders", async () => {
+    await writeConfig(`source: local\nbase: main\npaths:\n  knowledge: 42\n${REPO}`)
+    expect((await failure(loadProjectConfig(root))).field).toBe("paths.knowledge")
   })
 
   it("ignores keys it does not know, at the top and under paths", async () => {
@@ -89,7 +102,7 @@ describe("loadProjectConfig", () => {
     expect(config).toMatchObject({
       source: "local",
       base: "main",
-      paths: { specs: join(root, "specs") },
+      paths: { specs: join(root, "specs"), adr: "docs/adr/", glossary: "GLOSSARY.md", knowledge: ["docs/"] },
       pr: "none",
       build: { maxParallel: 4 }
     })
