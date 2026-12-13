@@ -122,6 +122,8 @@ export function createProjectEngines(
       if (onUpdate === undefined) return
       running.get(path)?.stop()
       running.delete(path)
+      // The old process takes its runs down without a `run.finish` or an exit callback.
+      follow({ kind: "exited", project: path })
       engines.start(path, onUpdate)
     },
     reloadAll() {

@@ -26,9 +26,11 @@ export interface LiveRun {
  */
 export function nextLiveRuns(live: readonly LiveRun[], input: RunsInput): readonly LiveRun[] {
   const { project } = input
-  if (input.kind === "exited") return live.filter((r) => r.project !== project)
+  /** `live` itself when `drop` matches none, so a caller can tell nothing changed. */
+  const filtered = (drop: (r: LiveRun) => boolean) => (live.some(drop) ? live.filter((r) => !drop(r)) : live)
+  if (input.kind === "exited") return filtered((r) => r.project === project)
   const { event } = input
-  const without = (run: string) => live.filter((r) => r.project !== project || r.run !== run)
+  const without = (run: string) => filtered((r) => r.project === project && r.run === run)
   switch (event.kind) {
     case "run.start":
       return [...without(event.run), { project, run: event.run, lane: event.lane, spec: event.spec, since: event.at }]

@@ -150,6 +150,19 @@ describe("project engines with a live run (#48)", () => {
     expect(engines.live()).toEqual([])
   })
 
+  it("end a run whose engine is replaced by a reload, since the old process takes it down", () => {
+    const fake = fakeSpawn()
+    const reported: (readonly LiveRun[])[] = []
+    const engines = createProjectEngines(fake.spawn, { onRuns: (live) => reported.push(live) })
+    engines.start("/a", () => {})
+    fake.events.get("/a")?.(runStart("run-1", 3))
+
+    engines.reload("/a")
+
+    expect(engines.live()).toEqual([])
+    expect(reported.at(-1)).toEqual([])
+  })
+
   it("keep a closed project's engine while its run is live, and stop it once the run ends", () => {
     const fake = fakeSpawn()
     const engines = createProjectEngines(fake.spawn)
