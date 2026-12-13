@@ -30,6 +30,8 @@ fresh context: an earlier one may already have fixed some findings, so check bef
 
 {{COMMITS}}
 
+{{KNOWLEDGE}}
+
 # HOW TO FIX
 
 - A behavioural gap: write a failing test at the public seam that pins the right behaviour, then

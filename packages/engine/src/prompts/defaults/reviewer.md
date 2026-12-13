@@ -28,6 +28,8 @@ Its spec:
 
 </spec>
 
+{{KNOWLEDGE}}
+
 # STANDARDS
 
 Sources: the repo's agent instructions (`CLAUDE.md`, `AGENTS.md`) and the coding standards they

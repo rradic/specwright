@@ -58,7 +58,7 @@ import type { Chip } from "../chat/blocks.js"
 import { type Attachment, type ChipChoices, chipChoices, readAttachments } from "../chat/context.js"
 import { type ItemView, markReady, readItem, type SaveItemResult, saveItem } from "../chat/items.js"
 import { type Proposal, type PublishResult, publishProposal, runTrackerTool, type ToolAnswer } from "../chat/tracker-tools.js"
-import { NO_GATES, type ProjectConfig } from "../config.js"
+import { type AgentRole, NO_GATES, type ProjectConfig } from "../config.js"
 import { githubPulls, type PullRequests } from "../github/pulls.js"
 import {
   createDocument,
@@ -74,6 +74,7 @@ import {
   type IncludedItem,
   type InclusionTab,
   type InclusionView,
+  includedFor,
   includedItems,
   listInclusion,
   setInclusion
@@ -96,7 +97,7 @@ import { Invalid, NotFound, RateLimited, type SpecSummary, type Tracker } from "
 import { readDecisions, updateDecisions } from "./decisions.js"
 import { addWorktree, commitWip, conflictBranch, Git, gitIdentity, isAncestor, laneName, removeWorktree, unmergedFiles } from "./git.js"
 import { buildEffectiveImage, effectiveImage, type ImageBuilt, type Images } from "./image.js"
-import { implementPrompt, instructionPrompt, instructionsFinding } from "./prompts.js"
+import { instructionPrompt, instructionsFinding, previousAttempt } from "./prompts.js"
 import { fetchBranch, githubRemote, push, pushWithLease, type Remote, remoteHead } from "./remote.js"
 import {
   acquireLock,
@@ -799,6 +800,13 @@ export function createEngine(options: EngineOptions): Engine {
     return merged
   }
 
+  /**
+   * The Library's items a build role gets for the ticket, its body and its spec's the text they
+   * are matched in, with the working tree's settings as they are now (ADR 0008, #76).
+   */
+  const knowledgeFor = (role: AgentRole, work: { readonly issue: string; readonly spec: string }) =>
+    includedFor({ root, home, paths: config.paths }, role, `${work.issue}\n\n${work.spec}`)
+
   type Step = <A>(name: "implement" | "review" | "fix" | "merge", body: () => Promise<A>) => Promise<A>
 
   /** The ticket a worker builds: its number, branch, and the bodies its prompts quote. */
@@ -820,24 +828,26 @@ export function createEngine(options: EngineOptions): Engine {
     previous: string | undefined
   ): Promise<string | undefined> => {
     const { n, branch } = work
-    let implemented = await step("implement", () =>
-      box.agent({
+    let implemented = await step("implement", async () => {
+      const commits = (await laneGit.raw(["log", `${r.lane}..${branch}`, "--format=%h %s"])).trim() || "(none: a fresh start)"
+      const prompt = await renderPrompt(root, config, {
+        role: "implementer",
+        issue: work.issue,
+        spec: work.spec,
+        branch,
+        base: r.lane,
+        commits,
+        knowledge: await knowledgeFor("implementer", work)
+      })
+      return box.agent({
         role: "implementer",
         agent: config.agents.implementer,
-        prompt: implementPrompt({
-          issue: work.issue,
-          spec: work.spec,
-          branch,
-          base: r.lane,
-          complete: COMPLETE,
-          blocked: BLOCKED,
-          ...(previous === undefined ? {} : { previous })
-        }),
+        prompt: previous === undefined ? prompt.text : `${prompt.text.trimEnd()}${previousAttempt({ base: r.lane, previous })}`,
         signals: [COMPLETE, BLOCKED],
         onOutput: r.output({ ticket: n, role: "implementer", step: "implement" }),
         signal: w.signal
       })
-    )
+    })
     // The step boundary before the merge: instructions sent meanwhile resume the implementer's session.
     while (w.instructions.length > 0 && implemented.session !== undefined) {
       const session = implemented.session
@@ -890,7 +900,8 @@ export function createEngine(options: EngineOptions): Engine {
         branch,
         base: r.lane,
         commits,
-        findings: reviewed.findings.map(renderFinding).join("\n")
+        findings: reviewed.findings.map(renderFinding).join("\n"),
+        knowledge: await knowledgeFor("fixer", work)
       })
       await box.agent({
         role: "fixer",
@@ -1182,7 +1193,8 @@ export function createEngine(options: EngineOptions): Engine {
       base: r.lane,
       gateBase: work.base,
       commits,
-      findings: work.findings
+      findings: work.findings,
+      knowledge: await knowledgeFor("fixer", work)
     })
     await box.agent({
       role: "fixer",
@@ -1214,7 +1226,8 @@ export function createEngine(options: EngineOptions): Engine {
     const prompt = await renderPrompt(root, config, {
       role: "reviewer",
       ...work,
-      decisions: others.map(renderDecision).join("\n") || "None yet."
+      decisions: others.map(renderDecision).join("\n") || "None yet.",
+      knowledge: await knowledgeFor("reviewer", work)
     })
     const ask = (text: string, resume?: string) =>
       box.agent({

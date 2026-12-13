@@ -13,7 +13,8 @@ import {
   type Inclusion,
   type InclusionItem,
   type InclusionRole,
-  type RoleEstimate
+  type RoleEstimate,
+  resolveInclusion
 } from "@specwright/core"
 import { PROJECT_DIR, readInclusionSettings, writeInclusionSetting } from "../config.js"
 import { Invalid } from "../tracker.js"
@@ -91,8 +92,8 @@ export async function listed(source: KnowledgeSource): Promise<Listed[]> {
   return [...docs, ...agentRules]
 }
 
-/** The listed items with their inclusion, the default where none is set. */
-async function withInclusion(source: KnowledgeSource) {
+/** Every listed item with its inclusion, the default where none is set, read from the working tree now. */
+async function withInclusion(source: KnowledgeSource): Promise<(Listed & { readonly inclusion: Inclusion })[]> {
   const [items, settings] = await Promise.all([listed(source), readInclusionSettings(source.root)])
   return items.map((i) => ({
     ...i,
@@ -107,6 +108,14 @@ export interface IncludedItem extends InclusionItem {
   readonly content: string
 }
 
+/** A knowledge document or agent rule given to an agent: its title, where it is, and its text. */
+export interface KnowledgeEntry {
+  readonly title: string
+  /** Relative to the project root for a project item; `~/.specwright/<name>` for a global one. */
+  readonly path: string
+  readonly content: string
+}
+
 /**
  * Every document and agent rule with its inclusion and its content, read now from the working
  * tree (ADR 0008), for core's `resolveInclusion` to pick from; a file gone since the scan is left out.
@@ -117,6 +126,23 @@ export async function includedItems(source: KnowledgeSource): Promise<IncludedIt
       const content = await readFile(file, "utf8").catch(() => undefined)
       const where = scope === "project" ? path : `~/${relative(source.home, file)}`
       return content === undefined ? [] : [{ scope, kind, path, title, inclusion, where, content }]
+    })
+  )
+  return read.flat()
+}
+
+/**
+ * What `role` gets for `text` (a ticket's body and its spec's): core's `resolveInclusion` over the
+ * Library's items, with the settings the working tree's `project.yaml` and `local.yaml` hold now,
+ * committed or not (ADR 0008). An item whose file can no longer be read is left out.
+ */
+export async function includedFor(source: KnowledgeSource, role: InclusionRole, text: string): Promise<KnowledgeEntry[]> {
+  const included = resolveInclusion(await withInclusion(source), role, text)
+  const read = await Promise.all(
+    included.map(async ({ item }) => {
+      const content = await readFile(item.file, "utf8").catch(() => undefined)
+      const path = item.scope === "project" ? item.path : `~/${PROJECT_DIR}/${item.key}`
+      return content === undefined ? [] : [{ title: item.title, path, content }]
     })
   )
   return read.flat()

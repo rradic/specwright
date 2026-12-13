@@ -36,6 +36,8 @@ Read, in this order, only what the ticket touches:
    to: the judgement calls review holds every diff to.
 3. The nearest existing feature that does what yours does, and its tests. Follow its shape.
 
+{{KNOWLEDGE}}
+
 # RULES THAT ARE EASY TO MISS
 
 {{RULES}}
