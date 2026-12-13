@@ -96,7 +96,9 @@ export function createProjectEngines(
       stopWorker: watch((run: string, ticket: number) => engine.stopWorker(run, ticket)),
       instruct: watch((run: string, ticket: number, text: string) => engine.instruct(run, ticket, text)),
       chipChoices: watch(() => engine.chipChoices()),
-      attachments: watch((chips: readonly Chip[]) => engine.attachments(chips))
+      attachments: watch((chips: readonly Chip[]) => engine.attachments(chips)),
+      item: watch((number: number) => engine.item(number)),
+      saveItem: watch((number: number, body: string, hash: string) => engine.saveItem(number, body, hash))
     }
   }
   const engines: ProjectEngines = {
@@ -180,6 +182,8 @@ function exitedEngine(code: number): EngineProcess["engine"] {
     runs: fail,
     chipChoices: fail,
     attachments: fail,
+    item: fail,
+    saveItem: fail,
     stopRun: fail,
     stopWorker: fail,
     instruct: fail,

@@ -34,7 +34,9 @@
     "@specwright/core": "workspace:*",
     "@specwright/engine": "workspace:*",
     "@tanstack/react-query": "^5.108.7",
+    "monaco-editor": "^0.58.0",
     "node-pty": "^1.1.0",
+    "react-markdown": "^10.1.0",
     "zustand": "^5.1.0"
   }
 }

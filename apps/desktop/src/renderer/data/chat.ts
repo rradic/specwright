@@ -4,6 +4,14 @@ import { useBridge } from "../bridge/BridgeProvider"
 
 export const chatSessionsKey = (project: string) => ["chatSessions", project] as const
 export const chatSessionKey = (session: string) => ["chatSession", session] as const
+export const chatArtifactKey = (session: string, id?: string) =>
+  id === undefined ? (["chatArtifact", session] as const) : (["chatArtifact", session, id] as const)
+
+/** An artifact card's file now, against its snapshot (#61); read again whenever the agent writes a file in the session. */
+export function useArtifact(session: string, id: string) {
+  const bridge = useBridge()
+  return useQuery({ queryKey: chatArtifactKey(session, id), queryFn: () => bridge.chatArtifact({ session, id }) })
+}
 
 /** The project's sessions with their status, most recently updated first. */
 export function useChatSessions(project: string) {
@@ -24,6 +32,11 @@ export function useChatSession(session: string) {
  */
 export function applyChatUpdate(client: QueryClient, project: string, update: ChatUpdate): void {
   const id = sessionOf(update)
+  // The agent wrote a file, or a card was decided (Discard changes the disk): its file is read again.
+  if (update.kind === "artifact" || (update.kind === "event" && update.event.block.kind === "artifact-decision")) {
+    void client.invalidateQueries({ queryKey: chatArtifactKey(id) })
+    if (update.kind === "artifact") return
+  }
   const key = chatSessionKey(id)
   if (client.getQueryData(key) === undefined) {
     if (client.getQueryState(key) !== undefined) void client.invalidateQueries({ queryKey: key })

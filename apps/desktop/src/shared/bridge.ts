@@ -353,7 +353,40 @@ export type SessionBlock =
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "tool-call"; readonly id: string; readonly name: string; readonly input: string }
   | { readonly kind: "tool-result"; readonly id: string; readonly output: string; readonly isError: boolean }
+  | { readonly kind: "artifact"; readonly id: string; readonly path: string; readonly before: string | null }
+  | { readonly kind: "artifact-decision"; readonly id: string; readonly decision: ArtifactDecision }
   | { readonly kind: "turn-end"; readonly reason: "done" | "interrupted" | "error"; readonly message?: string }
+
+/** What the human made of an artifact card (the engine's `ArtifactDecision`). */
+export type ArtifactDecision = "accepted" | "discarded"
+
+/** An artifact card's file as the turn found it and as it is now, `null` when absent (the engine's `ArtifactView`). */
+export interface ArtifactView {
+  readonly id: string
+  readonly path: string
+  readonly before: string | null
+  readonly after: string | null
+  readonly decision?: ArtifactDecision
+}
+
+/** A spec or ticket as the artifact panel edits it, with the hash to save against (the engine's `ItemView`). */
+export interface ItemView {
+  readonly number: number
+  readonly title: string
+  readonly body: string
+  readonly hash: string
+}
+
+/** Saved, with the next hash; or refused because it changed meanwhile, with theirs (the engine's `SaveItemResult`). */
+export type SaveItemResult =
+  | { readonly ok: true; readonly hash: string }
+  | { readonly ok: false; readonly theirs: string; readonly hash: string }
+
+/** An artifact card in a session. */
+export interface ArtifactRequest {
+  readonly session: string
+  readonly id: string
+}
 
 /** A block as stored, in its session's order (the engine's `SessionEvent`). */
 export interface SessionEvent {
@@ -387,10 +420,11 @@ export type ChatUpdate =
   | { readonly kind: "event"; readonly event: SessionEvent }
   | { readonly kind: "status"; readonly session: string; readonly status: SessionStatus }
   | { readonly kind: "session"; readonly session: SessionRecord }
+  | { readonly kind: "artifact"; readonly session: string; readonly id: string; readonly path: string }
 
 /** The id of the session a chat update is about. */
 export const sessionOf = (update: ChatUpdate): string =>
-  update.kind === "event" ? update.event.session : update.kind === "status" ? update.session : update.session.id
+  update.kind === "event" ? update.event.session : update.kind === "session" ? update.session.id : update.session
 
 /** A run's events (in the order written) and output blocks (in `seq` order), as its log folder holds them (the engine's `RunHistory`). */
 export interface RunHistory {
@@ -533,6 +567,18 @@ export const channels = {
   /** Stops the session's turn. */
   chatInterrupt: channel<string, undefined>(),
   chatRename: channel<{ readonly session: string; readonly title: string }, SessionRecord>(),
+  /** An artifact card's file now, against the snapshot taken before the turn's first edit of it. */
+  chatArtifact: channel<ArtifactRequest, ArtifactView>(),
+  /** Keeps an artifact card's file as it is; nothing changes on disk. */
+  chatAccept: channel<ArtifactRequest, undefined>(),
+  /** Restores an artifact card's file from its snapshot, or deletes it when the turn created it. */
+  chatDiscard: channel<ArtifactRequest, undefined>(),
+  /** Writes an artifact card's file with the artifact panel's text. */
+  chatSaveFile: channel<ArtifactRequest & { readonly content: string }, undefined>(),
+  /** A spec or ticket for the artifact panel. */
+  item: channel<{ readonly project: string; readonly number: number }, ItemView>(),
+  /** Saves the artifact panel's edit of a spec or ticket, refused with theirs when it changed since `hash`. */
+  saveItem: channel<{ readonly project: string; readonly number: number; readonly body: string; readonly hash: string }, SaveItemResult>(),
   /** The dry-run: the lane's next round plan, written nowhere (the engine's `plan`). */
   buildPlan: channel<LaneRequest, RoundPlan>(),
   /** The lane's runs, newest first, read from their log folders. */
