@@ -7,6 +7,7 @@ import { setupKey } from "../data/setup"
 import { RunToasts } from "../notifications/RunToasts"
 import { Onboarding } from "../onboarding/Onboarding"
 import type { ScreenDefinition } from "../screens/registry"
+import { OpenSessionRequests } from "../sessions/OpenSessionRequests"
 import { AgentPicker } from "../shell/AgentPicker"
 import { changeTabs } from "../shell/changeTabs"
 import { GitHubAvatar } from "../shell/GitHubAvatar"
@@ -114,6 +115,7 @@ export function ProjectWindow({ project, screens }: { project: string; screens: 
           {setUp && !finishing ? <SetupBanner project={project} onFinish={() => setFinishing(true)} /> : null}
           {setUp ? <ImageBanner project={project} /> : null}
           {setUp ? <RunToasts project={project} /> : null}
+          {setUp ? <OpenSessionRequests project={project} /> : null}
         </>
       }
       content={content}

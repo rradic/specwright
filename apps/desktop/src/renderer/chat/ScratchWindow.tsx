@@ -40,6 +40,21 @@ function ScratchLayout({ children }: { children: ReactNode }) {
   const [notice, setNotice] = useState<string>()
   // Loaded with the window, so the agent picker's choice is known before the first session.
   useChatModel()
+  // A project window's Sessions screen opened a session without a project here (#81): live, or as this window loaded.
+  useEffect(() => {
+    let live = true
+    const off = bridge.on("openSession", setActive)
+    void bridge
+      .takeSessionToOpen(null)
+      .then((id) => {
+        if (live && id !== null) setActive(id)
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+      off()
+    }
+  }, [bridge])
   // A session moved into a project leaves this window's list, and with it the pane.
   const shown = active !== undefined && (data === undefined || data.some((item) => item.session.id === active)) ? active : undefined
 

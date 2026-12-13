@@ -574,6 +574,49 @@ export interface SessionListItem {
   readonly status: SessionStatus
 }
 
+/** The id of the Claude Code agent, as the engine records it on a session (`CLAUDE_CODE`). */
+export const CLAUDE_CODE_AGENT = "claude-code"
+
+/** The Sessions screen's filters (the engine's `SessionScope`, #81): All projects, This project, No project, Skills. */
+export type SessionScope = "all" | "project" | "none" | "skills"
+
+/** The facets chosen on the Sessions screen (the engine's `SessionFacetChoice`); a spec is its project's. */
+export interface SessionFacetChoice {
+  readonly project?: string | null
+  readonly spec?: { readonly project: string | null; readonly number: number }
+  readonly agent?: string
+  readonly skill?: string
+}
+
+/** What the Sessions screen asks for (the engine's `SessionHistoryQuery`): `project` is the window's, `null` without one. */
+export interface SessionHistoryQuery {
+  readonly scope: SessionScope
+  readonly project: string | null
+  readonly facets?: SessionFacetChoice
+}
+
+/** A session as the Sessions screen's card shows it (the engine's `SessionSummary`). */
+export interface SessionSummary {
+  readonly session: SessionRecord
+  /** `claude-code` for every session until another agent ships. */
+  readonly agent: string
+  /** The spec of its latest spec ref. */
+  readonly spec?: number
+  /** The last line of its last message; empty when it has none. */
+  readonly lastLine: string
+}
+
+/** The Sessions screen's list, newest first, and each facet's counts (the engine's `SessionHistory`). */
+export interface SessionHistory {
+  readonly sessions: readonly SessionSummary[]
+  readonly facets: {
+    readonly projects: readonly { readonly project: string | null; readonly count: number }[]
+    readonly specs: readonly { readonly project: string | null; readonly number: number; readonly count: number }[]
+    readonly agents: readonly { readonly agent: string; readonly count: number }[]
+    readonly skills: readonly { readonly name: string; readonly count: number }[]
+  }
+}
+
 /** A change in a session the chat pushes (the engine's `ChatUpdate`). */
 export type ChatUpdate =
   | { readonly kind: "event"; readonly event: SessionEvent }
@@ -731,6 +774,15 @@ export const channels = {
   start: channel<StartRequest, Started>(),
   /** The project's chat sessions (`null`: those without a project), most recently updated first, each with its status. */
   chatSessions: channel<string | null, readonly SessionListItem[]>(),
+  /** The Sessions screen (#81): every session a filter and facets leave, newest first, and the facets' counts. */
+  sessionHistory: channel<SessionHistoryQuery, SessionHistory>(),
+  /**
+   * Opens a session in its own window (#81): its project's, opened or focused, or the window without
+   * a project; the window opens it in a `session` tab (or its pane) as `openSession` or as it loads.
+   */
+  openSession: channel<string, undefined>(),
+  /** The session an `openSession` left for this window (its project's folder, `null` without one) as it opens, taken once. */
+  takeSessionToOpen: channel<string | null, string | null>(),
   /** A session with its stored blocks and status; fails for an unknown id. */
   chatSession: channel<string, SessionView>(),
   /** Starts a new session in the project, untitled until its first message, on `model` or else the agent picker's (#59). */
@@ -750,7 +802,15 @@ export const channels = {
   chatMove: channel<{ readonly session: string; readonly folder: string; readonly replace: readonly string[] }, SessionRecord>(),
   /** Starts a take-over's session in its worktree, its first message `text` with the take-over's `context` attached as `label` (#64). */
   chatStartTakeOver: channel<
-    { readonly project: string; readonly ticket: number; readonly label: string; readonly context: string; readonly text: string },
+    {
+      readonly project: string
+      readonly ticket: number
+      /** The ticket's spec, recorded as what the session touched (#81). */
+      readonly spec?: number
+      readonly label: string
+      readonly context: string
+      readonly text: string
+    },
     SessionRecord
   >(),
   /** Asks a take-over session's agent for a commit message, in a turn; empty when it gave none (#64). */
@@ -870,7 +930,9 @@ export const events = {
   /** A run of the window's project raised a notification while the window was focused: shown as a toast (#56). */
   runNotification: event<RunNotification>(),
   /** An OS notification of the window's project was clicked: open the lane's Build tab (#56). */
-  openBuild: event<number>()
+  openBuild: event<number>(),
+  /** Open this session of the window's project in its tab, or in the window without a project its pane (#81). */
+  openSession: event<string>()
 }
 
 export type Events = typeof events

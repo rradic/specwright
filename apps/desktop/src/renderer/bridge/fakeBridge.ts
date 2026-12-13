@@ -35,7 +35,9 @@ const defaults: FakeBridgeImpl = {
   // No run live in the project.
   liveRuns: async () => [],
   // No clicked notification waits for the window.
-  takeBuildToOpen: async () => null
+  takeBuildToOpen: async () => null,
+  // No other window's Sessions screen opened a session here.
+  takeSessionToOpen: async () => null
 }
 
 /**

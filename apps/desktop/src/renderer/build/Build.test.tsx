@@ -240,6 +240,7 @@ describe("Steering a run and how it ends (#55)", () => {
         {
           project: PROJECT,
           ticket: 51,
+          spec: 50,
           label: "Take-over of #51",
           context: "## Ticket #51",
           text: "Continue #51 where the worker stopped."

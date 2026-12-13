@@ -8,11 +8,19 @@ import { mkdirSync } from "node:fs"
 import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
-import type { AppState, SessionRecord } from "../app-state/app-state.js"
+import type { AppState, SessionHistory, SessionHistoryQuery, SessionRecord } from "../app-state/app-state.js"
 import { takeOverTree } from "../build/takeover.js"
 import { MODELS } from "../setup/plan.js"
 import type { AgentConnection, AgentEvent, AgentTool, ChatAgent, ToolUse } from "./agent.js"
-import type { ApprovalAnswer, ArtifactDecision, Chip, PermissionMode, SessionBlock, SessionEvent } from "./blocks.js"
+import {
+  type ApprovalAnswer,
+  type ArtifactDecision,
+  type Chip,
+  type PermissionMode,
+  refsOf,
+  type SessionBlock,
+  type SessionEvent
+} from "./blocks.js"
 import { type Attachment, type SlashCommand, slashCommands } from "./context.js"
 import { type Proposal, type PublishResult, type ToolAnswer, TRACKER_TOOL_NAMES, TRACKER_TOOLS } from "./tracker-tools.js"
 
@@ -78,6 +86,8 @@ export type ChatUpdate =
 export interface TakeOverRequest {
   readonly project: string
   readonly ticket: number
+  /** The ticket's spec, recorded as what the session touched (#81). */
+  readonly spec?: number
   readonly label: string
   readonly context: string
   readonly text: string
@@ -114,6 +124,8 @@ export interface Chat {
   /** A project's sessions (`null`: those without one), most recently updated first. */
   sessions(project: string | null): readonly SessionRecord[]
   events(session: string): readonly SessionEvent[]
+  /** The Sessions screen (#81): every session a filter and facets leave, newest first, and the facets' counts. */
+  history(query: SessionHistoryQuery): SessionHistory
   status(session: string): SessionStatus
   /**
    * Sends `text`, or queues it while a turn is on; it is sent when the turn ends. Each chip's
@@ -188,7 +200,16 @@ export interface ChatOptions {
   readonly agent: ChatAgent
   readonly state: Pick<
     AppState,
-    "createSession" | "session" | "sessions" | "updateSession" | "appendSessionEvent" | "sessionEvents" | "setting" | "saveSetting"
+    | "createSession"
+    | "session"
+    | "sessions"
+    | "updateSession"
+    | "appendSessionEvent"
+    | "sessionEvents"
+    | "addSessionRefs"
+    | "sessionHistory"
+    | "setting"
+    | "saveSetting"
   >
   /** Where sessions without a project get their folder; `~/.specwright/scratch` by default. */
   readonly scratch?: string
@@ -308,8 +329,12 @@ export function createChat({
     if (session === undefined) throw new Error(`No session ${id}`)
     return session
   }
-  const append = (id: string, block: SessionBlock) => {
-    publish({ kind: "event", event: state.appendSessionEvent(id, block, stamp()) })
+  /** Stores `block` and what it tells the session touched (#81); `proposal` is the one a decision decides. */
+  const append = (id: string, block: SessionBlock, proposal?: Proposal) => {
+    const event = state.appendSessionEvent(id, block, stamp())
+    const refs = refsOf(block, proposal)
+    if (refs.length > 0) state.addSessionRefs(id, refs, event.at)
+    publish({ kind: "event", event })
   }
   const update = (id: string, change: Omit<Parameters<typeof state.updateSession>[1], "updated">) => {
     const session = state.updateSession(id, { ...change, updated: stamp() })
@@ -549,10 +574,11 @@ export function createChat({
 
   return {
     create,
-    startTakeOver: ({ project, ticket, label, context, text }) => {
+    startTakeOver: ({ project, ticket, spec, label, context, text }) => {
       const { id } = create({ project })
       update(id, { takeoverTicket: ticket })
-      startTurn(id, { text, attachments: [{ chip: { kind: "ticket", number: ticket }, label, content: context }] })
+      const chip = { chip: { kind: "ticket", number: ticket }, label, content: context } as const
+      startTurn(id, { text, attachments: [spec === undefined ? chip : { ...chip, spec }] })
       return record(id)
     },
     proposeCommitMessage: (id) => {
@@ -579,6 +605,7 @@ export function createChat({
     session: (id) => state.session(id),
     sessions: (project) => state.sessions(project),
     events: (id) => state.sessionEvents(id),
+    history: (query) => state.sessionHistory(query),
     status: statusOf,
     send: (id, text, chips = []) => {
       // Sends of a session go one after the other, so a message with chips keeps its place while they are read.
@@ -670,7 +697,7 @@ export function createChat({
       publishing.add(key)
       try {
         const result = await tracker(project).publishProposal(held, hash)
-        if (result.ok) append(id, { kind: "proposal-decision", id: proposal, decision: "accepted", numbers: result.numbers })
+        if (result.ok) append(id, { kind: "proposal-decision", id: proposal, decision: "accepted", numbers: result.numbers }, held)
         return result
       } finally {
         publishing.delete(key)

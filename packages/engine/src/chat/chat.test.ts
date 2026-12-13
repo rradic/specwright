@@ -700,3 +700,106 @@ describe("a take-over session (#64)", () => {
     expect(agent.last().options).toMatchObject({ cwd: PROJECT, resume: "sdk-7" })
   })
 })
+
+describe("what a session touched (#81)", () => {
+  const refs = (session: string) => state.sessionRefs(session).map(({ at: _, ...ref }) => ref)
+  const withRefs = () => {
+    const agent = fakeChatAgent()
+    let ids = 0
+    const project: ChatTracker = {
+      trackerTool: async (name) =>
+        name === "propose_tickets"
+          ? {
+              text: "Proposed.",
+              isError: false,
+              proposal: {
+                kind: "tickets",
+                spec: 5,
+                specTitle: "Spec: Search",
+                tickets: [
+                  { title: "Index", body: "", blockedBy: [], blockedByProposed: [], warnings: [] },
+                  { title: "Query", body: "", blockedBy: [], blockedByProposed: [1], warnings: [] }
+                ]
+              }
+            }
+          : { text: "Proposed.", isError: false, proposal: { kind: "spec", title: "Spec: Export", body: "" } },
+      publishProposal: async (proposal) => ({ ok: true, numbers: proposal.kind === "tickets" ? [21, 22] : [30] })
+    }
+    const chat = createChat({
+      agent,
+      state,
+      scratch: join(dir, "scratch"),
+      now: () => at,
+      newId: () => `s-${++ids}`,
+      tracker: () => project,
+      attach: async (_, chips) =>
+        chips.map((chip) =>
+          chip.kind === "ticket"
+            ? { chip, spec: 7, label: `#${chip.number} Login`, content: "…" }
+            : { chip, label: chip.kind, content: "…" }
+        )
+    })
+    return { agent, chat }
+  }
+  const tool = (connection: FakeConnection, name: string) => {
+    const found = connection.options.inProcessTools?.find((t) => t.name === name)
+    if (found === undefined) throw new Error(`No tool ${name}`)
+    return found
+  }
+
+  it("stores a ref for each spec, ticket (with its spec) and ADR chip, and for the slash command a message starts with", async () => {
+    const { chat } = withRefs()
+    const session = chat.create({ project: "/repos/app" })
+
+    await chat.send(session.id, "/to-tickets for these, then /tdd", [
+      { kind: "spec", number: 4 },
+      { kind: "ticket", number: 12 },
+      { kind: "adr", path: "docs/adr/0008-knowledge.md" },
+      { kind: "glossary" }
+    ])
+
+    expect(refs(session.id)).toEqual([
+      { kind: "spec", number: 4 },
+      { kind: "ticket", number: 12 },
+      { kind: "spec", number: 7 },
+      { kind: "adr", path: "docs/adr/0008-knowledge.md" },
+      { kind: "skill", name: "to-tickets" }
+    ])
+  })
+
+  it("stores a proposal's spec, and the specs and tickets an accepted proposal made", async () => {
+    const { agent, chat } = withRefs()
+    const session = chat.create({ project: "/repos/app" })
+    chat.send(session.id, "Plan it")
+    await tool(agent.last(), "propose_tickets").run({})
+    await tool(agent.last(), "propose_spec").run({})
+
+    await chat.acceptProposal(session.id, "s-2")
+    await chat.acceptProposal(session.id, "s-3")
+
+    expect(refs(session.id)).toEqual([
+      { kind: "spec", number: 5 },
+      { kind: "ticket", number: 21 },
+      { kind: "ticket", number: 22 },
+      { kind: "spec", number: 5 },
+      { kind: "spec", number: 30 }
+    ])
+  })
+
+  it("stores a take-over's ticket and its spec", () => {
+    const { chat } = setUp()
+    const session = chat.startTakeOver({
+      project: "/repos/app",
+      ticket: 7,
+      spec: 3,
+      label: "Take-over of #7",
+      context: "…",
+      text: "Go on."
+    })
+
+    expect(refs(session.id)).toEqual([
+      { kind: "ticket", number: 7 },
+      { kind: "spec", number: 3 }
+    ])
+  })
+})

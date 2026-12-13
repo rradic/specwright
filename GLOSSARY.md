@@ -119,7 +119,7 @@ An assumption about an outside fact an agent could not check against a source, r
 _Avoid_: TODO, warning
 
 **Session**:
-A chat with an agent, belonging to a project (or to no project). A worker is not a session.
+A chat with an agent, belonging to a project (or to no project). A worker is not a session: its output is on the Build screen, never in the Sessions history. A session's spec is worked out from what it touched (the specs, tickets, ADRs and skills it attached, proposed, took over or called), never tagged by hand.
 _Avoid_: conversation, thread, chat (as a noun for the record)
 
 **Tab**:

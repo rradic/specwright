@@ -39,6 +39,8 @@ import {
   type SaveItemResult,
   type SessionBlock,
   type SessionEvent,
+  type SessionHistory,
+  type SessionHistoryQuery,
   type SessionRecord,
   type SessionStatus,
   type SettingsResult,
@@ -97,6 +99,7 @@ export interface ChatSessions {
   session(id: string): SessionRecord | undefined
   sessions(project: string | null): readonly SessionRecord[]
   events(session: string): readonly SessionEvent[]
+  history(query: SessionHistoryQuery): SessionHistory
   status(session: string): SessionStatus
   send(session: string, text: string, chips?: readonly Chip[]): Promise<void>
   commands(session: string): Promise<readonly SlashCommand[]>
@@ -119,6 +122,7 @@ export interface ChatSessions {
   startTakeOver(request: {
     readonly project: string
     readonly ticket: number
+    readonly spec?: number
     readonly label: string
     readonly context: string
     readonly text: string
@@ -238,6 +242,8 @@ export interface HandlerDeps {
   }
   /** The chat sessions of every window (the engine's `createChat` over `sdkChatAgent`). */
   readonly chat: ChatSessions
+  /** Opens a session in its own window (`createSessionOpener`, #81). */
+  readonly sessions: { open(session: string): Promise<void>; take(window: string | null): string | null }
 }
 
 /** One handler per bridge channel; a channel without a handler fails typecheck. */
@@ -407,6 +413,12 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       await deps.browser.open(url)
       return undefined
     },
+    sessionHistory: (query) => deps.chat.history(query),
+    openSession: async (session) => {
+      await deps.sessions.open(session)
+      return undefined
+    },
+    takeSessionToOpen: (window) => deps.sessions.take(window),
     chatSessions: (project) => deps.chat.sessions(project).map((session) => ({ session, status: deps.chat.status(session.id) })),
     chatSession: (id) => {
       const session = deps.chat.session(id)
