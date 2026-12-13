@@ -29,10 +29,4 @@ export function orderScreens(screens: readonly ScreenDefinition[]): ScreenDefini
 }
 
 /** Every screen the app ships; later tickets register theirs here. */
-export const registeredScreens: readonly ScreenDefinition[] = [
-  overviewScreen,
-  chatScreen,
-  buildScreen,
-  libraryScreen,
-  sessionsScreen,
-]
+export const registeredScreens: readonly ScreenDefinition[] = [overviewScreen, chatScreen, buildScreen, libraryScreen, sessionsScreen]
