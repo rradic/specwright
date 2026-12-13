@@ -83,6 +83,8 @@ function unavailableEngine(error: unknown): Engine {
     attachments: fail,
     item: fail,
     saveItem: fail,
+    trackerTool: fail,
+    publishProposal: fail,
     refresh: fail,
     pause: fail,
     resume: fail,

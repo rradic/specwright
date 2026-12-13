@@ -55,6 +55,16 @@ export interface SpecSummary {
   readonly tickets: number
 }
 
+/** A spec or ticket to create (#62): a spec has no `parent`. */
+export interface NewItem {
+  readonly title: string
+  readonly body: string
+  readonly labels: readonly string[]
+  /** The spec a ticket belongs to; absent for a spec. */
+  readonly parent?: number
+  readonly blockedBy?: readonly number[]
+}
+
 /** Where an engine write lands: committed in this worktree (the lane's), not in the user's tree. */
 export interface WriteTarget {
   readonly worktree: string
@@ -94,6 +104,17 @@ export interface Tracker {
   close(number: number, target?: WriteTarget): Promise<void>
   /** `Conflict` when the item changed since the read that gave `hash`. */
   editBody(number: number, body: string, hash: string): Promise<void>
+  /**
+   * Creates a spec or ticket with its parent and blockers, in the user's tree (local, uncommitted)
+   * or as an issue (GitHub); returns its number. One that fails part-way takes back what it made.
+   * `NotFound` when `parent` is no spec.
+   */
+  create(item: NewItem): Promise<number>
+  /**
+   * Takes back an item `create` made (#62): GitHub closes the issue as not planned, the local
+   * source deletes its file. `NotFound` when nothing has this number.
+   */
+  withdraw(number: number): Promise<void>
 
   /** Who `claim` assigns: the token's user on GitHub; `undefined` on the local source, where nothing is owned. */
   me(): Promise<string | undefined>

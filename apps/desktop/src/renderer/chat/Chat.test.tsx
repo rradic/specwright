@@ -485,3 +485,163 @@ describe("approval cards and the permission mode (#58)", () => {
     expect(picker.value).toBe("plan")
   })
 })
+
+describe("proposal cards (#62)", () => {
+  const overview = (source: "local" | "github") => async () => ({ source, base: "main", specs: [] })
+  const specProposal = event(2, {
+    kind: "proposal",
+    id: "p1",
+    proposal: { kind: "spec", title: "Spec: Search", body: "## Problem\n\nNo search yet.\n" }
+  })
+  const ticketsProposal = event(2, {
+    kind: "proposal",
+    id: "p2",
+    proposal: {
+      kind: "tickets",
+      spec: 4,
+      specTitle: "Spec: Search",
+      tickets: [
+        { title: "Index the specs", body: "It.\n", blockedBy: [2], blockedByProposed: [], warnings: [] },
+        {
+          title: "Search box",
+          body: "It.\n",
+          blockedBy: [],
+          blockedByProposed: [1],
+          warnings: ["No Touches: this ticket runs alone, with nothing beside it in its round."]
+        }
+      ]
+    }
+  })
+  const view = (...events: SessionEvent[]): SessionView => ({
+    session,
+    status: { working: false, queued: [] },
+    events: [event(1, { kind: "user", text: "/to-tickets" }), ...events]
+  })
+
+  it("shows the tickets, their blockers as a graph and the Touches warnings, and Publish publishes them", async () => {
+    const asked: unknown[] = []
+    renderChat(view(ticketsProposal), {
+      overview: overview("github"),
+      chatAcceptProposal: async (payload) => {
+        asked.push(payload)
+        return { ok: true, numbers: [7, 8] }
+      }
+    })
+
+    const card = await screen.findByRole("article", { name: "Proposed tickets for #4 Spec: Search, Undecided" })
+    const list = within(card).getByRole("list", { name: "Proposed tickets" })
+    expect(within(list).getByText("1. Index the specs")).toBeTruthy()
+    expect(within(list).getByText("Blocked by #2")).toBeTruthy()
+    expect(within(list).getByText("2. Search box")).toBeTruthy()
+    expect(within(list).getByText("Blocked by ticket 1")).toBeTruthy()
+    expect(within(list).getByText("No Touches: this ticket runs alone, with nothing beside it in its round.")).toBeTruthy()
+    expect(within(card).getByRole("img", { name: "Blockers: 1 after #2; 2 after 1" })).toBeTruthy()
+
+    fireEvent.click(within(card).getByRole("button", { name: "Publish" }))
+
+    await waitFor(() => expect(asked).toEqual([{ session: "s-1", id: "p2" }]))
+    expect(await within(card).findByText("Published #7, #8")).toBeTruthy()
+    expect(within(card).queryByRole("button", { name: "Publish" })).toBeNull()
+  })
+
+  it("a publish that failed says why, and the card stays to publish again", async () => {
+    renderChat(view(ticketsProposal), {
+      overview: overview("github"),
+      chatAcceptProposal: async () => ({
+        ok: false,
+        failure: { kind: "create", title: "Search box", error: "GitHub is down.", takenBack: [7], left: [] }
+      })
+    })
+
+    const card = await screen.findByRole("article", { name: /^Proposed tickets/ })
+    fireEvent.click(within(card).getByRole("button", { name: "Publish" }))
+
+    expect((await within(card).findByRole("alert")).textContent).toBe(
+      'Not published: Creating "Search box" failed: GitHub is down. Took back #7.'
+    )
+    expect(within(card).getByRole("button", { name: "Publish" })).toBeTruthy()
+  })
+
+  it("a proposed spec is accepted and saved to GitHub, or to disk on the local source", async () => {
+    const asked: unknown[] = []
+    renderChat(view(specProposal), {
+      overview: overview("github"),
+      chatAcceptProposal: async (payload) => {
+        asked.push(payload)
+        return { ok: true, numbers: [9] }
+      }
+    })
+
+    const card = await screen.findByRole("article", { name: "Proposed spec Spec: Search, Undecided" })
+    expect(within(card).getByText("No search yet.")).toBeTruthy()
+    fireEvent.click(await within(card).findByRole("button", { name: "Accept and save to GitHub" }))
+
+    await waitFor(() => expect(asked).toEqual([{ session: "s-1", id: "p1" }]))
+    expect(await within(card).findByText("Saved as #9")).toBeTruthy()
+  })
+
+  it("names the disk on the local source, and Discard drops the proposal", async () => {
+    const asked: unknown[] = []
+    renderChat(view(specProposal), {
+      overview: overview("local"),
+      chatDiscardProposal: async (payload) => {
+        asked.push(payload)
+        return undefined
+      }
+    })
+
+    const card = await screen.findByRole("article", { name: "Proposed spec Spec: Search, Undecided" })
+    expect(await within(card).findByRole("button", { name: "Accept and save to disk" })).toBeTruthy()
+    fireEvent.click(within(card).getByRole("button", { name: "Discard" }))
+
+    await waitFor(() => expect(asked).toEqual([{ session: "s-1", id: "p1" }]))
+    expect(await screen.findByRole("article", { name: "Proposed spec Spec: Search, Discarded" })).toBeTruthy()
+    expect(within(card).queryByRole("button", { name: "Accept and save to disk" })).toBeNull()
+  })
+
+  it("a stored decision shows on the card, without its buttons", async () => {
+    renderChat(view(specProposal, event(3, { kind: "proposal-decision", id: "p1", decision: "accepted", numbers: [9] })), {
+      overview: overview("github")
+    })
+
+    const card = await screen.findByRole("article", { name: "Proposed spec Spec: Search, Saved" })
+    expect(within(card).getByText("Saved as #9")).toBeTruthy()
+    expect(within(card).queryByRole("button", { name: "Discard" })).toBeNull()
+  })
+
+  it("an edit refused because the item changed shows theirs, and Overwrite saves against their hash", async () => {
+    const asked: unknown[] = []
+    renderChat(
+      view(
+        event(2, {
+          kind: "proposal",
+          id: "p3",
+          proposal: { kind: "edit", number: 3, title: "Draw the DAG", before: "Draw it.\n", body: "Draw it twice.\n", hash: "h1" }
+        })
+      ),
+      {
+        overview: overview("github"),
+        chatAcceptProposal: async (payload) => {
+          asked.push(payload)
+          return asked.length === 1 ? { ok: false, conflict: { theirs: "Theirs.\n", hash: "h2" } } : { ok: true, numbers: [3] }
+        }
+      }
+    )
+
+    const card = await screen.findByRole("article", { name: "Proposed edit of #3 Draw the DAG, Undecided" })
+    expect(within(card).getByText("Draw it twice.")).toBeTruthy()
+    fireEvent.click(await within(card).findByRole("button", { name: "Accept and save to GitHub" }))
+    const conflict = await within(card).findByRole("region", { name: "#3 changed since the agent read it" })
+    expect(within(conflict).getByText("Theirs.")).toBeTruthy()
+
+    fireEvent.click(within(conflict).getByRole("button", { name: "Overwrite" }))
+
+    await waitFor(() =>
+      expect(asked).toEqual([
+        { session: "s-1", id: "p3" },
+        { session: "s-1", id: "p3", hash: "h2" }
+      ])
+    )
+    expect(await within(card).findByText("Saved as #3")).toBeTruthy()
+  })
+})

@@ -32,6 +32,7 @@ export {
 } from "./output.js"
 export { type LaneCommit, LOOP_PART, type LoopPartInput, loopPart, type Unverified, unverifiedNotes, withLoopPart } from "./pr-body.js"
 export { comparePriority, type Priority, prioritize } from "./priority.js"
+export { blockersFirst, type ProposedBlockers, proposalProblems } from "./proposal.js"
 export {
   closeDecision,
   Decision,

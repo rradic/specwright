@@ -1,7 +1,7 @@
 import type { CanUseTool, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
 import { describe, expect, it } from "vitest"
 import type { AgentEvent } from "./agent.js"
-import { type QueryFn, sdkChatAgent } from "./sdk-agent.js"
+import { type QueryFn, sdkChatAgent, sdkTool } from "./sdk-agent.js"
 
 // Messages shaped as the SDK's `sdk.d.ts` types them, with only the fields the chat reads.
 const sdk = (message: Record<string, unknown>) => ({ uuid: "u", session_id: "sdk-1", ...message }) as unknown as SDKMessage
@@ -170,5 +170,31 @@ describe("sdkChatAgent's approvals and mode (#58)", () => {
     await connection.setMode("plan")
     expect(modes).toEqual(["plan"])
     connection.close()
+  })
+})
+
+describe("sdkChatAgent's in-process tools (#62)", () => {
+  it("serves the chat's tools on the specwright MCP server, allowed without asking", async () => {
+    const { run, calls } = fakeQuery(() => [])
+    const tools = [
+      { name: "list_specs", description: "List specs.", input: {}, run: async () => ({ text: "#1 Spec: Login", isError: false }) }
+    ]
+    sdkChatAgent(run).open({ cwd: "/repos/app", permissionMode: "default", settingSources: ["project"], inProcessTools: tools }, () => {})
+    const options = calls[0]?.options as { mcpServers: Record<string, { type: string; name: string }>; allowedTools: string[] }
+    expect(options.allowedTools).toEqual(["mcp__specwright__list_specs"])
+    expect(options.mcpServers.specwright).toMatchObject({ type: "sdk", name: "specwright" })
+  })
+
+  it("answers a tool call with the chat tool's text as an MCP result", async () => {
+    const definition = sdkTool({
+      name: "propose_tickets",
+      description: "Propose.",
+      input: {},
+      run: async () => ({ text: "Tickets 1 → 2 → 1 are in a blocker cycle", isError: true })
+    })
+    expect(await definition.handler({}, undefined)).toEqual({
+      content: [{ type: "text", text: "Tickets 1 → 2 → 1 are in a blocker cycle" }],
+      isError: true
+    })
   })
 })

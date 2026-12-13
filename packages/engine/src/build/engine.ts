@@ -55,6 +55,7 @@ import {
 import type { Chip } from "../chat/blocks.js"
 import { type Attachment, type ChipChoices, chipChoices, readAttachments } from "../chat/context.js"
 import { type ItemView, readItem, type SaveItemResult, saveItem } from "../chat/items.js"
+import { type Proposal, type PublishResult, publishProposal, runTrackerTool, type ToolAnswer } from "../chat/tracker-tools.js"
 import { NO_GATES, type ProjectConfig } from "../config.js"
 import { githubPulls, type PullRequests } from "../github/pulls.js"
 import { findLane, lanesOf } from "../local/lane.js"
@@ -173,6 +174,10 @@ export interface Engine {
   item(number: number): Promise<ItemView>
   /** Saves the panel's edit of a spec or ticket through the tracker, refused as a value when it changed since `hash` (#61). */
   saveItem(number: number, body: string, hash: string): Promise<SaveItemResult>
+  /** Runs one of the chat agent's tracker tools over the tracker (ADR 0007, #62); a proposal in the answer is not published. */
+  trackerTool(name: string, input: unknown): Promise<ToolAnswer>
+  /** Publishes a proposal the human accepted through the tracker; an edit against `hash` when given (Overwrite). */
+  publishProposal(proposal: Proposal, hash?: string): Promise<PublishResult>
   /**
    * Watches the tracker while anyone is subscribed: each change it reports (a file edited, an issue
    * updated on GitHub) reaches subscribers as the overview read again, in the order they were read.
@@ -1228,6 +1233,8 @@ export function createEngine(options: EngineOptions): Engine {
     attachments: (chips) => readAttachments(chips, { tracker, root }),
     item: (number) => readItem(tracker, number),
     saveItem: (number, body, hash) => saveItem(tracker, number, body, hash),
+    trackerTool: (name, input) => runTrackerTool(tracker, name, input),
+    publishProposal: (proposal, hash) => publishProposal(tracker, proposal, hash),
     subscribeOverview(onUpdate) {
       overviewListeners.add(onUpdate)
       if (!watching) {

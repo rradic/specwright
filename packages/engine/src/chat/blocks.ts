@@ -1,3 +1,5 @@
+import type { Proposal } from "./tracker-tools.js"
+
 /**
  * What a session shows, block by block (spec #50, ticket #57): our copy of every message and tool
  * step, stored in `app.db`'s `session_events` and drawn by the Chat screen from there.
@@ -52,6 +54,18 @@ export type SessionBlock =
   | { readonly kind: "artifact"; readonly id: string; readonly path: string; readonly before: string | null }
   /** The human kept the artifact's file as it is, or discarded it back to `before`. */
   | { readonly kind: "artifact-decision"; readonly id: string; readonly decision: ArtifactDecision }
+  /**
+   * A spec, tickets or an edit the agent proposed through a tracker tool (ADR 0007, #62): held
+   * until the human accepts it (written through the Tracker) or discards it.
+   */
+  | { readonly kind: "proposal"; readonly id: string; readonly proposal: Proposal }
+  /** The human published the proposal, as the item numbers it made or edited, or discarded it. */
+  | {
+      readonly kind: "proposal-decision"
+      readonly id: string
+      readonly decision: ArtifactDecision
+      readonly numbers?: readonly number[]
+    }
   /** The agent asks to run a tool (#58): `id` is its tool use id, `input` the full call as JSON text. */
   | { readonly kind: "approval-request"; readonly id: string; readonly name: string; readonly input: string }
   /** The answer to the request with the same `id`; `cancelled` when the turn ended unanswered, which denies it. */
@@ -83,8 +97,11 @@ export function searchableText(block: SessionBlock): string {
       return block.name
     case "artifact":
       return block.path
+    case "proposal":
+      return block.proposal.kind === "tickets" ? block.proposal.tickets.map((t) => t.title).join("\n") : block.proposal.title
     case "tool-result":
     case "artifact-decision":
+    case "proposal-decision":
     case "approval":
       return ""
     case "turn-end":

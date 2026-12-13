@@ -10,9 +10,10 @@ import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import type { AppState, SessionRecord } from "../app-state/app-state.js"
 import { MODELS } from "../setup/plan.js"
-import type { AgentConnection, AgentEvent, ChatAgent, ToolUse } from "./agent.js"
+import type { AgentConnection, AgentEvent, AgentTool, ChatAgent, ToolUse } from "./agent.js"
 import type { ApprovalAnswer, ArtifactDecision, Chip, PermissionMode, SessionBlock, SessionEvent } from "./blocks.js"
 import { type Attachment, type SlashCommand, slashCommands } from "./context.js"
+import { type Proposal, type PublishResult, type ToolAnswer, TRACKER_TOOL_NAMES, TRACKER_TOOLS } from "./tracker-tools.js"
 
 /** Where sessions without a project run, one folder each. */
 export const SCRATCH = join(homedir(), ".specwright", "scratch")
@@ -115,9 +116,24 @@ export interface Chat {
   discard(session: string, id: string): Promise<void>
   /** Writes the card's file with the artifact panel's text. */
   saveFile(session: string, id: string, content: string): Promise<void>
+  /**
+   * Publishes the agent's proposal `id` through its project's Tracker (#62): a spec or tickets are
+   * created, an edit saved against the hash it was read with (or `hash`, to overwrite after a
+   * conflict). Published, the card is decided; refused or failed (rolled back), it stays undecided
+   * and the result says why. Fails once the card is decided or while it is being published.
+   */
+  acceptProposal(session: string, id: string, hash?: string): Promise<PublishResult>
+  /** Drops the proposal: nothing is written. Fails once the card is decided. */
+  discardProposal(session: string, id: string): Promise<void>
   subscribe(listener: (update: ChatUpdate) => void): () => void
   /** Closes every connection. */
   close(): void
+}
+
+/** What the chat asks of a project's tracker, in its engine (#62). */
+export interface ChatTracker {
+  trackerTool(name: string, input: unknown): Promise<ToolAnswer>
+  publishProposal(proposal: Proposal, hash?: string): Promise<PublishResult>
 }
 
 export interface ChatOptions {
@@ -132,6 +148,8 @@ export interface ChatOptions {
   readonly home?: string
   /** Reads chips' current content in the project (the project engine's `attachments`). */
   readonly attach?: (project: string, chips: readonly Chip[]) => Promise<Attachment[]>
+  /** The project's tracker tools (the project engine's); without it, sessions get no tracker tools. */
+  readonly tracker?: (project: string) => ChatTracker
   readonly now?: () => Date
   readonly newId?: () => string
 }
@@ -187,6 +205,7 @@ export function createChat({
   attach = async () => {
     throw new Error("Chips can't be read here.")
   },
+  tracker,
   now = () => new Date(),
   newId = () => crypto.randomUUID()
 }: ChatOptions): Chat {
@@ -259,6 +278,27 @@ export function createChat({
     })
   }
 
+  /** The tracker tools of a project session (ADR 0007); a proposal becomes a card, publishing nothing. */
+  const trackerTools = (session: SessionRecord): AgentTool[] => {
+    const { project } = session
+    if (project === null || tracker === undefined) return []
+    return TRACKER_TOOL_NAMES.map((name) => ({
+      name,
+      description: TRACKER_TOOLS[name].description,
+      input: TRACKER_TOOLS[name].input,
+      run: async (input) => {
+        let answer: ToolAnswer
+        try {
+          answer = await tracker(project).trackerTool(name, input)
+        } catch (e) {
+          return { text: `${name} failed: ${e instanceof Error ? e.message : String(e)}`, isError: true }
+        }
+        if (answer.proposal) append(session.id, { kind: "proposal", id: newId(), proposal: answer.proposal })
+        return { text: answer.text, isError: answer.isError }
+      }
+    }))
+  }
+
   const connect = (session: SessionRecord, l: Live): AgentConnection => {
     if (l.connection) return l.connection
     let cwd = session.project
@@ -266,6 +306,7 @@ export function createChat({
       cwd = join(scratch, session.id)
       mkdirSync(cwd, { recursive: true })
     }
+    const tools = trackerTools(session)
     const connection = agent.open(
       {
         cwd,
@@ -274,6 +315,7 @@ export function createChat({
         ...(session.model === undefined ? {} : { model: session.model }),
         ...(session.sdkSessionId === undefined ? {} : { resume: session.sdkSessionId }),
         approve: (call, signal) => ask(session.id, l, call, signal),
+        ...(tools.length === 0 ? {} : { inProcessTools: tools }),
         tools: {
           before: async (call) => {
             const path = fileOf(call, cwd)
@@ -376,6 +418,19 @@ export function createChat({
     const chosen = state.setting(DEFAULT_MODEL_SETTING)
     return chosen !== undefined && CHAT_MODELS.includes(chosen) ? chosen : (CHAT_MODELS[0] as string)
   }
+  const proposalCard = (id: string, proposal: string) => {
+    let block: (SessionBlock & { kind: "proposal" }) | undefined
+    let decision: ArtifactDecision | undefined
+    for (const { block: b } of state.sessionEvents(id)) {
+      if (b.kind === "proposal" && b.id === proposal) block = b
+      else if (b.kind === "proposal-decision" && b.id === proposal) decision = b.decision
+    }
+    if (block === undefined) throw new Error(`No proposal ${proposal} in session ${id}`)
+    if (decision !== undefined) throw new Error(`The proposal was already ${decision}.`)
+    if (publishing.has(`${id}/${proposal}`)) throw new Error("The proposal is being published.")
+    return block.proposal
+  }
+  const publishing = new Set<string>()
 
   return {
     create: ({ project, model = defaultModel(), permissionMode = "default" }) => {
@@ -469,6 +524,24 @@ export function createChat({
     },
     saveFile: async (id, artifact, content) => {
       await writeFile(card(id, artifact).block.path, content)
+    },
+    acceptProposal: async (id, proposal, hash) => {
+      const held = proposalCard(id, proposal)
+      const { project } = record(id)
+      if (project === null || tracker === undefined) throw new Error("This session has no project to publish to.")
+      const key = `${id}/${proposal}`
+      publishing.add(key)
+      try {
+        const result = await tracker(project).publishProposal(held, hash)
+        if (result.ok) append(id, { kind: "proposal-decision", id: proposal, decision: "accepted", numbers: result.numbers })
+        return result
+      } finally {
+        publishing.delete(key)
+      }
+    },
+    discardProposal: async (id, proposal) => {
+      proposalCard(id, proposal)
+      append(id, { kind: "proposal-decision", id: proposal, decision: "discarded" })
     },
     subscribe: (listener) => {
       listeners.add(listener)

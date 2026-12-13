@@ -2,10 +2,20 @@
  * The `ChatAgent` port (spec #50): what the chat needs of an agent, one connection per session.
  * `sdkChatAgent` implements it over the Claude Agent SDK's `query`; tests use `fakeChatAgent`.
  */
+import type { ZodRawShape } from "zod"
 import type { PermissionMode, SessionBlock, TurnEnd } from "./blocks.js"
 
 /** The blocks only the chat writes: the agent's events never carry them. */
-type ChatBlock = "user" | "attachment" | "turn-end" | "artifact" | "artifact-decision" | "approval-request" | "approval"
+type ChatBlock =
+  | "user"
+  | "attachment"
+  | "turn-end"
+  | "artifact"
+  | "artifact-decision"
+  | "proposal"
+  | "proposal-decision"
+  | "approval-request"
+  | "approval"
 
 /** Where the agent reads its skills, commands and rules: the project's `.claude` and the user's `~/.claude`. */
 export type SettingSource = "project" | "user"
@@ -25,6 +35,20 @@ export interface AgentOptions {
    * `canUseTool`); the tool waits for the answer. `signal` aborts when the agent no longer waits.
    */
   readonly approve?: (call: ToolUse, signal: AbortSignal) => Promise<"allow" | "deny">
+  /**
+   * Tools the chat gives the agent in-process (#62, the project's tracker tools): they run without
+   * an approval card, as they publish nothing.
+   */
+  readonly inProcessTools?: readonly AgentTool[]
+}
+
+/** A tool the agent may call that runs in this process. */
+export interface AgentTool {
+  readonly name: string
+  readonly description: string
+  /** Its input, as the zod shape the SDK turns into the tool's JSON Schema. */
+  readonly input: ZodRawShape
+  run(input: unknown): Promise<{ readonly text: string; readonly isError: boolean }>
 }
 
 /** A tool the agent is about to run, or ran: `id` is its tool use id, `input` as the agent gave it. */

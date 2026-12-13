@@ -127,7 +127,7 @@ One open context in a project's window: a spec, a spec's run ("Build #N", the la
 _Avoid_: document, editor (for the open context)
 
 **Artifact**:
-A file, spec or ticket an agent wrote or proposed in a session, shown as a card the human accepts or discards. A file is already on disk and discarding restores it; a spec or ticket is only a proposal until accepted, then written to the source.
+A file, spec or ticket an agent wrote or proposed in a session, shown as a card the human accepts or discards. A file is already on disk and discarding restores it; a spec or ticket is only a proposal until accepted, then written to the source. Proposed tickets are published together, each with its parent and blockers, or not at all: a failed step takes back (GitHub: closes as not planned) those already made.
 _Avoid_: attachment, output, document
 
 **Chip**:

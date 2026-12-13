@@ -8,6 +8,7 @@ import {
   type OverviewUpdate,
   type ProjectOverview,
   type ProjectTabs,
+  type PublishResult,
   type RoundPlan,
   type RunHistory,
   type RunSummary,
@@ -83,7 +84,9 @@ function fakeEngine(calls: string[] = []) {
     stopWorker: async () => {},
     instruct: async () => {},
     item: async (number: number) => ({ number, title: "Login", body: "Body\n", hash: "h1" }),
-    saveItem: async (): Promise<SaveItemResult> => ({ ok: true, hash: "h2" })
+    saveItem: async (): Promise<SaveItemResult> => ({ ok: true, hash: "h2" }),
+    trackerTool: async () => ({ text: "", isError: false }),
+    publishProposal: async (): Promise<PublishResult> => ({ ok: true, numbers: [] })
   }
 }
 
@@ -210,6 +213,13 @@ function stubChat(): ChatSessions & { sent: string[] } {
     accept: async () => {},
     discard: async () => {},
     saveFile: async () => {},
+    acceptProposal: async (session, id, hash) => {
+      sent.push(`accept ${session} ${id} ${hash ?? ""}`.trim())
+      return { ok: true, numbers: [7, 8] }
+    },
+    discardProposal: async (session, id) => {
+      sent.push(`discard ${session} ${id}`)
+    },
     subscribe: (l) => {
       listeners.add(l)
       return () => listeners.delete(l)
@@ -289,6 +299,8 @@ describe("the typed bridge", () => {
       "specwright:chatAccept",
       "specwright:chatDiscard",
       "specwright:chatSaveFile",
+      "specwright:chatAcceptProposal",
+      "specwright:chatDiscardProposal",
       "specwright:item",
       "specwright:saveItem",
       "specwright:buildPlan",
@@ -487,6 +499,14 @@ describe("the typed bridge", () => {
     expect(await bridge.chatSetDefaultModel("claude-haiku-5-5")).toBe("claude-haiku-5-5")
     expect(await bridge.chatModel()).toBe("claude-haiku-5-5")
     expect(await bridge.chatSetModel({ session: session.id, model: "claude-sonnet-5-5" })).toMatchObject({ model: "claude-sonnet-5-5" })
+  })
+
+  it("publishes or discards a proposal card through the chat, giving back what publishing made (#62)", async () => {
+    const chat = stubChat()
+    const { bridge } = wire(createHandlers(deps({ chat })))
+    expect(await bridge.chatAcceptProposal({ session: "s-1", id: "p1", hash: "h2" })).toEqual({ ok: true, numbers: [7, 8] })
+    await bridge.chatDiscardProposal({ session: "s-1", id: "p2" })
+    expect(chat.sent).toEqual(["accept s-1 p1 h2", "discard s-1 p2"])
   })
 
   it("reads and saves a project's tabs in app state, under that project (#47)", async () => {
