@@ -9,7 +9,6 @@ export interface EngineProcess {
     subscribeOverview(onUpdate: (update: OverviewUpdate) => void): () => void
     subscribe(onEvent: (event: RunEvent) => void): () => void
     subscribeOutput(onOutput: (block: OutputBlock) => void): () => void
-    stopRun(run: string): Promise<void>
   }
   /** Closes the connection and ends the process. */
   stop(): void
@@ -93,6 +92,9 @@ export function createProjectEngines(
       plan: watch((spec: number) => engine.plan(spec)),
       history: watch((spec: number, run: string) => engine.history(spec, run)),
       runs: watch((spec: number) => engine.runs(spec)),
+      stopRun: watch((run: string) => engine.stopRun(run)),
+      stopWorker: watch((run: string, ticket: number) => engine.stopWorker(run, ticket)),
+      instruct: watch((run: string, ticket: number, text: string) => engine.instruct(run, ticket, text)),
       chipChoices: watch(() => engine.chipChoices()),
       attachments: watch((chips: readonly Chip[]) => engine.attachments(chips))
     }
@@ -179,6 +181,8 @@ function exitedEngine(code: number): EngineProcess["engine"] {
     chipChoices: fail,
     attachments: fail,
     stopRun: fail,
+    stopWorker: fail,
+    instruct: fail,
     subscribeOverview: () => () => {},
     subscribe: () => () => {},
     subscribeOutput: () => () => {}

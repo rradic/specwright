@@ -58,7 +58,7 @@ import { NO_GATES, type ProjectConfig } from "../config.js"
 import { githubPulls, type PullRequests } from "../github/pulls.js"
 import { findLane, lanesOf } from "../local/lane.js"
 import { renderPrompt } from "../prompts/render.js"
-import { Invalid, NotFound, type SpecSummary, type Tracker } from "../tracker.js"
+import { Invalid, NotFound, RateLimited, type SpecSummary, type Tracker } from "../tracker.js"
 import { readDecisions, updateDecisions } from "./decisions.js"
 import { addWorktree, commitWip, conflictBranch, Git, gitIdentity, isAncestor, laneName, removeWorktree, unmergedFiles } from "./git.js"
 import { buildEffectiveImage, effectiveImage, type ImageBuilt, type Images } from "./image.js"
@@ -384,6 +384,8 @@ export function createEngine(options: EngineOptions): Engine {
     readonly logDir: string
     /** The lane's draft PR on GitHub, with `pr: github`. */
     readonly pulls: PullRequests | undefined
+    /** The lane's PR on GitHub once this run found or opened it; `run.finish` links it (#55). */
+    pr?: string
     readonly lane: string
     readonly run: string
     readonly emit: (event: RunEvent) => void
@@ -500,7 +502,7 @@ export function createEngine(options: EngineOptions): Engine {
     const git = new Git(root)
     const laneTree = join(root, ".specwright", "worktrees", lane)
     let laneBox: SandboxSession | undefined
-    let finish: { reason: FinishReason; message?: string } = { reason: "error", message: "The run ended unexpectedly." }
+    let finish: { reason: FinishReason; message?: string; until?: string } = { reason: "error", message: "The run ended unexpectedly." }
     try {
       emit({ kind: "run.start", ...common(), spec })
       if (r.took) {
@@ -569,13 +571,17 @@ export function createEngine(options: EngineOptions): Engine {
       }
       await publish(r, laneTree, published)
     } catch (e) {
-      finish = r.stop.signal.aborted ? { reason: "stopped" } : { reason: "error", message: why(e) || "error" }
+      finish = r.stop.signal.aborted
+        ? { reason: "stopped" }
+        : e instanceof RateLimited
+          ? { reason: "rate-limited", message: e.message, until: e.until }
+          : { reason: "error", message: why(e) || "error" }
     } finally {
       live.delete(run)
       await laneBox?.close().catch(() => undefined)
       await removeWorktree(laneTree).catch(() => undefined)
       try {
-        emit({ kind: "run.finish", ...common(), ...finish })
+        emit({ kind: "run.finish", ...common(), ...finish, ...(r.pr === undefined ? {} : { pr: r.pr }) })
       } finally {
         await releaseLock(root, spec, run).catch(() => undefined)
       }
@@ -903,7 +909,8 @@ export function createEngine(options: EngineOptions): Engine {
       return
     }
     if (open) await r.pulls.update(open.number, withLoopPart(open.body, part))
-    else await r.pulls.create({ title: specItem.ticket.title, head: r.lane, base: config.base, body: part })
+    const number = open ? open.number : await r.pulls.create({ title: specItem.ticket.title, head: r.lane, base: config.base, body: part })
+    if (config.github) r.pr = `https://github.com/${config.github.repo}/pull/${number}`
   }
 
   /** Runs a merge or rebase in `dir`: `true`, or the conflicted files once `abort` put things back. Any other failure throws, after the abort. */
@@ -1134,7 +1141,10 @@ export function createEngine(options: EngineOptions): Engine {
   }
 
   return {
-    plan: async (spec) => (await planFor(spec, new Set())).plan,
+    plan: async (spec) => {
+      const { plan, waiting } = await planFor(spec, new Set())
+      return { ...plan, waiting }
+    },
     start,
     async retry(ticket) {
       for (const run of live.values()) run.failed.delete(ticket)

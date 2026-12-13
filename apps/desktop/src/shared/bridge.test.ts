@@ -76,7 +76,10 @@ function fakeEngine(calls: string[] = []) {
     history: async (): Promise<RunHistory> => ({ events: [], blocks: [] }),
     runs: async (): Promise<readonly RunSummary[]> => [],
     chipChoices: async () => ({ specs: [], adrs: [] }),
-    attachments: async () => []
+    attachments: async () => [],
+    stopRun: async () => {},
+    stopWorker: async () => {},
+    instruct: async () => {}
   }
 }
 
@@ -132,6 +135,7 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
   },
   agents: async () => ({ claude: true }),
   liveRuns: () => [],
+  browser: { open: async () => {} },
   chat: stubChat(),
   ...overrides
 })
@@ -249,7 +253,11 @@ describe("the typed bridge", () => {
       "specwright:buildPlan",
       "specwright:runs",
       "specwright:runHistory",
-      "specwright:liveRuns"
+      "specwright:liveRuns",
+      "specwright:stopRun",
+      "specwright:stopWorker",
+      "specwright:instruct",
+      "specwright:openPullRequest"
     ])
   })
 
@@ -294,6 +302,48 @@ describe("the typed bridge", () => {
       ["history", "/repos/app", 7, "r1"],
       ["runs", "/repos/app", 7]
     ])
+  })
+
+  it("stops a run or a worker and sends an instruction through that project's engine (#55)", async () => {
+    const asked: unknown[] = []
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          engines: {
+            reload: () => {},
+            get: (project) => ({
+              ...fakeEngine(),
+              stopRun: async (run) => {
+                asked.push(["stopRun", project, run])
+              },
+              stopWorker: async (run, ticket) => {
+                asked.push(["stopWorker", project, run, ticket])
+              },
+              instruct: async (run, ticket, text) => {
+                asked.push(["instruct", project, run, ticket, text])
+              }
+            })
+          }
+        })
+      )
+    )
+    await bridge.stopRun({ project: "/repos/app", run: "r1" })
+    await bridge.stopWorker({ project: "/repos/app", run: "r1", ticket: 8 })
+    await bridge.instruct({ project: "/repos/app", run: "r1", ticket: 8, text: "Use the fake clock" })
+    expect(asked).toEqual([
+      ["stopRun", "/repos/app", "r1"],
+      ["stopWorker", "/repos/app", "r1", 8],
+      ["instruct", "/repos/app", "r1", 8, "Use the fake clock"]
+    ])
+  })
+
+  it("opens a GitHub pull request's page in the browser, and nothing else (#55)", async () => {
+    const opened: string[] = []
+    const { bridge } = wire(createHandlers(deps({ browser: { open: async (url) => void opened.push(url) } })))
+    await bridge.openPullRequest("https://github.com/acme/shop/pull/4")
+    await expect(bridge.openPullRequest("file:///etc/passwd")).rejects.toThrow(/not a GitHub pull request/)
+    await expect(bridge.openPullRequest("https://github.com.evil.io/acme/shop/pull/4")).rejects.toThrow(/not a GitHub pull request/)
+    expect(opened).toEqual(["https://github.com/acme/shop/pull/4"])
   })
 
   it("creates a session, sends to it and reads it back, and forwards its updates to its project's window (#57)", async () => {

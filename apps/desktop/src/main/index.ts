@@ -347,6 +347,7 @@ void app.whenReady().then(async () => {
       },
       agents: async () => ({ claude: await onPath("claude") }),
       liveRuns: () => engines.live(),
+      browser: { open: (url) => shell.openExternal(url) },
       chat,
       windows: {
         open: (path) => windows.open(path),

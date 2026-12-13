@@ -1,13 +1,30 @@
 import "@xterm/xterm/css/xterm.css"
-import { firstRunning, type RunView, runView, STEPS, type StepState, type WorkerState } from "@specwright/core"
+import {
+  canStopWorker,
+  failedWorkers,
+  firstRunning,
+  type InstructionRefusal,
+  instructionRefusal,
+  queuedInstructions,
+  type RunView,
+  type RunWorker,
+  runIsLive,
+  runView,
+  type SentInstruction,
+  STEPS,
+  type StepState,
+  type WorkerState
+} from "@specwright/core"
 import { Terminal } from "@xterm/xterm"
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import type { OutputBlock, RoundPlan } from "../../shared/bridge"
+import { useBridge } from "../bridge/BridgeProvider"
 import { useBuildPlan, useLaneRun, useRunStream } from "../data/build"
 import { useProject } from "../data/ProjectData"
 import { type MessageKey, t } from "../i18n/t"
 import { colors, fonts, radius, statusColors, target } from "../theme/tokens"
 import { useUiStore } from "../ui/store"
+import { InstructionCard, InstructionField, type InstructionState, PastRuns, RunBanner, StopRun, secondary, waitText } from "./Steering"
 
 /**
  * The Build screen (spec #50, ticket #52): a lane's live or latest run, drawn from its run events
@@ -21,29 +38,77 @@ export function Build() {
 
 function LaneBuild({ spec }: { spec: number }) {
   const project = useProject()
-  const { run, error } = useLaneRun(project, spec)
+  const { run, live, error } = useLaneRun(project, spec)
   if (error) return <Note text={t("build.runs.notRead", { reason: reasonOf(error) })} />
   if (run === undefined) return <Note text={t("build.loading")} />
-  return run === null ? <PlanView spec={spec} /> : <RunScreen key={run} spec={spec} run={run} />
+  return run === null ? <PlanView spec={spec} /> : <RunScreen key={run} spec={spec} run={run} live={live} />
 }
 
-function RunScreen({ spec, run }: { spec: number; run: string }) {
+function RunScreen({ spec, run, live }: { spec: number; run: string; live: boolean }) {
   const project = useProject()
+  const bridge = useBridge()
   const { stream, error } = useRunStream(project, spec, run)
   const view = useMemo(() => runView(stream?.events ?? []), [stream])
   const [chosen, setChosen] = useState<number>()
+  /** The instructions this screen sent, by ticket, until the run tells what became of them. */
+  const [sent, setSent] = useState<ReadonlyMap<number, readonly SentInstruction[]>>(new Map())
   if (error) return <Note text={t("build.history.notRead", { reason: reasonOf(error) })} />
   if (stream === undefined) return <Note text={t("build.loading")} />
+  // A run that told its `run.finish` is over even before main's live list catches up.
+  const isLive = runIsLive(view, live)
   const selected = chosen ?? firstRunning(view)
-  const worker = view.rounds.flatMap((r) => r.workers).findLast((w) => w.ticket === selected)
+  const workers = view.rounds.flatMap((r) => r.workers)
+  const worker = workers.findLast((w) => w.ticket === selected)
+  const instruct = async (w: RunWorker, text: string) => {
+    const mine: SentInstruction = { text, after: w.instructions.length }
+    const add = (map: ReadonlyMap<number, readonly SentInstruction[]>) => new Map(map).set(w.ticket, [...(map.get(w.ticket) ?? []), mine])
+    const remove = (map: ReadonlyMap<number, readonly SentInstruction[]>) =>
+      new Map(map).set(
+        w.ticket,
+        (map.get(w.ticket) ?? []).filter((s) => s !== mine)
+      )
+    setSent(add)
+    try {
+      await bridge.instruct({ project, run, ticket: w.ticket, text })
+    } catch (e) {
+      setSent(remove)
+      throw e
+    }
+  }
   return (
     <div style={{ height: "100%", display: "flex", minHeight: 0 }}>
-      <Rounds view={view} selected={selected} onSelect={setChosen} />
-      {worker ? (
-        <WorkerPane key={worker.ticket} worker={worker} blocks={stream.blocks.filter((b) => b.ticket === worker.ticket)} />
-      ) : (
-        <Note text={t("build.noWorkers")} />
-      )}
+      <aside
+        style={{
+          width: 240,
+          flex: "0 0 auto",
+          display: "flex",
+          flexDirection: "column",
+          minHeight: 0,
+          borderRight: `1px solid ${colors.border}`
+        }}
+      >
+        <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+          <Rounds view={view} selected={selected} onSelect={setChosen} />
+          {isLive ? <StopRun onStop={() => bridge.stopRun({ project, run })} /> : null}
+          <PastRuns spec={spec} current={run} />
+        </div>
+      </aside>
+      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
+        {view.finish ? <RunBanner spec={spec} finish={view.finish} failed={failedWorkers(view)} /> : null}
+        {worker ? (
+          <WorkerPane
+            key={worker.ticket}
+            worker={worker}
+            blocks={stream.blocks.filter((b) => b.ticket === worker.ticket)}
+            queued={queuedInstructions(worker.instructions, sent.get(worker.ticket) ?? [])}
+            refusal={instructionRefusal(worker, isLive)}
+            onStop={canStopWorker(worker, isLive) ? () => bridge.stopWorker({ project, run, ticket: worker.ticket }) : undefined}
+            onInstruct={(text) => instruct(worker, text)}
+          />
+        ) : (
+          <Note text={t("build.noWorkers")} />
+        )}
+      </div>
     </div>
   )
 }
@@ -63,10 +128,7 @@ const workerLabel: Record<WorkerState, MessageKey> = {
 /** The left column: the run's rounds with their workers, each state by shape and text (Screens 2). */
 function Rounds({ view, selected, onSelect }: { view: RunView; selected: number | undefined; onSelect: (ticket: number) => void }) {
   return (
-    <nav
-      aria-label={t("build.workers.label")}
-      style={{ width: 240, flex: "0 0 auto", overflow: "auto", padding: 12, borderRight: `1px solid ${colors.border}` }}
-    >
+    <nav aria-label={t("build.workers.label")} style={{ padding: 12 }}>
       {view.rounds.map((round) => (
         <section key={round.round} style={{ marginBottom: 16 }}>
           <h2 style={heading}>{t("build.round", { round: round.round })}</h2>
@@ -143,8 +205,30 @@ const stepState: Record<StepState, MessageKey> = {
   skipped: "build.step.state.skipped"
 }
 
-/** The centre: the selected worker's header with its step strip, and its output as blocks. */
-function WorkerPane({ worker, blocks }: { worker: RunView["rounds"][number]["workers"][number]; blocks: readonly OutputBlock[] }) {
+/**
+ * The centre: the selected worker's header with its step strip and "Stop worker", its output and
+ * instructions as blocks in `seq` order (those still queued last), and the instruction field.
+ */
+function WorkerPane({
+  worker,
+  blocks,
+  queued,
+  refusal,
+  onStop,
+  onInstruct
+}: {
+  worker: RunWorker
+  blocks: readonly OutputBlock[]
+  queued: readonly string[]
+  refusal: InstructionRefusal | undefined
+  onStop: (() => Promise<void>) | undefined
+  onInstruct: (text: string) => Promise<void>
+}) {
+  const [stopError, setStopError] = useState<string>()
+  const groups = [
+    ...groupGateOutput(blocks, worker.instructions),
+    ...queued.map((text, i): Group => ({ kind: "instruction", key: `queued-${i}`, text, state: { kind: "queued" } }))
+  ]
   return (
     <section
       aria-label={t("build.worker.label", { ticket: worker.ticket })}
@@ -162,11 +246,27 @@ function WorkerPane({ worker, blocks }: { worker: RunView["rounds"][number]["wor
             </li>
           ))}
         </ol>
+        {onStop ? (
+          <button
+            type="button"
+            onClick={() =>
+              onStop().then(
+                () => setStopError(undefined),
+                (e: unknown) => setStopError(reasonOf(e))
+              )
+            }
+            style={secondary}
+          >
+            {t("build.stopWorker")}
+          </button>
+        ) : null}
       </header>
+      {stopError ? <p style={{ ...note, padding: "8px 16px" }}>{t("build.stopWorker.failed", { reason: stopError })}</p> : null}
       {worker.reason ? <p style={{ ...note, padding: "8px 16px" }}>{t("build.worker.failedBecause", { reason: worker.reason })}</p> : null}
       <div style={{ flex: 1, overflow: "auto", padding: 16, display: "flex", flexDirection: "column", gap: 8 }}>
-        {blocks.length === 0 ? <p style={note}>{t("build.output.empty")}</p> : groupGateOutput(blocks).map(renderGroup)}
+        {groups.length === 0 ? <p style={note}>{t("build.output.empty")}</p> : groups.map(renderGroup)}
       </div>
+      <InstructionField ticket={worker.ticket} refusal={refusal} onSend={onInstruct} />
     </section>
   )
 }
@@ -186,25 +286,41 @@ function stepStyle(state: StepState): CSSProperties {
 type Group =
   | { readonly kind: "agent"; readonly block: OutputBlock }
   | { readonly kind: "gate"; readonly seq: number; readonly step: OutputBlock["step"]; readonly chunks: string[] }
+  | { readonly kind: "instruction"; readonly key: string; readonly text: string; readonly state: InstructionState }
 
-/** Runs of consecutive gate output are one terminal; every agent block is its own card. */
-function groupGateOutput(blocks: readonly OutputBlock[]): Group[] {
+/**
+ * Runs of consecutive gate output are one terminal; every agent block is its own card; each
+ * instruction's outcome takes its place by `seq` among them.
+ */
+function groupGateOutput(blocks: readonly OutputBlock[], instructions: RunWorker["instructions"]): Group[] {
   const groups: Group[] = []
+  const answered = instructions.map((i, at) => ({ ...i, at }))
+  const outcomes = (before: number) => {
+    while (answered.length > 0 && (answered[0]?.seq ?? 0) < before) {
+      const i = answered.shift()
+      if (i) groups.push({ kind: "instruction", key: `outcome-${i.at}`, text: i.text, state: i.outcome })
+    }
+  }
   for (const block of blocks) {
+    outcomes(block.seq)
     const last = groups.at(-1)
     if (block.kind !== "gate-output") groups.push({ kind: "agent", block })
     else if (last?.kind === "gate" && last.step === block.step) last.chunks.push(block.chunk)
     else groups.push({ kind: "gate", seq: block.seq, step: block.step, chunks: [block.chunk] })
   }
+  outcomes(Number.POSITIVE_INFINITY)
   return groups
 }
 
 function renderGroup(group: Group): ReactNode {
-  return group.kind === "gate" ? (
-    <GateTerminal key={`gate-${group.seq}`} chunks={group.chunks} />
-  ) : (
-    <AgentCard key={group.block.seq} block={group.block} />
-  )
+  switch (group.kind) {
+    case "gate":
+      return <GateTerminal key={`gate-${group.seq}`} chunks={group.chunks} />
+    case "instruction":
+      return <InstructionCard key={group.key} text={group.text} state={group.state} />
+    case "agent":
+      return <AgentCard key={group.block.seq} block={group.block} />
+  }
 }
 
 /** An agent block as a card: what it said, a tool call with its input, or a tool's result. */
@@ -334,19 +450,6 @@ function PlanBody({ plan }: { plan: RoundPlan }) {
 
 const touchesText = (touches: ReadonlySet<string> | undefined) =>
   touches === undefined || touches.size === 0 ? t("build.plan.touches.none") : t("build.plan.touches", { keys: [...touches].join(", ") })
-
-function waitText(reason: RoundPlan["waits"][number]["reason"]): string {
-  switch (reason.kind) {
-    case "limit":
-      return t("build.plan.wait.limit")
-    case "runs-alone":
-      return t("build.plan.wait.runsAlone")
-    case "after-alone":
-      return t("build.plan.wait.afterAlone", { ticket: reason.ticket })
-    case "touches":
-      return reason.clashes.map((c) => t("build.plan.wait.touches", { key: c.key, ticket: c.ticket })).join("; ")
-  }
-}
 
 function slotText(reason: RoundPlan["slots"]["empty"][number]): string {
   switch (reason.kind) {

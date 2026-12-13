@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query"
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { beforeEach, describe, expect, it } from "vitest"
 import type { OutputBlock, RoundPlan, RunEvent, RunHistory } from "../../shared/bridge"
 import { BridgeProvider } from "../bridge/BridgeProvider"
@@ -170,5 +170,217 @@ describe("Build screen (#52)", () => {
     expect(within(section).getByText("#52 Build screen")).toBeTruthy()
     expect(within(section).getByText("Shares engine:build with #51")).toBeTruthy()
     expect(within(section).getByText("Nothing else is ready")).toBeTruthy()
+  })
+})
+
+describe("Steering a run and how it ends (#55)", () => {
+  const finished = (finish: Record<string, unknown>): RunEvent[] => [
+    ...started,
+    ev(7, { kind: "worker.merged", ticket: 51, commit: "abc" }),
+    ev(8, { kind: "worker.failed", ticket: 52, reason: "gate red" }),
+    ev(9, { kind: "run.finish", ...finish })
+  ]
+  /** The lane's latest run, finished, with no run live. */
+  const ended = (finish: Record<string, unknown>, overrides: FakeBridgeImpl = {}) =>
+    renderBuild({
+      liveRuns: async () => [],
+      runHistory: async () => ({ events: finished(finish), blocks: [] }),
+      buildPlan: async () => ({ goes: [], waits: [], slots: { free: 2, empty: [] } }),
+      ...overrides
+    })
+
+  it("Stop run asks first and stops only once confirmed; Stop worker stops at once", async () => {
+    const stops: unknown[] = []
+    renderBuild({
+      stopRun: async (request) => void stops.push(["run", request]),
+      stopWorker: async (request) => void stops.push(["worker", request])
+    })
+    fireEvent.click(await screen.findByRole("button", { name: "Stop run" }))
+    const confirm = screen.getByRole("alertdialog", { name: "Stop the run?" })
+    expect(stops).toEqual([])
+    fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }))
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    expect(stops).toEqual([])
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }))
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Stop run" }))
+    await waitFor(() => expect(stops).toEqual([["run", { project: PROJECT, run }]]))
+
+    const centre = screen.getByRole("region", { name: "Worker #51" })
+    fireEvent.click(within(centre).getByRole("button", { name: "Stop worker" }))
+    await waitFor(() =>
+      expect(stops).toEqual([
+        ["run", { project: PROJECT, run }],
+        ["worker", { project: PROJECT, run, ticket: 51 }]
+      ])
+    )
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+  })
+
+  it("disables the instruction field with the reason: worker not running, merging, run ended", async () => {
+    const bridge = renderBuild({
+      runHistory: async () => ({
+        events: [...started, ev(7, { kind: "round.start", round: 2, tickets: [53] })],
+        blocks: []
+      })
+    })
+    const workers = await screen.findByRole("navigation", { name: "Workers" })
+    let field = within(await screen.findByRole("region", { name: "Worker #51" })).getByRole("textbox", { name: "Instruction for #51" })
+    expect((field as HTMLTextAreaElement).disabled).toBe(false)
+
+    fireEvent.click(within(workers).getByRole("button", { name: /#53/ }))
+    const queued = await screen.findByRole("region", { name: "Worker #53" })
+    field = within(queued).getByRole("textbox", { name: "Instruction for #53" })
+    expect((field as HTMLTextAreaElement).disabled).toBe(true)
+    const reason = within(queued).getByText("#53 isn't running, so nothing would read it.")
+    expect(field.getAttribute("aria-describedby")).toBe(reason.id)
+
+    fireEvent.click(within(workers).getByRole("button", { name: /#52/ }))
+    bridge.emit("runEvent", ev(7, { kind: "step.finish", ticket: 52, step: "implement" }))
+    bridge.emit("runEvent", ev(8, { kind: "step.start", ticket: 52, step: "merge" }))
+    const merging = await screen.findByRole("region", { name: "Worker #52" })
+    expect(await within(merging).findByText("#52 is merging; an instruction can't reach it now.")).toBeTruthy()
+    expect((within(merging).getByRole("textbox", { name: "Instruction for #52" }) as HTMLTextAreaElement).disabled).toBe(true)
+
+    bridge.emit("runEvent", ev(9, { kind: "run.finish", reason: "stopped" }))
+    expect(await within(merging).findByText("The run has ended.")).toBeTruthy()
+  })
+
+  it("shows a sent instruction queued, then delivered at its step or dropped", async () => {
+    const sent: unknown[] = []
+    const bridge = renderBuild({ instruct: async (request) => void sent.push(request) })
+    const centre = await screen.findByRole("region", { name: "Worker #51" })
+    const send = (text: string) => {
+      fireEvent.change(within(centre).getByRole("textbox", { name: "Instruction for #51" }), { target: { value: text } })
+      fireEvent.click(within(centre).getByRole("button", { name: "Send" }))
+    }
+    send("Use the fake clock")
+    await waitFor(() => expect(sent).toEqual([{ project: PROJECT, run, ticket: 51, text: "Use the fake clock" }]))
+    send("Rename it")
+    const first = await within(centre).findByRole("article", { name: "Instruction: Use the fake clock" })
+    expect(within(first).getByText("Queued")).toBeTruthy()
+    expect(within(centre).getByRole("textbox", { name: "Instruction for #51" })).toHaveProperty("value", "")
+
+    const block = (text: string) => within(centre).getByRole("article", { name: `Instruction: ${text}` })
+    bridge.emit("runEvent", ev(7, { kind: "instruction.delivered", ticket: 51, text: "Use the fake clock", step: "implement" }))
+    await waitFor(() => expect(within(block("Use the fake clock")).getByText("Delivered at Implement")).toBeTruthy())
+    expect(within(block("Rename it")).getByText("Queued")).toBeTruthy()
+
+    bridge.emit("runEvent", ev(8, { kind: "instruction.dropped", ticket: 51, text: "Rename it" }))
+    await waitFor(() => expect(within(block("Rename it")).getByText("Dropped: the worker finished first")).toBeTruthy())
+    expect(within(centre).queryByText("Queued")).toBeNull()
+  })
+
+  it("done: links the lane's PR", async () => {
+    const opened: string[] = []
+    ended({ reason: "done", pr: "https://github.com/acme/shop/pull/4" }, { openPullRequest: async (url) => void opened.push(url) })
+    const banner = await screen.findByRole("status", { name: "Run ended" })
+    expect(within(banner).getByText("Done: every ticket is merged.")).toBeTruthy()
+    fireEvent.click(within(banner).getByRole("button", { name: "Open the PR" }))
+    await waitFor(() => expect(opened).toEqual(["https://github.com/acme/shop/pull/4"]))
+  })
+
+  it("nothing-ready: says why the rest wait", async () => {
+    ended({ reason: "nothing-ready" })
+    const banner = await screen.findByRole("status", { name: "Run ended" })
+    expect(within(banner).getByText("Nothing else can start.")).toBeTruthy()
+    expect(within(banner).getByText("#52 failed: gate red")).toBeTruthy()
+  })
+
+  it("nothing-ready: names each waiting ticket with its blockers", async () => {
+    const waiting = [{ ticket: { number: 60 }, reasons: [{ kind: "blocked", blockers: [52], sentence: "blocked by #52" }] }]
+    ended(
+      { reason: "nothing-ready" },
+      { buildPlan: (async () => ({ goes: [], waits: [], slots: { free: 2, empty: [] }, waiting })) as never }
+    )
+    const banner = await screen.findByRole("status", { name: "Run ended" })
+    expect(await within(banner).findByText(/#60.*blocked by #52/)).toBeTruthy()
+  })
+
+  it("round-cap and stopped: Build again starts a new run", async () => {
+    const starts: unknown[] = []
+    ended(
+      { reason: "round-cap" },
+      {
+        start: async (request) => {
+          starts.push(request)
+          return { ok: true, run: "next" }
+        }
+      }
+    )
+    let banner = await screen.findByRole("status", { name: "Run ended" })
+    expect(within(banner).getByText("The run reached its round limit.")).toBeTruthy()
+    fireEvent.click(within(banner).getByRole("button", { name: "Build again" }))
+    await waitFor(() => expect(starts).toEqual([{ project: PROJECT, spec: 50 }]))
+
+    cleanup()
+    ended({ reason: "stopped" }, { start: async () => ({ ok: false, reason: "A run is active on spec-50" }) })
+    banner = await screen.findByRole("status", { name: "Run ended" })
+    expect(within(banner).getByText("Stopped by you.")).toBeTruthy()
+    fireEvent.click(within(banner).getByRole("button", { name: "Build again" }))
+    expect(await within(banner).findByText("Couldn't start: A run is active on spec-50")).toBeTruthy()
+  })
+
+  it("rate-limited: Build again is disabled until the limit lifts, and says until when", async () => {
+    const until = new Date(Date.now() + 60 * 60_000)
+    const hhmm = `${String(until.getHours()).padStart(2, "0")}:${String(until.getMinutes()).padStart(2, "0")}`
+    ended({ reason: "rate-limited", message: "GitHub's rate limit holds requests.", until: until.toISOString() })
+    const banner = await screen.findByRole("status", { name: "Run ended" })
+    expect(within(banner).getByText(`Rate limited until ${hhmm}.`)).toBeTruthy()
+    expect((within(banner).getByRole("button", { name: "Build again" }) as HTMLButtonElement).disabled).toBe(true)
+    expect(within(banner).getByText(`GitHub holds requests until ${hhmm}.`)).toBeTruthy()
+  })
+
+  it("lane-conflict and error: the message, with a place for Open terminal or Open log", async () => {
+    ended({ reason: "lane-conflict", message: "main conflicts with spec-50-build in a.ts" })
+    let banner = await screen.findByRole("status", { name: "Run ended" })
+    expect(within(banner).getByText("main conflicts with spec-50-build in a.ts")).toBeTruthy()
+    expect(banner.querySelector('[data-slot="open-terminal"]')).toBeTruthy()
+
+    cleanup()
+    ended({ reason: "error", message: "The preflight gate is red" })
+    banner = await screen.findByRole("status", { name: "Run ended" })
+    expect(within(banner).getByText("The preflight gate is red")).toBeTruthy()
+    expect(banner.querySelector('[data-slot="open-log"]')).toBeTruthy()
+  })
+
+  it("lists the lane's past runs collapsed, and expanding one shows its rounds and workers", async () => {
+    const past = "2026-12-12T09-00-00Z"
+    const pastStart = new Date(2026, 11, 12, 9, 0)
+    const pastEnd = new Date(2026, 11, 12, 9, 12, 30)
+    const asked: unknown[] = []
+    renderBuild({
+      runs: async () => [
+        { run, start: at, merged: [], failed: [] },
+        { run: past, start: pastStart.toISOString(), end: pastEnd.toISOString(), reason: "nothing-ready", merged: [41, 42], failed: [43] }
+      ],
+      runHistory: async (request) => {
+        asked.push(request.run)
+        if (request.run === run) return { events: started, blocks: [] }
+        return {
+          events: [
+            { run: past, lane, at, seq: 1, kind: "round.start", round: 1, tickets: [41, 43] },
+            { run: past, lane, at, seq: 2, kind: "worker.start", ticket: 41 },
+            { run: past, lane, at, seq: 3, kind: "worker.merged", ticket: 41, commit: "abc" },
+            { run: past, lane, at, seq: 4, kind: "worker.failed", ticket: 43, reason: "gate red" }
+          ] as RunEvent[],
+          blocks: []
+        }
+      }
+    })
+    const list = await screen.findByRole("region", { name: "Past runs" })
+    const toggle = within(list).getByRole("button", { name: /Dec 12, 09:00/ })
+    expect(toggle.getAttribute("aria-expanded")).toBe("false")
+    expect(toggle.textContent).toContain("12 min")
+    expect(toggle.textContent).toContain("Nothing ready")
+    expect(toggle.textContent).toContain("Merged #41, #42")
+    expect(toggle.textContent).toContain("Failed #43")
+    expect(asked).not.toContain(past)
+
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute("aria-expanded")).toBe("true")
+    expect(await within(list).findByText("Round 1")).toBeTruthy()
+    expect(within(list).getByText("#41, Done")).toBeTruthy()
+    expect(within(list).getByText("#43, Failed")).toBeTruthy()
   })
 })
