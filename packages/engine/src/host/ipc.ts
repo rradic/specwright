@@ -56,19 +56,33 @@ type Reply =
 
 const STREAMS: ReadonlySet<string> = new Set<Streams>(["subscribe", "subscribeOutput", "subscribeOverview", "buildImage"])
 
-/** Serves `engine` on `endpoint`: answers every call and forwards every run event and worker output. */
-export function serveEngine(engine: Engine, endpoint: Endpoint): Closeable {
+/**
+ * Serves `engine` on `endpoint`: answers every call and forwards every run event, worker output and
+ * overview update. An engine still opening (a promise) is listened for at once: calls that arrive
+ * meanwhile are answered once it is open, so a host can post before the engine is ready.
+ */
+export function serveEngine(engine: Engine | Promise<Engine>, endpoint: Endpoint): Closeable {
   let closed = false
   const post = (reply: Reply) => {
     if (!closed) endpoint.post(reply)
   }
-  const offEvents = engine.subscribe((event) => post({ kind: "run.event", event }))
-  const offOutput = engine.subscribeOutput((output) => post({ kind: "worker.output", output }))
-  const offOverview = engine.subscribeOverview((update) => post({ kind: "overview.update", update }))
+  const ready = Promise.resolve(engine)
+  const wire = (e: Engine) => {
+    const offs = [
+      e.subscribe((event) => post({ kind: "run.event", event })),
+      e.subscribeOutput((output) => post({ kind: "worker.output", output })),
+      e.subscribeOverview((update) => post({ kind: "overview.update", update }))
+    ]
+    return () => {
+      for (const off of offs) off()
+    }
+  }
+  // An engine already open is subscribed to before anything it emits next.
+  const unsubscribe = engine instanceof Promise ? engine.then(wire) : Promise.resolve(wire(engine))
 
-  const answer = async (id: number, run: () => Promise<unknown>) => {
+  const answer = async (id: number, run: (engine: Engine) => Promise<unknown>) => {
     try {
-      post({ kind: "result", id, value: await run() })
+      post({ kind: "result", id, value: await run(await ready) })
     } catch (e) {
       post({ kind: "error", id, ...crossing(e) })
     }
@@ -78,11 +92,11 @@ export function serveEngine(engine: Engine, endpoint: Endpoint): Closeable {
     const request = message as Request
     if (closed) return
     if (request.kind === "buildImage") {
-      void answer(request.id, () => engine.buildImage((chunk) => post({ kind: "image.output", id: request.id, chunk })))
+      void answer(request.id, (e) => e.buildImage((chunk) => post({ kind: "image.output", id: request.id, chunk })))
     } else if (request.kind === "call") {
-      void answer(request.id, async () => {
-        const method = callable(engine, request.method)
-        return method.call(engine, ...request.args)
+      void answer(request.id, async (e) => {
+        const method = callable(e, request.method)
+        return method.call(e, ...request.args)
       })
     } else {
       const unknown = request as { id?: unknown; kind?: unknown }
@@ -96,9 +110,7 @@ export function serveEngine(engine: Engine, endpoint: Endpoint): Closeable {
     close() {
       closed = true
       offRequests()
-      offEvents()
-      offOutput()
-      offOverview()
+      void unsubscribe.then((off) => off())
     }
   }
 }

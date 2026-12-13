@@ -47,10 +47,15 @@ export async function openProjectEngine(options: ProjectHostOptions): Promise<En
   })
 }
 
-/** Serves the project's engine on `endpoint`; one that can't open answers every call with why. */
-export async function serveProject(endpoint: Endpoint, options: ProjectHostOptions): Promise<Closeable> {
-  const engine = await openProjectEngine(options).catch((e: unknown) => unavailableEngine(e))
-  return serveEngine(engine, endpoint)
+/**
+ * Serves the project's engine on `endpoint`, listening at once while it opens; one that can't open
+ * answers every call with why.
+ */
+export function serveProject(endpoint: Endpoint, options: ProjectHostOptions): Closeable {
+  return serveEngine(
+    openProjectEngine(options).catch((e: unknown) => unavailableEngine(e)),
+    endpoint
+  )
 }
 
 /** An engine whose every call rejects with `error`, and whose streams stay quiet. */

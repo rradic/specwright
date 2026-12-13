@@ -24,7 +24,7 @@ async function repo(files: Record<string, string>): Promise<string> {
 /** Serves the project at `root` as the engine process does, and connects to it as main does. */
 async function served(root: string) {
   const { port1, port2 } = new MessageChannel()
-  const server = await serveProject(portEndpoint(port1), { root, pollInterval: 60_000 })
+  const server = serveProject(portEndpoint(port1), { root, pollInterval: 60_000 })
   const client = connectEngine(portEndpoint(port2))
   open.push(client, server, port1, port2)
   return client
