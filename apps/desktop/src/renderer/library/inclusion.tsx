@@ -87,11 +87,14 @@ const NotSaved = ({ error }: { error: string | undefined }) =>
 export function SkillInclusionControl({
   inclusion,
   onChange,
-  error
+  error,
+  fromRepo = false
 }: {
   inclusion: Inclusion
   onChange: (inclusion: Inclusion) => void
   error?: string | undefined
+  /** A project skill: build workers get it through the repo whatever is set here. */
+  fromRepo?: boolean
 }) {
   const on = inclusion.include !== "never"
   return (
@@ -102,6 +105,7 @@ export function SkillInclusionControl({
         {t("library.skills.include")}
       </label>
       <RoleChoices inclusion={inclusion} onChange={onChange} disabled={!on} />
+      {fromRepo ? <p style={note}>{t("library.skills.fromRepo")}</p> : null}
       <NotSaved error={error} />
     </fieldset>
   )

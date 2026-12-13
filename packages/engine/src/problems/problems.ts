@@ -22,6 +22,7 @@ import {
 import { listRuns, readBlocks, readEvents, specLogDir } from "../build/run-log.js"
 import { type AgentRole, invalidSettingsFiles, LOCAL_FILE, type ProjectConfig } from "../config.js"
 import { listInclusion, missingGlobals } from "../library/inclusion.js"
+import { missingGlobalSkills } from "../library/skill-inclusion.js"
 import { type PromptRun, renderPrompt } from "../prompts/render.js"
 import { type Diagnostic, type DiagnosticKind, Invalid, type Tracker } from "../tracker.js"
 
@@ -122,7 +123,13 @@ export async function collectProblems({ root, config, tracker, home = homedir() 
 
 async function inclusionProblems(root: string, home: string, config: ProjectConfig): Promise<Problem[]> {
   const source = { root, home, paths: config.paths }
-  const [missing, { estimate }, invalid] = await Promise.all([missingGlobals(source), listInclusion(source), invalidSettingsFiles(root)])
+  const [missingItems, missingSkills, { estimate }, invalid] = await Promise.all([
+    missingGlobals(source),
+    missingGlobalSkills(source),
+    listInclusion(source),
+    invalidSettingsFiles(root)
+  ])
+  const missing = [...missingItems, ...missingSkills]
   return [
     ...invalid.map(
       (file): Problem => ({

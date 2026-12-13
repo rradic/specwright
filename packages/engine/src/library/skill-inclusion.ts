@@ -53,6 +53,16 @@ export async function setSkillInclusion(source: AgentFilesSource, scope: SkillSc
   await writeSkillSetting(source.root, at.scope, at.key, sameInclusion(inclusion, defaultSkillInclusion(scope)) ? undefined : inclusion)
 }
 
+/** The global and plugin skills `local.yaml` sets that this machine does not list, by name, in the file's order. */
+export async function missingGlobalSkills(source: AgentFilesSource): Promise<string[]> {
+  const [skills, settings] = await Promise.all([
+    listSkills(source),
+    readSkillSettings(source.root, (scope) => defaultSkillInclusion(scope))
+  ])
+  const present = new Set(skills.filter((s) => s.scope !== "project").map(agentName))
+  return Object.keys(settings.global).filter((name) => !present.has(name))
+}
+
 /** The names of the skills included for any of `roles`, in the Library's order: a chat session's allowlist. */
 export async function skillAllowlist(source: AgentFilesSource, roles: readonly InclusionRole[]): Promise<string[]> {
   const names = (await withSkillInclusion(source)).filter((s) => roles.some((role) => skillIncluded(s.inclusion, role))).map(agentName)
@@ -73,7 +83,7 @@ export interface SkillMount {
  */
 export async function skillsForRole(source: AgentFilesSource, role: InclusionRole): Promise<SkillMount[]> {
   const { global } = source.layout ?? CLAUDE_CODE_LAYOUT
-  return (await withSkillInclusion(source))
+  const mounts = (await withSkillInclusion(source))
     .filter((s) => s.scope !== "project" && skillIncluded(s.inclusion, role))
     .map((s) => {
       const file = join(source.home, s.path)
@@ -81,4 +91,6 @@ export async function skillsForRole(source: AgentFilesSource, role: InclusionRol
       const folder = dirname(file)
       return { host: folder, path: `${global.skills}/${folder.split(/[\\/]/).pop() ?? s.name}` }
     })
+  // Two skills sharing a folder name would bind-mount to one sandbox path: the first wins.
+  return mounts.filter((m, i) => mounts.findIndex((o) => o.path === m.path) === i)
 }

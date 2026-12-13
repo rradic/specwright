@@ -771,6 +771,7 @@
   "library.skills.command": "Command",
   "library.skills.readOnly": "Read-only",
   "library.skills.noDescription": "No description.",
+  "library.skills.fromRepo": "Build workers always get a project skill through the repo; these settings apply to chat.",
   "library.skills.include": "Include in this project",
   "library.skills.included": "Included · {roles}",
   "library.skills.excluded": "Not included",

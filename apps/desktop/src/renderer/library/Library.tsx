@@ -197,6 +197,7 @@ export function Library() {
             <SkillInclusionControl
               key={`skill:${shownSkill.scope}:${shownSkill.path}`}
               inclusion={shownSkillInclusion}
+              fromRepo={shownSkill.scope === "project"}
               onChange={(next) => saveSkill.mutate({ scope: shownSkill.scope, path: shownSkill.path, inclusion: next })}
               error={saveSkillError}
             />

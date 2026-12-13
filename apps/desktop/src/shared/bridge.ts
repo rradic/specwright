@@ -601,7 +601,6 @@ export interface IncludedItem extends InclusionItem {
   readonly content: string
 }
 
-/** Every document's and agent rule's inclusion and each role's Always tokens (the engine's `InclusionView`, #75). */
 /** A skill's inclusion as the Skills tab lists it (the engine's `SkillInclusionEntry`, #78): a switch (`never` is off) and roles. */
 export interface SkillInclusionEntry {
   readonly scope: SkillScope
@@ -609,6 +608,7 @@ export interface SkillInclusionEntry {
   readonly inclusion: Inclusion
 }
 
+/** Every document's and agent rule's inclusion and each role's Always tokens (the engine's `InclusionView`, #75). */
 export interface InclusionView {
   readonly items: readonly InclusionEntry[]
   readonly estimate: Readonly<Record<InclusionRole, RoleEstimate>>

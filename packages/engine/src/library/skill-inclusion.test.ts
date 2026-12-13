@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { listSkillInclusion, setSkillInclusion, skillAllowlist, skillsForRole } from "./skill-inclusion.js"
+import { listSkillInclusion, missingGlobalSkills, setSkillInclusion, skillAllowlist, skillsForRole } from "./skill-inclusion.js"
 
 let root: string
 let home: string
@@ -88,5 +88,25 @@ describe("skill inclusion (#78)", () => {
     await setSkillInclusion(source(), "global", ".claude/skills/tdd/SKILL.md", { include: "always", roles: ["chat", "implementer"] })
     expect(await skillsForRole(source(), "implementer")).toEqual([{ host: join(home, ".claude/skills/tdd"), path: ".claude/skills/tdd" }])
     expect(await skillsForRole(source(), "reviewer")).toEqual([])
+  })
+
+  it("reports a global skill named in local.yaml that is not on this machine", async () => {
+    await put(
+      root,
+      ".specwright/local.yaml",
+      "skills:\n  global:\n    tdd: { include: always, roles: [chat, implementer] }\n    gone: { include: always, roles: [chat] }\n"
+    )
+    expect(await missingGlobalSkills(source())).toEqual(["gone"])
+  })
+
+  it("mounts two skills sharing a folder name once", async () => {
+    await put(home, ".claude/plugins/cache/market/review-kit/1.0.0/skills/tdd/SKILL.md", "---\nname: tdd\n---\n")
+    await put(
+      root,
+      ".specwright/local.yaml",
+      "skills:\n  global:\n    tdd: { include: always, roles: [implementer] }\n    review-kit:tdd: { include: always, roles: [implementer] }\n"
+    )
+    const mounts = await skillsForRole(source(), "implementer")
+    expect(mounts.map((m) => m.path)).toEqual([".claude/skills/tdd"])
   })
 })
