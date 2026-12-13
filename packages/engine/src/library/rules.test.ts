@@ -71,10 +71,17 @@ describe("listRules", () => {
     const rules = await listRules({ root, home })
 
     expect(rules.filter((r) => r.group === "build")).toEqual([
-      { group: "build", prompt: "implementer", state: "default", scope: "engine", path: "implementer.md" },
-      { group: "build", prompt: "reviewer", state: "customized", scope: "project", path: ".specwright/prompts/reviewer.md" },
-      { group: "build", prompt: "fixer", state: "default", scope: "engine", path: "fixer.md" },
-      { group: "build", prompt: "rules", state: "customized", scope: "project", path: ".specwright/rules.md" }
+      { group: "build", prompt: "implementer", state: "default", scope: "engine", path: "implementer.md", defaultChanged: false },
+      {
+        group: "build",
+        prompt: "reviewer",
+        state: "customized",
+        scope: "project",
+        path: ".specwright/prompts/reviewer.md",
+        defaultChanged: false
+      },
+      { group: "build", prompt: "fixer", state: "default", scope: "engine", path: "fixer.md", defaultChanged: false },
+      { group: "build", prompt: "rules", state: "customized", scope: "project", path: ".specwright/rules.md", defaultChanged: false }
     ])
   })
 

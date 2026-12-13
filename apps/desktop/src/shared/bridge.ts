@@ -569,7 +569,15 @@ export type RuleItem =
       readonly state: "default" | "customized"
       readonly scope: "engine" | "project"
       readonly path: string
+      /** A customized copy whose header names an older default (#74): "The default changed since you customized". */
+      readonly defaultChanged: boolean
     }
+
+/** A customized build prompt beside the engine's current default, neither with the customize header (#74). */
+export interface PromptComparison {
+  readonly default: string
+  readonly customized: string
+}
 
 export type SkillScope = LibraryScope | "plugin"
 
@@ -1069,6 +1077,12 @@ export const channels = {
     { readonly project: string; readonly tab: EditableTab; readonly scope: RuleScope; readonly path: string },
     undefined
   >(),
+  /** "Customize" (#74): copies the engine's default build prompt into the project; answers where the Library lists the copy. */
+  customizePrompt: channel<{ readonly project: string; readonly prompt: BuildPrompt }, DocumentRef>(),
+  /** "Compare with default" (#74): the current default and the project's copy. */
+  compareWithDefault: channel<{ readonly project: string; readonly prompt: BuildPrompt }, PromptComparison>(),
+  /** "Revert to default" (#74): deletes the project's copy of a build prompt. */
+  revertPrompt: channel<{ readonly project: string; readonly prompt: BuildPrompt }, undefined>(),
   /** A spec or ticket for the artifact panel. */
   item: channel<{ readonly project: string; readonly number: number }, ItemView>(),
   /** Saves the artifact panel's edit of a spec or ticket, refused with theirs when it changed since `hash`. */

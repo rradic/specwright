@@ -9,7 +9,7 @@
 import { readdir, readFile, stat } from "node:fs/promises"
 import { dirname, isAbsolute, join, relative, sep } from "node:path"
 import { parse } from "yaml"
-import { DEFAULT_PROMPTS, overridePath } from "../prompts/render.js"
+import { DEFAULT_PROMPTS, overridePath, splitCustomized } from "../prompts/render.js"
 import { Invalid } from "../tracker.js"
 import { contentHash } from "./hash.js"
 import { type AgentLayout, CLAUDE_CODE_LAYOUT } from "./layout.js"
@@ -19,7 +19,7 @@ import { type LibraryScope, markdownUnder, titleOf } from "./library.js"
 export const AGENT_RULES = ".specwright/agent-rules"
 
 export type BuildPrompt = "implementer" | "reviewer" | "fixer" | "rules"
-const BUILD_PROMPTS: readonly BuildPrompt[] = ["implementer", "reviewer", "fixer", "rules"]
+export const BUILD_PROMPTS: readonly BuildPrompt[] = ["implementer", "reviewer", "fixer", "rules"]
 
 /** Where a rule's file is: the project (relative to its root), the user's home, or the engine's defaults (a file name). */
 export type RuleScope = LibraryScope | "engine"
@@ -37,6 +37,11 @@ export type RuleItem =
       readonly state: "default" | "customized"
       readonly scope: "engine" | "project"
       readonly path: string
+      /**
+       * A customized copy whose header names a default other than the current one (#74): "The default
+       * changed since you customized". Never for a default or a copy made by hand, without a header.
+       */
+      readonly defaultChanged: boolean
     }
 
 export type SkillScope = LibraryScope | "plugin"
@@ -140,6 +145,9 @@ async function claudeLoaded({ root, home, layout = CLAUDE_CODE_LAYOUT }: AgentFi
 const byScopeThenPath = <T extends { scope: string; path: string }>(a: T, b: T) =>
   a.scope === b.scope ? (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) : a.scope === "project" ? -1 : 1
 
+/** A build prompt's default, as a file name under the engine's defaults. */
+export const defaultFile = (prompt: BuildPrompt): string => `${prompt}.md`
+
 /** The three rule groups: what the agent always loads, the agent rules, the build prompts. */
 export async function listRules(source: AgentFilesSource): Promise<RuleItem[]> {
   const { root, home } = source
@@ -164,9 +172,12 @@ export async function listRules(source: AgentFilesSource): Promise<RuleItem[]> {
   const build = await Promise.all(
     BUILD_PROMPTS.map(async (prompt): Promise<RuleItem> => {
       const path = toPosix(overridePath(prompt))
-      return (await isFile(join(root, path)))
-        ? { group: "build", prompt, state: "customized", scope: "project", path }
-        : { group: "build", prompt, state: "default", scope: "engine", path: `${prompt}.md` }
+      const copy = await readFile(join(root, path), "utf8").catch(() => undefined)
+      if (copy === undefined)
+        return { group: "build", prompt, state: "default", scope: "engine", path: defaultFile(prompt), defaultChanged: false }
+      const { from } = splitCustomized(copy)
+      const defaultChanged = from !== undefined && from !== contentHash(await readFile(join(DEFAULT_PROMPTS, defaultFile(prompt)), "utf8"))
+      return { group: "build", prompt, state: "customized", scope: "project", path, defaultChanged }
     })
   )
   return [...claude.sort(byScopeThenPath), ...(await agentRules(root, "project")), ...(await agentRules(home, "global")), ...build]

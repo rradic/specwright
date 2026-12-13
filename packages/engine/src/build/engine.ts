@@ -61,6 +61,7 @@ import { type ItemView, markReady, readItem, type SaveItemResult, saveItem } fro
 import { type Proposal, type PublishResult, publishProposal, runTrackerTool, type ToolAnswer } from "../chat/tracker-tools.js"
 import { type AgentRole, NO_GATES, type ProjectConfig } from "../config.js"
 import { githubPulls, type PullRequests } from "../github/pulls.js"
+import { compareWithDefault, customizePrompt, type PromptComparison, revertPrompt } from "../library/customize.js"
 import {
   createDocument,
   type DocumentRef,
@@ -82,6 +83,7 @@ import {
 } from "../library/inclusion.js"
 import { type KnowledgeDocument, type KnowledgeList, type LibraryScope, listKnowledge, readKnowledge } from "../library/library.js"
 import {
+  type BuildPrompt,
   listRules,
   listSkills,
   type RuleItem,
@@ -251,6 +253,12 @@ export interface Engine {
   createDocument(scope: LibraryScope, kind: NewKind, name: string): Promise<DocumentRef>
   /** Deletes a listed doc or rule (#73), a Claude-loaded one too, and its inclusion; never a skill or a build prompt. */
   deleteDocument(tab: EditableTab, scope: RuleScope, path: string): Promise<void>
+  /** "Customize" (#74): copies the engine's default build prompt into the project under its header; answers where it is listed. */
+  customizePrompt(prompt: BuildPrompt): Promise<DocumentRef>
+  /** "Compare with default" (#74): the current default and the project's copy, without its header. */
+  compareWithDefault(prompt: BuildPrompt): Promise<PromptComparison>
+  /** "Revert to default" (#74): deletes the project's copy of a build prompt. */
+  revertPrompt(prompt: BuildPrompt): Promise<void>
   /** Watches the Library's folders while anyone is subscribed (#73): each change outside the app reaches subscribers. */
   subscribeLibrary(onChange: () => void): () => void
   /** Every knowledge document's and agent rule's inclusion and each role's Always tokens (#75), from the working tree. */
@@ -1398,6 +1406,9 @@ export function createEngine(options: EngineOptions): Engine {
     saveDocument: (tab, scope, path, content, hash) => saveDocument({ root, home, paths: config.paths }, tab, scope, path, content, hash),
     createDocument: (scope, kind, name) => createDocument({ root, home, paths: config.paths }, scope, kind, name),
     deleteDocument: (tab, scope, path) => deleteDocument({ root, home, paths: config.paths }, tab, scope, path),
+    customizePrompt: (prompt) => customizePrompt(root, prompt),
+    compareWithDefault: (prompt) => compareWithDefault(root, prompt),
+    revertPrompt: (prompt) => revertPrompt(root, prompt),
     subscribeLibrary(onChange) {
       libraryListeners.add(onChange)
       if (!libraryWatch) {

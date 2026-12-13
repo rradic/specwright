@@ -153,6 +153,20 @@ describe("renderPrompt with a project's files", () => {
     expect(prompt.text).not.toContain("**Precedent first.**")
   })
 
+  it("strips the Library's customize header before the prompt and the rules reach an agent (#74)", async () => {
+    const header = `<!-- specwright: customized from ${"a".repeat(64)} -->`
+    await write(".specwright/prompts/fixer.md", `${header}\nFix {{ISSUE}}.\n\n{{RULES}}\n`)
+    await write(".specwright/rules.md", `${header}\n- Our rule.\n`)
+    const prompt = await renderPrompt(root, await pythonProject(), fixer)
+    expect(prompt.text).toBe(`Fix ${fixer.issue}.\n\n- Our rule.\n`)
+  })
+
+  it("keeps a header-shaped line that isn't the first", async () => {
+    const line = `<!-- specwright: customized from ${"a".repeat(64)} -->`
+    await write(".specwright/prompts/reviewer.md", `Review.\n${line}\n`)
+    expect((await renderPrompt(root, await pythonProject(), reviewer)).text).toBe(`Review.\n${line}\n`)
+  })
+
   it("reports anything shaped like a placeholder that nothing fills", async () => {
     await write(".specwright/prompts/reviewer.md", "{{issue}} {{ ISSUE }} {{Nope}}")
     const prompt = await renderPrompt(root, await pythonProject(), reviewer)
