@@ -44,6 +44,7 @@ import {
   type SlashCommand,
   type Started,
   sessionOf,
+  type TakeOver,
   type TerminalSize
 } from "../shared/bridge"
 
@@ -67,6 +68,10 @@ export interface ProjectEngine {
   stopRun(run: string): Promise<void>
   stopWorker(run: string, ticket: number): Promise<void>
   instruct(run: string, ticket: number, text: string): Promise<void>
+  retry(ticket: number): Promise<void>
+  takeOver(spec: number, run: string, ticket: number): Promise<TakeOver>
+  handBack(ticket: number, message: string): Promise<void>
+  discardTakeOver(ticket: number): Promise<void>
   chipChoices(): Promise<ChipChoices>
   /** Each chip's content read now (the engine's `attachments`). */
   attachments(chips: readonly Chip[]): Promise<readonly SessionBlockOf<"attachment">[]>
@@ -106,6 +111,15 @@ export interface ChatSessions {
   pendingMove(folder: string): string | undefined
   moveClashes(session: string, folder: string): Promise<readonly string[]>
   move(session: string, folder: string, replace: readonly string[]): Promise<SessionRecord>
+  startTakeOver(request: {
+    readonly project: string
+    readonly ticket: number
+    readonly label: string
+    readonly context: string
+    readonly text: string
+  }): SessionRecord
+  proposeCommitMessage(session: string): Promise<string>
+  endTakeOver(session: string): Promise<SessionRecord>
   discardProposal(session: string, id: string): Promise<void>
   subscribe(listener: (update: ChatUpdate) => void): () => void
 }
@@ -364,6 +378,19 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       await deps.engines.get(project).instruct(run, ticket, text)
       return undefined
     },
+    takeOver: ({ project, spec, run, ticket }) => deps.engines.get(project).takeOver(spec, run, ticket),
+    handBack: async ({ project, ticket, message }) => {
+      await deps.engines.get(project).handBack(ticket, message)
+      return undefined
+    },
+    discardTakeOver: async ({ project, ticket }) => {
+      await deps.engines.get(project).discardTakeOver(ticket)
+      return undefined
+    },
+    retry: async ({ project, ticket }) => {
+      await deps.engines.get(project).retry(ticket)
+      return undefined
+    },
     chooseSavePath: ({ name }) => deps.windows.chooseSavePath(name),
     exportRun: async ({ project, spec, run, path }) => {
       await deps.engines.get(project).exportRun(spec, run, path)
@@ -392,6 +419,9 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     chatPendingMove: (folder) => deps.chat.pendingMove(folder) ?? null,
     chatMoveClashes: ({ session, folder }) => deps.chat.moveClashes(session, folder),
     chatMove: ({ session, folder, replace }) => deps.chat.move(session, folder, replace),
+    chatStartTakeOver: async (request) => deps.chat.startTakeOver(request),
+    chatProposeCommit: (session) => deps.chat.proposeCommitMessage(session),
+    chatEndTakeOver: (session) => deps.chat.endTakeOver(session),
     chatSend: async ({ session, text, chips }) => {
       await deps.chat.send(session, text, chips)
       return undefined

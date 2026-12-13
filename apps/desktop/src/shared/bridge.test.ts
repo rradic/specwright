@@ -83,6 +83,15 @@ function fakeEngine(calls: string[] = []) {
     stopRun: async () => {},
     stopWorker: async () => {},
     instruct: async () => {},
+    retry: async () => {},
+    takeOver: async (_spec: number, _run: string, ticket: number) => ({
+      ticket,
+      branch: `issue-${ticket}`,
+      worktree: `/repos/app/.specwright/worktrees/takeover-${ticket}`,
+      context: "## Ticket"
+    }),
+    handBack: async () => {},
+    discardTakeOver: async () => {},
     item: async (number: number) => ({ number, title: "Login", body: "Body\n", hash: "h1" }),
     saveItem: async (): Promise<SaveItemResult> => ({ ok: true, hash: "h2" }),
     trackerTool: async () => ({ text: "", isError: false }),
@@ -228,6 +237,26 @@ function stubChat(): ChatSessions & { sent: string[] } {
     },
     pendingMove: (folder) => moves.get(folder),
     moveClashes: async () => ["README.md"],
+    startTakeOver: ({ project, ticket, text }) => {
+      sent.push(`takeover ${ticket} ${text}`)
+      const session: SessionRecord = {
+        id: `s-${sessions.size + 1}`,
+        project,
+        title: "",
+        permissionMode: "default",
+        created: "t",
+        updated: "t",
+        takeoverTicket: ticket
+      }
+      sessions.set(session.id, session)
+      return session
+    },
+    proposeCommitMessage: async () => "Finish it (#8)",
+    endTakeOver: async (id) => {
+      const { takeoverTicket: _, ...rest } = sessions.get(id) as SessionRecord
+      sessions.set(id, rest)
+      return rest
+    },
     move: async (id, folder, replace) => {
       sent.push(`move ${id} ${folder} ${replace.join(",")}`)
       const session = { ...(sessions.get(id) as SessionRecord), project: folder }
@@ -306,6 +335,9 @@ describe("the typed bridge", () => {
       "specwright:chatPendingMove",
       "specwright:chatMoveClashes",
       "specwright:chatMove",
+      "specwright:chatStartTakeOver",
+      "specwright:chatProposeCommit",
+      "specwright:chatEndTakeOver",
       "specwright:chatSend",
       "specwright:chatCommands",
       "specwright:chipChoices",
@@ -333,6 +365,10 @@ describe("the typed bridge", () => {
       "specwright:stopRun",
       "specwright:stopWorker",
       "specwright:instruct",
+      "specwright:takeOver",
+      "specwright:handBack",
+      "specwright:discardTakeOver",
+      "specwright:retry",
       "specwright:chooseSavePath",
       "specwright:exportRun",
       "specwright:openPullRequest",
@@ -413,6 +449,52 @@ describe("the typed bridge", () => {
       ["stopRun", "/repos/app", "r1"],
       ["stopWorker", "/repos/app", "r1", 8],
       ["instruct", "/repos/app", "r1", 8, "Use the fake clock"]
+    ])
+  })
+
+  it("takes a ticket over, hands it back or discards it, and retries it through that project's engine and the chat (#64)", async () => {
+    const asked: unknown[] = []
+    const chat = stubChat()
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          chat,
+          engines: {
+            reload: () => {},
+            get: (project) => ({
+              ...fakeEngine(),
+              takeOver: async (spec, run, ticket) => {
+                asked.push(["takeOver", project, spec, run, ticket])
+                return { ticket, branch: `issue-${ticket}`, worktree: "/w", context: "ctx" }
+              },
+              handBack: async (ticket, message) => {
+                asked.push(["handBack", project, ticket, message])
+              },
+              discardTakeOver: async (ticket) => {
+                asked.push(["discardTakeOver", project, ticket])
+              },
+              retry: async (ticket) => {
+                asked.push(["retry", project, ticket])
+              }
+            })
+          }
+        })
+      )
+    )
+    expect(await bridge.takeOver({ project: "/repos/app", spec: 50, run: "r1", ticket: 8 })).toMatchObject({ context: "ctx" })
+    const session = await bridge.chatStartTakeOver({ project: "/repos/app", ticket: 8, label: "#8", context: "ctx", text: "Go on" })
+    expect(session.takeoverTicket).toBe(8)
+    expect(await bridge.chatProposeCommit(session.id)).toBe("Finish it (#8)")
+    await bridge.handBack({ project: "/repos/app", ticket: 8, message: "Finish it (#8)" })
+    await bridge.discardTakeOver({ project: "/repos/app", ticket: 8 })
+    expect((await bridge.chatEndTakeOver(session.id)).takeoverTicket).toBeUndefined()
+    await bridge.retry({ project: "/repos/app", ticket: 8 })
+    expect(chat.sent).toEqual(["takeover 8 Go on"])
+    expect(asked).toEqual([
+      ["takeOver", "/repos/app", 50, "r1", 8],
+      ["handBack", "/repos/app", 8, "Finish it (#8)"],
+      ["discardTakeOver", "/repos/app", 8],
+      ["retry", "/repos/app", 8]
     ])
   })
 

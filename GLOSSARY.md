@@ -39,7 +39,7 @@ A problem the source found while reading a project's specs and tickets (a malfor
 _Avoid_: error, warning (as the noun for the record), lint
 
 **Frontier**:
-The tickets that could start now: open, `ready-for-agent`, owned by me or nobody, and every blocker done. Every other open ticket waits, with each reason it waits (not `ready-for-agent`, owned by someone else, blocked by which blockers).
+The tickets that could start now: open, `ready-for-agent`, owned by me or nobody, and every blocker done. Every other open ticket waits, with each reason it waits (not `ready-for-agent`, owned by someone else, blocked by which blockers, taken over in a session).
 _Avoid_: ready queue, backlog
 
 **Priority**:
@@ -85,7 +85,7 @@ What a worker's agents and gates produce while it builds (agent text, tool calls
 _Avoid_: log (the run log is the run events), PTY, transcript
 
 **Take over**:
-A human stopping a worker and continuing its ticket in a chat session on the ticket's branch; the ticket fails as "taken over", and its work reaches the lane only through a later run (Retry), never by a direct merge.
+A human stopping a worker and continuing its ticket in a chat session on the ticket's branch; the ticket fails as "taken over", and waits as "taken over in a session" while its take-over worktree (`.specwright/worktrees/takeover-<n>`) exists. "Hand back" commits the session's changes on `issue-<n>` and removes the worktree; "Discard take-over" removes it and leaves the branch as it was. Its work reaches the lane only through a later run (Retry), never by a direct merge.
 _Avoid_: hand-off, intervene
 
 **Sandbox image**:

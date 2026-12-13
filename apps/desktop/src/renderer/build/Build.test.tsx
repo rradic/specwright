@@ -217,6 +217,43 @@ describe("Steering a run and how it ends (#55)", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull()
   })
 
+  it("Take over in chat stops the worker into a take-over and opens its session with the take-over's context (#64)", async () => {
+    const asked: unknown[] = []
+    renderBuild({
+      takeOver: async (request) => {
+        asked.push(["takeOver", request])
+        return { ticket: 51, branch: "issue-51", worktree: "/w", context: "## Ticket #51" }
+      },
+      chatStartTakeOver: async (request) => {
+        asked.push(["chatStartTakeOver", request])
+        return { id: "s-9", project: PROJECT, title: "", permissionMode: "default", created: at, updated: at, takeoverTicket: 51 }
+      }
+    })
+    const centre = await screen.findByRole("region", { name: "Worker #51" })
+    fireEvent.click(within(centre).getByRole("button", { name: "Take over in chat" }))
+
+    await waitFor(() => expect(useUiStore.getState().activeTab).toEqual({ kind: "session", ref: "s-9" }))
+    expect(asked).toEqual([
+      ["takeOver", { project: PROJECT, spec: 50, run, ticket: 51 }],
+      [
+        "chatStartTakeOver",
+        {
+          project: PROJECT,
+          ticket: 51,
+          label: "Take-over of #51",
+          context: "## Ticket #51",
+          text: "Continue #51 where the worker stopped."
+        }
+      ]
+    ])
+  })
+
+  it("offers no take-over once the run has ended", async () => {
+    ended({ reason: "stopped" })
+    await screen.findByRole("region", { name: /^Worker #/ })
+    expect(screen.queryByRole("button", { name: "Take over in chat" })).toBeNull()
+  })
+
   it("disables the instruction field with the reason: worker not running, merging, run ended", async () => {
     const bridge = renderBuild({
       runHistory: async () => ({

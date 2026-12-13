@@ -27,6 +27,7 @@ import { useComposerInbox } from "./composerInbox"
 import { CHAT_MODELS, modelName } from "./models"
 import { useNewSession } from "./newSession"
 import { ChatSidebar } from "./Sidebar"
+import { TakeOverActions } from "./TakeOverActions"
 
 type ToolCall = SessionBlock & { kind: "tool-call" }
 type ToolResult = SessionBlock & { kind: "tool-result" }
@@ -189,6 +190,7 @@ function Header({ view }: { view: SessionView }) {
       )}
       <span style={{ flex: 1 }} />
       {session.project === null ? <MakeProject session={session.id} onNotice={setNotice} /> : null}
+      <TakeOverActions session={session} working={status.working} onNotice={setNotice} />
       <ModelPicker session={session.id} model={session.model} onFailure={setNotice} />
       {status.working ? (
         <span role="status" style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: colors.textMuted }}>
