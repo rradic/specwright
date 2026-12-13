@@ -135,6 +135,8 @@ export interface Chat {
   send(session: string, text: string, chips?: readonly Chip[]): Promise<void>
   /** The skills and commands the session's agent loads, for the "/" menu (#60). */
   commands(session: string): Promise<SlashCommand[]>
+  /** The skills and commands a new session in `project` (`null`: none) would load, for the command palette (#84). */
+  projectCommands(project: string | null): Promise<SlashCommand[]>
   /** Stops the session's turn, if one is on. */
   interrupt(session: string): Promise<void>
   rename(session: string, title: string): SessionRecord
@@ -640,6 +642,7 @@ export function createChat({
       return result
     },
     commands: async (id) => slashCommands({ project: record(id).project, home }),
+    projectCommands: (project) => slashCommands({ project, home }),
     interrupt: async (id) => {
       const l = live.get(id)
       if (l?.working && l.connection) await l.connection.interrupt()

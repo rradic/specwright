@@ -85,6 +85,7 @@ function fakeEngine(calls: string[] = []) {
     stopWorker: async () => {},
     instruct: async () => {},
     retry: async () => {},
+    markReady: async () => {},
     takeOver: async (_spec: number, _run: string, ticket: number) => ({
       ticket,
       branch: `issue-${ticket}`,
@@ -211,6 +212,7 @@ function stubChat(): ChatSessions & { sent: string[] } {
     },
     interrupt: async () => {},
     commands: async () => [{ name: "to-spec", description: "Write a spec", source: "user" }],
+    projectCommands: async (project: string | null) => [{ name: project === null ? "scratch" : "to-spec", description: "Write a spec", source: "user" as const }],
     rename: (id, title) => {
       const session = { ...(sessions.get(id) as SessionRecord), title }
       sessions.set(id, session)
@@ -356,6 +358,7 @@ describe("the typed bridge", () => {
       "specwright:chatEndTakeOver",
       "specwright:chatSend",
       "specwright:chatCommands",
+      "specwright:projectCommands",
       "specwright:chipChoices",
       "specwright:chatInterrupt",
       "specwright:chatRename",
@@ -376,6 +379,7 @@ describe("the typed bridge", () => {
       "specwright:knowledgeDocument",
       "specwright:item",
       "specwright:saveItem",
+      "specwright:markReady",
       "specwright:buildPlan",
       "specwright:runs",
       "specwright:runHistory",
@@ -641,6 +645,30 @@ describe("the typed bridge", () => {
     expect(chat.sent).toEqual(['[{"kind":"glossary"}] Read this'])
     expect(await bridge.chatCommands(session.id)).toEqual([{ name: "to-spec", description: "Write a spec", source: "user" }])
     expect(await bridge.chipChoices("/repos/app")).toEqual({ specs: [], adrs: ["docs/adr/0001.md"] })
+  })
+
+  it("lists a project's commands without a session and marks a ticket ready-for-agent through that project's engine (#84)", async () => {
+    const asked: unknown[] = []
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          chat: stubChat(),
+          engines: {
+            reload: () => {},
+            get: (project) => ({
+              ...fakeEngine(),
+              markReady: async (ticket) => {
+                asked.push([project, ticket])
+              }
+            })
+          }
+        })
+      )
+    )
+    expect((await bridge.projectCommands("/repos/app")).map((c) => c.name)).toEqual(["to-spec"])
+    expect((await bridge.projectCommands(null)).map((c) => c.name)).toEqual(["scratch"])
+    await bridge.markReady({ project: "/repos/app", ticket: 8 })
+    expect(asked).toEqual([["/repos/app", 8]])
   })
 
   it("asks the project's engine for its problems and for a problem's file (#67)", async () => {

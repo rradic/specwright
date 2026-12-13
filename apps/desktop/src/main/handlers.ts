@@ -86,6 +86,7 @@ export interface ProjectEngine {
   knowledgeDocument(scope: LibraryScope, path: string): Promise<KnowledgeDocument>
   projectFile(path: string): Promise<ProjectFile>
   saveItem(number: number, body: string, hash: string): Promise<SaveItemResult>
+  markReady(ticket: number): Promise<void>
   /** One of the chat agent's tracker tools, run over the tracker (#62). */
   trackerTool(name: string, input: unknown): Promise<{ readonly text: string; readonly isError: boolean; readonly proposal?: Proposal }>
   publishProposal(proposal: Proposal, hash?: string): Promise<PublishResult>
@@ -103,6 +104,7 @@ export interface ChatSessions {
   status(session: string): SessionStatus
   send(session: string, text: string, chips?: readonly Chip[]): Promise<void>
   commands(session: string): Promise<readonly SlashCommand[]>
+  projectCommands(project: string | null): Promise<readonly SlashCommand[]>
   interrupt(session: string): Promise<void>
   rename(session: string, title: string): SessionRecord
   approve(session: string, id: string, answer: ApprovalAnswer): Promise<void>
@@ -448,6 +450,7 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       return undefined
     },
     chatCommands: (session) => deps.chat.commands(session),
+    projectCommands: (project) => deps.chat.projectCommands(project),
     chipChoices: (project) => deps.engines.get(project).chipChoices(),
     chatRename: ({ session, title }) => deps.chat.rename(session, title),
     chatApprove: async ({ session, id, answer }) => {
@@ -481,6 +484,10 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     knowledge: (project) => deps.engines.get(project).knowledge(),
     knowledgeDocument: ({ project, scope, path }) => deps.engines.get(project).knowledgeDocument(scope, path),
     item: ({ project, number }) => deps.engines.get(project).item(number),
-    saveItem: ({ project, number, body, hash }) => deps.engines.get(project).saveItem(number, body, hash)
+    saveItem: ({ project, number, body, hash }) => deps.engines.get(project).saveItem(number, body, hash),
+    markReady: async ({ project, ticket }) => {
+      await deps.engines.get(project).markReady(ticket)
+      return undefined
+    }
   }
 }

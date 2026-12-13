@@ -821,6 +821,8 @@ export const channels = {
   chatSend: channel<{ readonly session: string; readonly text: string; readonly chips?: readonly Chip[] }, undefined>(),
   /** The skills and commands the session's agent loads, for the "/" menu. */
   chatCommands: channel<string, readonly SlashCommand[]>(),
+  /** The skills and commands a new session in the project (`null`: none) loads, for the command palette (#84). */
+  projectCommands: channel<string | null, readonly SlashCommand[]>(),
   /** What a message in the project can carry as chips: its specs with their tickets, ADRs and glossary. */
   chipChoices: channel<string, ChipChoices>(),
   /** Stops the session's turn. */
@@ -860,6 +862,8 @@ export const channels = {
   item: channel<{ readonly project: string; readonly number: number }, ItemView>(),
   /** Saves the artifact panel's edit of a spec or ticket, refused with theirs when it changed since `hash`. */
   saveItem: channel<{ readonly project: string; readonly number: number; readonly body: string; readonly hash: string }, SaveItemResult>(),
+  /** "Mark ready-for-agent" (#84): adds the label to the ticket through the project's tracker; refused for a closed ticket. */
+  markReady: channel<{ readonly project: string; readonly ticket: number }, undefined>(),
   /** The dry-run: the lane's next round plan, written nowhere (the engine's `plan`). */
   buildPlan: channel<LaneRequest, RoundPlan>(),
   /** The lane's runs, newest first, read from their log folders. */

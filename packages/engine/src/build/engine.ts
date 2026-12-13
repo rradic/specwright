@@ -55,7 +55,7 @@ import {
 } from "@specwright/core"
 import type { Chip } from "../chat/blocks.js"
 import { type Attachment, type ChipChoices, chipChoices, readAttachments } from "../chat/context.js"
-import { type ItemView, readItem, type SaveItemResult, saveItem } from "../chat/items.js"
+import { type ItemView, markReady, readItem, type SaveItemResult, saveItem } from "../chat/items.js"
 import { type Proposal, type PublishResult, publishProposal, runTrackerTool, type ToolAnswer } from "../chat/tracker-tools.js"
 import { NO_GATES, type ProjectConfig } from "../config.js"
 import { githubPulls, type PullRequests } from "../github/pulls.js"
@@ -189,6 +189,8 @@ export interface Engine {
   item(number: number): Promise<ItemView>
   /** Saves the panel's edit of a spec or ticket through the tracker, refused as a value when it changed since `hash` (#61). */
   saveItem(number: number, body: string, hash: string): Promise<SaveItemResult>
+  /** "Mark ready-for-agent" (#84): adds the label through the tracker; `Invalid` for a closed ticket. */
+  markReady(ticket: number): Promise<void>
   /** The Problems tab's list (#67): tracker diagnostics, Touches warnings, unfilled placeholders and each lane's red gate. */
   problems(): Promise<Problem[]>
   /** A project file for the artifact panel (#67), `path` relative to the root; `Invalid` outside the project. */
@@ -1294,6 +1296,7 @@ export function createEngine(options: EngineOptions): Engine {
     attachments: (chips) => readAttachments(chips, { tracker, root }),
     item: (number) => readItem(tracker, number),
     saveItem: (number, body, hash) => saveItem(tracker, number, body, hash),
+    markReady: (ticket) => markReady(tracker, ticket),
     problems: () => collectProblems({ root, config, tracker }),
     projectFile: (path) => readProjectFile(root, path),
     knowledge: () => listKnowledge({ root, home, paths: config.paths }),

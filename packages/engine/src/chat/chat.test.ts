@@ -219,6 +219,17 @@ describe("slash commands and chips (#60)", () => {
     expect((await chat.commands(inProject.id)).map((c) => c.name)).toEqual(["release", "to-spec"])
     expect((await chat.commands(scratch.id)).map((c) => c.name)).toEqual(["to-spec"])
   })
+
+  it("lists a project's slash commands without a session, for the command palette (#84)", async () => {
+    const { chat } = withChips()
+    await mkdir(join(dir, "app", ".claude", "commands"), { recursive: true })
+    await writeFile(join(dir, "app", ".claude", "commands", "release.md"), "---\ndescription: Cut a release\n---\n")
+    await mkdir(join(dir, "home", ".claude", "skills", "to-spec"), { recursive: true })
+    await writeFile(join(dir, "home", ".claude", "skills", "to-spec", "SKILL.md"), "---\ndescription: Write a spec\n---\n")
+
+    expect((await chat.projectCommands(join(dir, "app"))).map((c) => c.name)).toEqual(["release", "to-spec"])
+    expect((await chat.projectCommands(null)).map((c) => c.name)).toEqual(["to-spec"])
+  })
 })
 
 describe("file artifacts (#61)", () => {

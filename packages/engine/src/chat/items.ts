@@ -5,7 +5,8 @@
  * as a value with their text and hash, so the panel can show the diff and offer Overwrite (save
  * again against their hash) or Load theirs.
  */
-import { Conflict, type Tracker } from "../tracker.js"
+import { READY_FOR_AGENT } from "@specwright/core"
+import { Conflict, Invalid, type Tracker } from "../tracker.js"
 
 export type ItemTracker = Pick<Tracker, "item" | "editBody">
 
@@ -36,4 +37,17 @@ export async function saveItem(tracker: ItemTracker, number: number, body: strin
     return { ok: false, theirs: theirs.body, hash: theirs.hash }
   }
   return { ok: true, hash: (await readItem(tracker, number)).hash }
+}
+
+export type ReadyTracker = Pick<Tracker, "item" | "setLabels">
+
+/**
+ * "Mark ready-for-agent" (#84): adds the label to the ticket's own, writing nothing when it has
+ * it already; `Invalid` for a closed ticket, which no run picks up.
+ */
+export async function markReady(tracker: ReadyTracker, number: number): Promise<void> {
+  const { ticket } = (await tracker.item(number)).value
+  if (!ticket.open) throw new Invalid(`#${number} is closed: a closed ticket can't be marked ${READY_FOR_AGENT}.`)
+  if (ticket.labels.includes(READY_FOR_AGENT)) return
+  await tracker.setLabels(number, [...ticket.labels, READY_FOR_AGENT])
 }

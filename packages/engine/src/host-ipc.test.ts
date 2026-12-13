@@ -82,6 +82,9 @@ function scriptedEngine() {
     async retry(ticket) {
       calls.push(["retry", ticket])
     },
+    async markReady(ticket) {
+      calls.push(["markReady", ticket])
+    },
     async startOver(ticket) {
       calls.push(["startOver", ticket])
       throw new Error("A worker is building #3: stop it before starting over.")
