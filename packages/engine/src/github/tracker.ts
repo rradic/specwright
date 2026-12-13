@@ -374,7 +374,8 @@ export function githubTracker(options: GitHubTrackerOptions): GitHubTracker {
       const { number, id } = raw
       if (typeof number !== "number" || typeof id !== "number") throw new Unavailable("GitHub sent no number for the new issue.")
       try {
-        if (item.parent !== undefined) await written(item.parent, api.send("POST", `${path}/issues/${item.parent}/sub_issues`, { sub_issue_id: id }))
+        if (item.parent !== undefined)
+          await written(item.parent, api.send("POST", `${path}/issues/${item.parent}/sub_issues`, { sub_issue_id: id }))
         for (const blocker of item.blockedBy ?? []) {
           const blockerId = await idOf(blocker)
           await written(number, api.send("POST", `${path}/issues/${number}/dependencies/blocked_by`, { issue_id: blockerId }))

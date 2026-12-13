@@ -5,7 +5,8 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { type AppState, openAppState } from "../app-state/app-state.js"
 import { type FakeConnection, fakeChatAgent } from "./agent.fake.js"
-import { type ChatUpdate, createChat } from "./chat.js"
+import { type ChatTracker, type ChatUpdate, createChat } from "./chat.js"
+import type { PublishResult } from "./tracker-tools.js"
 
 let dir: string
 let state: AppState
@@ -466,5 +467,103 @@ describe("the model (#59)", () => {
     const restarted = createChat({ agent, state, scratch: join(dir, "scratch"), now: () => at })
     restarted.send(session.id, "Go on")
     expect(agent.last().options).toMatchObject({ model: "claude-sonnet-5-5", resume: "sdk-1" })
+  })
+})
+
+describe("tracker tools and proposals (ADR 0007, #62)", () => {
+  /** A project tracker that records what it was asked, answering a proposal for `propose_spec`. */
+  const withTracker = (publish: PublishResult = { ok: true, numbers: [9] }) => {
+    const asked: unknown[][] = []
+    const project: ChatTracker = {
+      trackerTool: async (name, input) => {
+        asked.push(["trackerTool", name, input])
+        return name === "propose_spec"
+          ? { text: "Proposed.", isError: false, proposal: { kind: "spec", title: "Spec: Search", body: "None.\n" } }
+          : { text: "#1 Spec: Login", isError: false }
+      },
+      publishProposal: async (proposal, hash) => {
+        asked.push(["publishProposal", proposal, hash])
+        return publish
+      }
+    }
+    const agent = fakeChatAgent()
+    let ids = 0
+    const chat = createChat({
+      agent,
+      state,
+      scratch: join(dir, "scratch"),
+      tracker: () => project,
+      now: () => at,
+      newId: () => `s-${++ids}`
+    })
+    return { agent, chat, asked }
+  }
+  const tool = (connection: FakeConnection, name: string) => {
+    const found = connection.options.inProcessTools?.find((t) => t.name === name)
+    if (found === undefined) throw new Error(`No tool ${name}`)
+    return found
+  }
+
+  it("gives a project session the tracker tools and a session without a project none", () => {
+    const { agent, chat } = withTracker()
+    chat.send(chat.create({ project: "/repos/app" }).id, "Hi")
+    expect(agent.last().options.inProcessTools?.map((t) => t.name)).toEqual([
+      "read_item",
+      "list_specs",
+      "list_tickets",
+      "propose_spec",
+      "propose_tickets",
+      "propose_edit"
+    ])
+    chat.send(chat.create({ project: null }).id, "Hi")
+    expect(agent.last().options.inProcessTools).toBeUndefined()
+  })
+
+  it("answers a read from the project's tracker and shows a proposal as a card, publishing nothing", async () => {
+    const { agent, chat, asked } = withTracker()
+    const session = chat.create({ project: "/repos/app" })
+    chat.send(session.id, "Write a spec")
+    const connection = agent.last()
+    expect(await tool(connection, "list_specs").run({})).toEqual({ text: "#1 Spec: Login", isError: false })
+    expect(await tool(connection, "propose_spec").run({ title: "Spec: Search", body: "None.\n" })).toEqual({
+      text: "Proposed.",
+      isError: false
+    })
+    expect(state.sessionEvents(session.id).at(-1)?.block).toEqual({
+      kind: "proposal",
+      id: "s-2",
+      proposal: { kind: "spec", title: "Spec: Search", body: "None.\n" }
+    })
+    expect(asked.map(([kind]) => kind)).toEqual(["trackerTool", "trackerTool"])
+  })
+
+  it("Accept publishes the proposal and decides the card; Discard decides it writing nothing", async () => {
+    const { agent, chat, asked } = withTracker()
+    const session = chat.create({ project: "/repos/app" })
+    chat.send(session.id, "Write two specs")
+    await tool(agent.last(), "propose_spec").run({})
+    await tool(agent.last(), "propose_spec").run({})
+    expect(await chat.acceptProposal(session.id, "s-2")).toEqual({ ok: true, numbers: [9] })
+    await chat.discardProposal(session.id, "s-3")
+    expect(
+      state
+        .sessionEvents(session.id)
+        .slice(-2)
+        .map((e) => e.block)
+    ).toEqual([
+      { kind: "proposal-decision", id: "s-2", decision: "accepted", numbers: [9] },
+      { kind: "proposal-decision", id: "s-3", decision: "discarded" }
+    ])
+    expect(asked.filter(([kind]) => kind === "publishProposal")).toHaveLength(1)
+    await expect(chat.acceptProposal(session.id, "s-3")).rejects.toThrow("already discarded")
+  })
+
+  it("a publish that failed and was rolled back leaves the card undecided, with why", async () => {
+    const { agent, chat } = withTracker({ ok: false, reason: 'Creating "Zoom" failed: down. Took back #7.' })
+    const session = chat.create({ project: "/repos/app" })
+    chat.send(session.id, "Cut tickets")
+    await tool(agent.last(), "propose_spec").run({})
+    expect(await chat.acceptProposal(session.id, "s-2")).toEqual({ ok: false, reason: 'Creating "Zoom" failed: down. Took back #7.' })
+    expect(state.sessionEvents(session.id).at(-1)?.block.kind).toBe("proposal")
   })
 })

@@ -18,16 +18,23 @@
  * runs the input as asked) or `{ behavior: "deny", message }`; and `Query.setPermissionMode(mode)`.
  * For the model (#59): `Query.setModel(model)`, which the SDK documents as "Change the model used
  * for subsequent responses", available in streaming input mode.
+ * For the tracker tools (#62): `createSdkMcpServer({ name, tools })` with `tool(name, description,
+ * zodShape, handler)`, whose handler answers an MCP `CallToolResult` (`content` of `text` parts,
+ * `isError`), passed in the top-level `mcpServers`; and `allowedTools`, which lets tools run without
+ * `canUseTool`.
  */
 import {
   type CanUseTool,
+  createSdkMcpServer,
   type HookCallbackMatcher,
   type Options,
   query,
   type SDKMessage,
-  type SDKUserMessage
+  type SDKUserMessage,
+  type SdkMcpToolDefinition,
+  tool
 } from "@anthropic-ai/claude-agent-sdk"
-import type { AgentEvent, AgentOptions, ChatAgent, ToolHooks } from "./agent.js"
+import type { AgentEvent, AgentOptions, AgentTool, ChatAgent, ToolHooks } from "./agent.js"
 import type { PermissionMode } from "./blocks.js"
 import { FILE_TOOLS } from "./chat.js"
 
@@ -129,6 +136,26 @@ function canUseTool(approve: NonNullable<AgentOptions["approve"]>): CanUseTool {
       : { behavior: "deny", message: "The user denied this tool use." }
 }
 
+/** The in-process MCP server the chat's own tools are served on; the agent sees `mcp__specwright__<tool>`. */
+export const TOOL_SERVER = "specwright"
+
+/** A chat tool as the SDK's in-process tool: its text answer as an MCP tool result. */
+// biome-ignore lint/suspicious/noExplicitAny: the SDK's own list type, `createSdkMcpServer`'s `tools`, is `SdkMcpToolDefinition<any>`.
+export function sdkTool(t: AgentTool): SdkMcpToolDefinition<any> {
+  return tool(t.name, t.description, t.input, async (args: unknown) => {
+    const { text, isError } = await t.run(args)
+    return { content: [{ type: "text", text }], isError }
+  })
+}
+
+/** The options that give the agent the chat's own tools, allowed without asking: they publish nothing. */
+function inProcess(tools: readonly AgentTool[]): Pick<Options, "mcpServers" | "allowedTools"> {
+  return {
+    mcpServers: { [TOOL_SERVER]: createSdkMcpServer({ name: TOOL_SERVER, tools: tools.map(sdkTool) }) },
+    allowedTools: tools.map((t) => `mcp__${TOOL_SERVER}__${t.name}`)
+  }
+}
+
 /** A prompt stream the chat pushes messages into, ending when the session closes. */
 function promptStream() {
   const pending: SDKUserMessage[] = []
@@ -174,7 +201,8 @@ export function sdkChatAgent(run: QueryFn = query): ChatAgent {
           ...(options.model === undefined ? {} : { model: options.model }),
           ...(options.resume === undefined ? {} : { resume: options.resume }),
           ...(options.tools === undefined ? {} : { hooks: toolHooks(options.tools) }),
-          ...(options.approve === undefined ? {} : { canUseTool: canUseTool(options.approve) })
+          ...(options.approve === undefined ? {} : { canUseTool: canUseTool(options.approve) }),
+          ...(options.inProcessTools === undefined ? {} : inProcess(options.inProcessTools))
         }
       })
       let interrupted = false

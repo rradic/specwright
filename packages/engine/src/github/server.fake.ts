@@ -307,8 +307,14 @@ export async function fakeGitHub(repo = "acme/widgets"): Promise<FakeGitHub> {
     const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [])
     if (method === "POST" && rest === "issues") {
       if (typeof body.title !== "string" || body.title === "") return send(res, 422, JSON.stringify({ message: "Validation Failed" }))
-      const number = Math.max(0, ...[...issues.values()].filter((i) => i.repo === repo).map((i) => i.number), ...pulls.map((p) => p.number ?? 0)) + 1
-      const created = fake.add({ number, title: body.title, body: typeof body.body === "string" ? body.body : null, labels: strings(body.labels) })
+      const number =
+        Math.max(0, ...[...issues.values()].filter((i) => i.repo === repo).map((i) => i.number), ...pulls.map((p) => p.number ?? 0)) + 1
+      const created = fake.add({
+        number,
+        title: body.title,
+        body: typeof body.body === "string" ? body.body : null,
+        labels: strings(body.labels)
+      })
       return send(res, 201, JSON.stringify(json(created)))
     }
     const link = /^issues\/(\d+)\/(sub_issues|dependencies\/blocked_by)$/.exec(rest)

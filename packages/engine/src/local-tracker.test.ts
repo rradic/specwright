@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { simpleGit } from "simple-git"
 import { describe, expect, test, vi } from "vitest"
+import { trackerToolsContract } from "./chat/tracker-tools.contract.js"
 import { type Change, type Conflict, type Diagnostic, localTracker, type Tracker } from "./index.js"
 import { type SeedItem, type SeedLane, trackerContract } from "./tracker.contract.js"
 
@@ -118,6 +119,7 @@ async function laneCommits(
 }
 
 trackerContract("local", seeded, { numbering: true, lanesInReads: true })
+trackerToolsContract("local", seeded)
 
 const SPEC = "---\nid: 1\ntitle: Ticket graph\nstatus: open\nlabels: [spec]\nblocked_by: []\n---\n\n## Problem\n"
 const ticket = (id: number, extra = "", body = "## What to build\n\nIt.\n") =>

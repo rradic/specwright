@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest"
+import { trackerToolsContract } from "./chat/tracker-tools.contract.js"
 import { fakeClock } from "./clock.fake.js"
 import { type FakeGitHub, fakeGitHub } from "./github/server.fake.js"
 import { type Change, type Conflict, type GitHubTrackerOptions, githubTracker, RateLimited } from "./index.js"
@@ -21,6 +22,11 @@ trackerContract(
   },
   { numbering: false, lanesInReads: false }
 )
+
+trackerToolsContract("github", async (items, lanes) => {
+  fake.seed(items, lanes)
+  return tracker()
+})
 
 const MINUTE = 60_000
 

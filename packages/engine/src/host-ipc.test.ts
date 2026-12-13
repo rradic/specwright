@@ -147,6 +147,14 @@ function scriptedEngine() {
       calls.push(["saveItem", number, body, hash])
       return { ok: false, theirs: "Theirs\n", hash: "h2" }
     },
+    async trackerTool(name, input) {
+      calls.push(["trackerTool", name, input])
+      return { text: "#1 Spec: Login (open, 0 tickets)", isError: false }
+    },
+    async publishProposal(proposal, hash) {
+      calls.push(["publishProposal", proposal, hash])
+      return { ok: true, numbers: [7] }
+    },
     subscribeOverview(onUpdate) {
       overviews.add(onUpdate)
       return () => overviews.delete(onUpdate)
