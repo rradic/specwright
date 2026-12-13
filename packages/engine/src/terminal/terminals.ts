@@ -3,6 +3,7 @@
  * window, each started in the project's root through the `Pty` port. Shells live while the window
  * is open and are never restored after a restart.
  */
+import { createShellCommands, plainText, type ShellCommands } from "./commands.js"
 import type { PtySize, SpawnPty } from "./pty.js"
 
 /** What a project's window hears of its shells: output, with how much the shell has sent in all, or that it exited. */
@@ -18,12 +19,25 @@ export interface ShellView {
   readonly end: number
 }
 
+/**
+ * What ⌘I attaches of a shell (#66): its last command's output when the shell runs with
+ * integration (zsh and bash), else its last 200 lines.
+ */
+export type ShellOutput =
+  | { readonly source: "command"; readonly command: string; readonly exitCode?: number; readonly text: string }
+  | { readonly source: "lines"; readonly text: string }
+
+/** How many lines ⌘I takes of a shell without integration. */
+export const FALLBACK_LINES = 200
+
 export interface TerminalsOptions {
   readonly spawn: SpawnPty
   /** Sends an event to the project's window. */
   readonly emit: (project: string, event: TerminalEvent) => void
   /** How many characters of each shell's latest output `list` keeps for a panel that mounts again. */
   readonly scrollback?: number
+  /** The clock commands are timed by, in milliseconds. */
+  readonly now?: () => number
 }
 
 export interface Terminals {
@@ -37,6 +51,8 @@ export interface Terminals {
   closeAll(project: string): void
   /** The project's open shells, in the order they opened. */
   list(project: string): readonly ShellView[]
+  /** What ⌘I attaches of the shell; `undefined` when it has shown nothing yet or is not open. */
+  lastOutput(shell: string): ShellOutput | undefined
 }
 
 /** About 2,000 lines of 100 columns. */
@@ -47,11 +63,12 @@ interface Shell {
   readonly project: string
   readonly number: number
   readonly pty: ReturnType<SpawnPty>
+  readonly commands: ShellCommands
   output: string
   end: number
 }
 
-export function createTerminals({ spawn, emit, scrollback = SCROLLBACK }: TerminalsOptions): Terminals {
+export function createTerminals({ spawn, emit, scrollback = SCROLLBACK, now = Date.now }: TerminalsOptions): Terminals {
   const shells = new Map<string, Shell>()
   const numbers = new Map<string, number>()
   let next = 0
@@ -69,10 +86,13 @@ export function createTerminals({ spawn, emit, scrollback = SCROLLBACK }: Termin
       const number = (numbers.get(project) ?? 0) + 1
       numbers.set(project, number)
       const pty = spawn({ cwd: project, cols: size.cols, rows: size.rows })
-      const shell: Shell = { id, project, number, pty, output: "", end: 0 }
+      const shell: Shell = { id, project, number, pty, commands: createShellCommands({ now }), output: "", end: 0 }
       shells.set(id, shell)
-      pty.onData((data) => {
+      pty.onData((raw) => {
         if (shells.get(id) !== shell) return
+        // Each command's end gains its duration, so a view that mounts later draws the same blocks.
+        const data = shell.commands.feed(raw)
+        if (data === "") return
         shell.output = (shell.output + data).slice(-scrollback)
         shell.end += data.length
         emit(project, { kind: "output", shell: id, data, end: shell.end })
@@ -92,6 +112,17 @@ export function createTerminals({ spawn, emit, scrollback = SCROLLBACK }: Termin
       numbers.delete(project)
     },
     list: (project) =>
-      [...shells.values()].filter((shell) => shell.project === project).map(({ id, number, output, end }) => ({ id, number, output, end }))
+      [...shells.values()].filter((shell) => shell.project === project).map(({ id, number, output, end }) => ({ id, number, output, end })),
+    lastOutput(id) {
+      const shell = shells.get(id)
+      if (shell === undefined) return undefined
+      const last = shell.commands.last()
+      if (last !== undefined) {
+        const { command, exitCode, output } = last
+        return { source: "command", command, ...(exitCode === undefined ? {} : { exitCode }), text: output }
+      }
+      const text = plainText(shell.output).split("\n").slice(-FALLBACK_LINES).join("\n")
+      return text === "" ? undefined : { source: "lines", text }
+    }
   }
 }

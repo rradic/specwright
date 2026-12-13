@@ -131,5 +131,9 @@ A file, spec or ticket an agent wrote or proposed in a session, shown as a card 
 _Avoid_: attachment, output, document
 
 **Chip**:
-A spec, ticket, ADR or the glossary attached to a chat message from the composer. Its content is read when the message is sent, not when the chip is added, and goes above the message; the transcript shows it as a chip.
+A spec, ticket, ADR or the glossary attached to a chat message from the composer. Its content is read when the message is sent, not when the chip is added, and goes above the message; the transcript shows it as a chip. Terminal output ⌘I attaches (the selection, else the last command's output, else a shell's last 200 lines) is a chip too, but carries the text it took.
 _Avoid_: context file, mention
+
+**Command block**:
+One command a shell of the terminal panel ran, drawn with its exit status and duration. A shell marks its prompts and commands (OSC 133) only with Specwright's shell integration, which zsh and bash load at start without the user's rc files being changed; any other shell is a plain terminal without blocks.
+_Avoid_: cell, output block (that is a worker's)

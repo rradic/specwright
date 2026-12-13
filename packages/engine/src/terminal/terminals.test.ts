@@ -5,12 +5,14 @@ import { createTerminals, type TerminalEvent } from "./terminals.js"
 function setup(scrollback?: number) {
   const ptys = fakePtys()
   const events: { project: string; event: TerminalEvent }[] = []
+  const time = { now: 0 }
   const terminals = createTerminals({
     spawn: ptys.spawn,
     emit: (project, event) => events.push({ project, event }),
+    now: () => time.now,
     ...(scrollback === undefined ? {} : { scrollback })
   })
-  return { ptys, events, terminals }
+  return { ptys, events, terminals, time }
 }
 
 describe("the terminal's shells (#65)", () => {
@@ -95,5 +97,37 @@ describe("the terminal's shells (#65)", () => {
     terminals.close(a.id)
     expect(terminals.open("/p", { cols: 80, rows: 24 }).number).toBe(3)
     expect(terminals.open("/q", { cols: 80, rows: 24 }).number).toBe(1)
+  })
+})
+
+const mark = (body: string) => `\x1b]133;${body}\x07`
+
+describe("⌘I's output of a shell (#66)", () => {
+  it("is the last command's output as plain text when the shell runs with integration", () => {
+    const { ptys, events, terminals, time } = setup()
+    const a = terminals.open("/p", { cols: 80, rows: 24 })
+    ptys.made[0]?.data(`${mark("A")}$ ${mark("B")}`)
+    ptys.made[0]?.data(`${mark("C;cmdline_url=pnpm%20test")}\x1b[31m1 failed\x1b[0m\r\n`)
+    time.now = 900
+    ptys.made[0]?.data(`${mark("D;1")}${mark("A")}$ ${mark("B")}`)
+    expect(terminals.lastOutput(a.id)).toEqual({ source: "command", command: "pnpm test", exitCode: 1, text: "1 failed" })
+    // The panel gets each command's end with its duration, and `end` counts what it got.
+    const sent = events.map((e) => (e.event.kind === "output" ? e.event.data : "")).join("")
+    expect(sent).toContain(mark("D;1;duration=900"))
+    expect(events.at(-1)?.event).toMatchObject({ end: sent.length })
+  })
+
+  it("is the shell's last 200 lines without integration", () => {
+    const { ptys, terminals } = setup()
+    const a = terminals.open("/p", { cols: 80, rows: 24 })
+    expect(terminals.lastOutput(a.id)).toBeUndefined()
+    const lines = Array.from({ length: 250 }, (_, i) => `line ${i + 1}`)
+    ptys.made[0]?.data(`${lines.join("\r\n")}\r\n$ `)
+    const output = terminals.lastOutput(a.id)
+    expect(output?.source).toBe("lines")
+    const shown = output?.text.split("\n") ?? []
+    expect(shown).toHaveLength(200)
+    expect(shown[0]).toBe("line 52")
+    expect(shown.at(-1)).toBe("$")
   })
 })
