@@ -9,10 +9,10 @@ import { readFile, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import type { AppState, SessionRecord } from "../app-state/app-state.js"
+import { MODELS } from "../setup/plan.js"
 import type { AgentConnection, AgentEvent, ChatAgent, ToolUse } from "./agent.js"
 import type { ApprovalAnswer, ArtifactDecision, Chip, PermissionMode, SessionBlock, SessionEvent } from "./blocks.js"
 import { type Attachment, type SlashCommand, slashCommands } from "./context.js"
-import { MODELS } from "../setup/plan.js"
 
 /** Where sessions without a project run, one folder each. */
 export const SCRATCH = join(homedir(), ".specwright", "scratch")

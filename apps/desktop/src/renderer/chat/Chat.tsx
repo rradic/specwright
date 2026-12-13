@@ -14,16 +14,17 @@ import { ArtifactCard } from "../artifacts/ArtifactCard"
 import { ArtifactPanel } from "../artifacts/ArtifactPanel"
 import { useArtifactPanel } from "../artifacts/store"
 import { useBridge } from "../bridge/BridgeProvider"
-import { chatSessionKey, useChatSession } from "../data/chat"
-import { useProject } from "../data/ProjectData"
+import { chatSessionKey, useChatSession, useChipChoices } from "../data/chat"
 import { t } from "../i18n/t"
 import { secondaryButton } from "../settings/buttons"
-import { changeTabs } from "../shell/changeTabs"
 import { type TerminalLayout, TerminalPanel } from "../terminal/TerminalPanel"
 import { colors, fonts, radius, target } from "../theme/tokens"
 import { useUiStore } from "../ui/store"
 import { ApprovalCard } from "./ApprovalCard"
 import { useComposerInbox } from "./composerInbox"
+import { CHAT_MODELS, modelName } from "./models"
+import { useNewSession } from "./newSession"
+import { ChatSidebar } from "./Sidebar"
 
 type ToolCall = SessionBlock & { kind: "tool-call" }
 type ToolResult = SessionBlock & { kind: "tool-result" }
@@ -48,6 +49,7 @@ export function Chat() {
   }
   return (
     <div style={{ height: "100%", display: "flex", minHeight: 0 }}>
+      <ChatSidebar active={session} />
       <section aria-label={t("chat.label")} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
         {session === undefined ? <NoSession /> : <SessionPane key={session} id={session} />}
       </section>
@@ -66,20 +68,11 @@ export function Chat() {
   )
 }
 
-/** No session tab is active: the one action is to start one. */
+/** No session tab is active: the one action is to start one, on the agent picker's model. */
 function NoSession() {
-  const bridge = useBridge()
-  const project = useProject()
+  const newSession = useNewSession()
   const [notice, setNotice] = useState<string>()
-  const start = async () => {
-    try {
-      const session = await bridge.chatCreate({ project })
-      const failure = await changeTabs(bridge, project, (ui) => ui.openTab({ kind: "session", ref: session.id }))
-      if (failure !== undefined) setNotice(t("shell.tabs.notSaved", { reason: reasonOf(failure) }))
-    } catch (e) {
-      setNotice(t("chat.notCreated", { reason: reasonOf(e) }))
-    }
-  }
+  const start = async () => setNotice(await newSession())
   return (
     <div style={{ margin: "auto", display: "flex", flexDirection: "column", alignItems: "center", gap: 12, padding: 32 }}>
       <p style={{ margin: 0, color: colors.textMuted, fontSize: 13 }}>{t("chat.empty")}</p>
@@ -192,6 +185,7 @@ function Header({ view }: { view: SessionView }) {
         </form>
       )}
       <span style={{ flex: 1 }} />
+      <ModelPicker session={session.id} model={session.model} onFailure={setNotice} />
       {status.working ? (
         <span role="status" style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: colors.textMuted }}>
           <WorkingDot />
@@ -462,8 +456,7 @@ function useCommands(session: string, query: string | undefined) {
 
 /** The attach menu: everything the project offers as a chip, those already added left out. */
 function AttachMenu({ project, added, onPick }: { project: string; added: readonly PendingChip[]; onPick: (chip: PendingChip) => void }) {
-  const bridge = useBridge()
-  const { data, error } = useQuery({ queryKey: ["chipChoices", project], queryFn: () => bridge.chipChoices(project) })
+  const { data, error } = useChipChoices(project)
   if (error) return <p style={menuNote}>{t("chat.chips.notRead", { reason: reasonOf(error) })}</p>
   if (data === undefined) return <p style={menuNote}>{t("chat.chips.loading")}</p>
   const offered = choicesOf(data).filter((c) => !added.some((a) => sameChip(a.chip, c.chip)))
@@ -677,6 +670,43 @@ function ModePicker({ session, mode, onFailure }: { session: string; mode: Permi
       {MODES.map((m) => (
         <option key={m.mode} value={m.mode}>
           {t(m.label)}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+/**
+ * The session's own model (#59), changed for its next response on; a change shows at once and is
+ * rolled back on a failure. A session stored without one runs Claude Code's default.
+ */
+function ModelPicker({ session, model, onFailure }: { session: string; model: string | undefined; onFailure: (notice: string) => void }) {
+  const bridge = useBridge()
+  const client = useQueryClient()
+  const setModel = (next: string | undefined) =>
+    client.setQueryData<SessionView>(chatSessionKey(session), (v) => {
+      if (v === undefined) return v
+      const { model: _, ...rest } = v.session
+      return { ...v, session: next === undefined ? rest : { ...rest, model: next } }
+    })
+  const change = (next: string) => {
+    const before = model
+    setModel(next)
+    bridge.chatSetModel({ session, model: next }).then(
+      (saved) => client.setQueryData<SessionView>(chatSessionKey(session), (v) => (v ? { ...v, session: saved } : v)),
+      (e: unknown) => {
+        setModel(before)
+        onFailure(t("chat.model.failed", { reason: reasonOf(e) }))
+      }
+    )
+  }
+  const known = model !== undefined && CHAT_MODELS.some((m) => m.id === model)
+  return (
+    <select aria-label={t("chat.model.label")} value={model ?? ""} onChange={(e) => change(e.target.value)} style={field}>
+      {known ? null : <option value={model ?? ""}>{model === undefined ? t("chat.model.agentDefault") : model}</option>}
+      {CHAT_MODELS.map((m) => (
+        <option key={m.id} value={m.id}>
+          {modelName(m.id)}
         </option>
       ))}
     </select>

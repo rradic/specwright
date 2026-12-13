@@ -58,6 +58,49 @@ beforeEach(() => {
   useUiStore.setState({ ...initialUiState, tabs: [{ kind: "session", ref: "s-1" }], activeTab: { kind: "session", ref: "s-1" } })
 })
 
+describe("the session's model (#59)", () => {
+  it("shows the session's model in its header and changes it", async () => {
+    const changed: unknown[] = []
+    renderChat(
+      { session: { ...session, model: "claude-opus-5-5" }, status: { working: false, queued: [] }, events: [] },
+      {
+        chatSetModel: async (payload) => {
+          changed.push(payload)
+          return { ...session, model: payload.model }
+        }
+      }
+    )
+    const select = (await screen.findByRole("combobox", { name: "Model" })) as HTMLSelectElement
+    expect(select.value).toBe("claude-opus-5-5")
+    expect(
+      within(select)
+        .getAllByRole("option")
+        .map((o) => o.textContent)
+    ).toEqual(["Opus", "Sonnet", "Haiku"])
+
+    fireEvent.change(select, { target: { value: "claude-sonnet-5-5" } })
+
+    await waitFor(() => expect(select.value).toBe("claude-sonnet-5-5"))
+    expect(changed).toEqual([{ session: "s-1", model: "claude-sonnet-5-5" }])
+  })
+
+  it("puts the model back with the reason when the change fails", async () => {
+    renderChat(
+      { session: { ...session, model: "claude-opus-5-5" }, status: { working: false, queued: [] }, events: [] },
+      {
+        chatSetModel: async () => {
+          throw new Error("No session s-1")
+        }
+      }
+    )
+    const select = (await screen.findByRole("combobox", { name: "Model" })) as HTMLSelectElement
+    fireEvent.change(select, { target: { value: "claude-haiku-5-5" } })
+
+    expect(await screen.findByText("Model not changed: No session s-1")).toBeTruthy()
+    expect(select.value).toBe("claude-opus-5-5")
+  })
+})
+
 describe("Chat (#57)", () => {
   it("shows the user's message, the agent's text, and a tool step as a collapsed pill that opens", async () => {
     renderChat({
@@ -197,7 +240,7 @@ describe("slash commands and chips (#60)", () => {
   it("adds chips from the composer, removes one, and sends the rest with the message", async () => {
     const { calls } = renderChat(idle, {
       chipChoices: async () => ({
-        specs: [{ number: 50, title: "Build, chat and terminal", tickets: [{ number: 60, title: "Chat sidebar" }] }],
+        specs: [{ number: 50, title: "Build, chat and terminal", tickets: [{ number: 60, title: "Chat sidebar", state: "ready" }] }],
         adrs: ["docs/adr/0007-tracker-tools.md"],
         glossary: "GLOSSARY.md"
       })
