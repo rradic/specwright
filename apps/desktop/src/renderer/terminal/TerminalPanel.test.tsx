@@ -1,7 +1,8 @@
 import { QueryClient } from "@tanstack/react-query"
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { beforeEach, describe, expect, it } from "vitest"
-import type { ShellOutput, ShellView } from "../../shared/bridge"
+import type { Problem, ShellOutput, ShellView } from "../../shared/bridge"
+import { initialArtifactPanel, useArtifactPanel } from "../artifacts/store"
 import { BridgeProvider } from "../bridge/BridgeProvider"
 import { createFakeBridge, type FakeBridgeImpl } from "../bridge/fakeBridge"
 import { Chat } from "../chat/Chat"
@@ -48,6 +49,7 @@ const shellTabs = () =>
 
 beforeEach(() => {
   useUiStore.setState(initialUiState)
+  useArtifactPanel.setState(initialArtifactPanel)
 })
 
 describe("the terminal panel (#65)", () => {
@@ -190,5 +192,106 @@ describe("⌘I (#66)", () => {
     await waitFor(() => expect(shellTabs()).toEqual(["Shell 1"]))
     pressCmdI()
     expect((await within(panel()).findByRole("alert")).textContent).toBe("Open a session to ask about this output.")
+  })
+})
+
+/** One of each kind the engine collects, as `problems` returns them. */
+const PROBLEMS: readonly Problem[] = [
+  {
+    source: "tracker",
+    level: "error",
+    kind: "malformed",
+    message: "Skipped: no title.",
+    target: { kind: "file", path: "specs/1-chat/4-sidebar.md" }
+  },
+  { source: "tracker", level: "warning", kind: "orphan", message: "No spec has it.", target: { kind: "file", path: "specs/9-stray.md" } },
+  {
+    source: "touches",
+    level: "warning",
+    ticket: 7,
+    message: "`desktop:chatt` is new in this project; did you mean `desktop:chat`?",
+    target: { kind: "item", number: 7 }
+  },
+  { source: "placeholder", level: "warning", name: "STYLE_GUIDE", target: { kind: "file", path: ".specwright/prompts/implementer.md" } },
+  {
+    source: "gate",
+    level: "error",
+    spec: 1,
+    lane: "spec-1-chat",
+    gate: "merge",
+    at: "2026-12-01T10:00:05.000Z",
+    ticket: 4,
+    target: { kind: "gate", spec: 1, run: "2026-12-01T10-00-00Z", ticket: 4 }
+  }
+]
+
+describe("the Problems tab (#67)", () => {
+  const openProblems = async () => {
+    const tab = await within(panel()).findByRole("tab", { name: "Problems 5" })
+    fireEvent.click(tab)
+    return within(panel()).getByRole("tabpanel", { name: "Problems 5" })
+  }
+  const group = (list: HTMLElement, name: string) =>
+    within(within(list).getByRole("group", { name }))
+      .getAllByRole("button")
+      .map((b) => b.textContent)
+
+  it("shows the count on its tab and lists the problems grouped by where they come from", async () => {
+    renderPanel([], { problems: async () => PROBLEMS })
+    const list = await openProblems()
+
+    expect(group(list, "Tracker")).toEqual(["ErrorSkipped: no title.specs/1-chat/4-sidebar.md", "WarningNo spec has it.specs/9-stray.md"])
+    expect(group(list, "Touches")).toEqual(["Warning`desktop:chatt` is new in this project; did you mean `desktop:chat`?#7"])
+    expect(group(list, "Prompt placeholders")).toEqual([
+      "Warning{{STYLE_GUIDE}} is not filled by anything.specwright/prompts/implementer.md"
+    ])
+    expect(group(list, "Gates")).toEqual(["Errorspec-1-chat: the merge gate is red on #4.Open the gate's output"])
+  })
+
+  it("says so when there are no problems, with no count on the tab", async () => {
+    renderPanel()
+    fireEvent.click(within(panel()).getByRole("tab", { name: "Problems" }))
+    expect(within(panel()).getByRole("tabpanel", { name: "Problems" }).textContent).toContain("No problems.")
+  })
+
+  it("opens a file in the artifact panel, read-only", async () => {
+    const read: unknown[] = []
+    renderPanel([], {
+      problems: async () => PROBLEMS,
+      projectFile: async (payload) => {
+        read.push(payload)
+        return { path: payload.path, content: "Build {{ISSUE}}.\n\nMind {{STYLE_GUIDE}}.\n" }
+      }
+    })
+    const list = await openProblems()
+    fireEvent.click(within(list).getByRole("button", { name: /STYLE_GUIDE/ }))
+
+    const artifacts = screen.getByRole("region", { name: "Artifacts" })
+    await waitFor(() => expect(within(artifacts).getByRole("tab", { name: ".specwright/prompts/implementer.md" })).toBeTruthy())
+    await waitFor(() => expect(artifacts.textContent).toContain("Mind {{STYLE_GUIDE}}."))
+    expect(read).toEqual([{ project: PROJECT, path: ".specwright/prompts/implementer.md" }])
+  })
+
+  it("opens a ticket in the artifact panel", async () => {
+    renderPanel([], {
+      problems: async () => PROBLEMS,
+      item: async ({ number }) => ({ number, title: "Terminal tabs", body: "## Touches\n\n- `desktop:chatt`\n", hash: "h" })
+    })
+    const list = await openProblems()
+    fireEvent.click(within(list).getByRole("button", { name: /desktop:chatt/ }))
+
+    const artifacts = screen.getByRole("region", { name: "Artifacts" })
+    await waitFor(() => expect(within(artifacts).getByRole("tab", { name: "#7 Terminal tabs" })).toBeTruthy())
+  })
+
+  it("opens a red gate's output on the lane's Build screen, on the worker it checked", async () => {
+    renderPanel([], { problems: async () => PROBLEMS })
+    const list = await openProblems()
+    fireEvent.click(within(list).getByRole("button", { name: /merge gate is red/ }))
+
+    const ui = useUiStore.getState()
+    expect(ui.activeTab).toEqual({ kind: "run", ref: "1" })
+    expect(ui.screens["run:1"]).toBe("build")
+    expect(ui.buildFocus).toEqual({ spec: 1, run: "2026-12-01T10-00-00Z", ticket: 4 })
   })
 })

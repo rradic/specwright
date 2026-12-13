@@ -102,6 +102,8 @@ export function createProjectEngines(
       chipChoices: watch(() => engine.chipChoices()),
       attachments: watch((chips: readonly Chip[]) => engine.attachments(chips)),
       item: watch((number: number) => engine.item(number)),
+      problems: watch(() => engine.problems()),
+      projectFile: watch((path: string) => engine.projectFile(path)),
       saveItem: watch((number: number, body: string, hash: string) => engine.saveItem(number, body, hash)),
       trackerTool: watch((name: string, input: unknown) => engine.trackerTool(name, input)),
       publishProposal: watch((proposal: Proposal, hash?: string) => engine.publishProposal(proposal, hash))
@@ -191,6 +193,8 @@ function exitedEngine(code: number): EngineProcess["engine"] {
     chipChoices: fail,
     attachments: fail,
     item: fail,
+    problems: fail,
+    projectFile: fail,
     saveItem: fail,
     trackerTool: fail,
     publishProposal: fail,

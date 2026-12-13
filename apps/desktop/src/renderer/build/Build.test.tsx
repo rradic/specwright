@@ -437,6 +437,16 @@ describe("The run log (#53)", () => {
     expect(messages(log)).toEqual(["Worker started", "Implement started", "$ pnpm test", "Failed: gate red", "Bash git status"])
   })
 
+  it("opens on a red gate's output from Problems: its worker selected and the Tests filter on (#67)", async () => {
+    useUiStore.getState().openGateOutput({ spec: 50, run, ticket: 52 })
+    renderBuild({ liveRuns: async () => [], runHistory: async () => recorded })
+    const log = await screen.findByRole("region", { name: "Run log" })
+    expect(await screen.findByRole("region", { name: "Worker #52" })).toBeTruthy()
+    expect(within(log).getByRole("button", { name: "Tests" }).getAttribute("aria-pressed")).toBe("true")
+    await waitFor(() => expect(messages(log)).toEqual(["Merge gate passed", "$ pnpm test", "Lane-end gate failed"]))
+    expect(useUiStore.getState().buildFocus).toBeUndefined()
+  })
+
   it("marks a live run as live", async () => {
     renderBuild()
     const log = await screen.findByRole("region", { name: "Run log" })

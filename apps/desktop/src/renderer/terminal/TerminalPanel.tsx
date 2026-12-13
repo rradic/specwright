@@ -6,9 +6,11 @@ import type { ShellEvent, ShellOutput, ShellView } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 import { type TerminalChip, useComposerInbox } from "../chat/composerInbox"
 import { useProject } from "../data/ProjectData"
+import { useProblems } from "../data/problems"
 import { t } from "../i18n/t"
 import { secondaryButton } from "../settings/buttons"
 import { colors, fonts, radius, target } from "../theme/tokens"
+import { Problems } from "./Problems"
 
 /** How the panel shares the right column with the artifact panel: beside it, hidden to a bar, or in its place. */
 export type TerminalLayout = "normal" | "hidden" | "maximized"
@@ -54,7 +56,7 @@ function outputChip(number: number, output: ShellOutput): TerminalChip {
 
 /**
  * The terminal panel (spec #50, ticket #65), in the Chat screen's right column under the artifact
- * panel: tabs Terminal and Problems, several shells that main starts in the project's root, hide,
+ * panel: tabs Terminal and Problems (with its count, #67), several shells that main starts in the project's root, hide,
  * maximize and ⌃`. Shells live in main while the window is open, so the panel shows the ones still
  * open when it mounts again. On zsh and bash each command is a block with its exit status and
  * duration (#66); ⌘I puts the selection, else the shell's last command's output (else its last
@@ -64,6 +66,7 @@ export function TerminalPanel({ layout, onLayout, session }: TerminalPanelProps)
   const bridge = useBridge()
   const project = useProject()
   const [tab, setTab] = useState<PanelTab>("terminal")
+  const { data: problems = [], error: problemsError } = useProblems(project)
   const [shells, setShells] = useState<OpenShells>([])
   const [active, setActive] = useState<string>()
   const [error, setError] = useState<string>()
@@ -189,7 +192,11 @@ export function TerminalPanel({ layout, onLayout, session }: TerminalPanelProps)
                 onClick={() => setTab(name)}
                 style={tabStyle(tab === name)}
               >
-                {t(name === "terminal" ? "terminal.tab.terminal" : "terminal.tab.problems")}
+                {name === "terminal"
+                  ? t("terminal.tab.terminal")
+                  : problems.length === 0
+                    ? t("terminal.tab.problems")
+                    : t("terminal.tab.problemsCount", { count: problems.length })}
               </button>
             ))}
           </div>
@@ -211,7 +218,13 @@ export function TerminalPanel({ layout, onLayout, session }: TerminalPanelProps)
       </div>
       {layout === "hidden" || tab !== "problems" ? null : (
         <div role="tabpanel" id={tabId("problems-panel")} aria-labelledby={tabId("problems")} style={{ padding: 16 }}>
-          <p style={note}>{t("terminal.problems.empty")}</p>
+          {problemsError ? (
+            <p role="alert" style={note}>
+              {t("terminal.problems.notRead", { reason: problemsError instanceof Error ? problemsError.message : String(problemsError) })}
+            </p>
+          ) : (
+            <Problems problems={problems} />
+          )}
         </div>
       )}
       {/* Always mounted, only hidden: a shell's view keeps its scrollback, so it never asks main for it again. */}

@@ -20,7 +20,8 @@ export function RunLog({
   live,
   events,
   blocks,
-  selected
+  selected,
+  initialFilter = "all"
 }: {
   spec: number
   run: string
@@ -29,8 +30,10 @@ export function RunLog({
   events: readonly RunEvent[]
   blocks: readonly OutputBlock[]
   selected: number | undefined
+  /** The filter the log opens on: Tests when Problems opened a gate's output (#67). */
+  initialFilter?: LogFilter
 }) {
-  const [filter, setFilter] = useState<LogFilter>("all")
+  const [filter, setFilter] = useState<LogFilter>(initialFilter)
   const [onlySelected, setOnlySelected] = useState(false)
   const lines = useMemo(() => runLog(events, blocks), [events, blocks])
   const shown = filterRunLog(lines, filter, onlySelected ? (selected ?? 0) : undefined)

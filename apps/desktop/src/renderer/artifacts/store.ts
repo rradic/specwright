@@ -4,8 +4,11 @@ import { create } from "zustand"
 export type PanelTab =
   | { readonly kind: "file"; readonly session: string; readonly id: string; readonly path: string }
   | { readonly kind: "item"; readonly number: number }
+  /** A project file a problem names (#67), `path` relative to the root, read-only. */
+  | { readonly kind: "path"; readonly path: string }
 
-export const panelTabKey = (tab: PanelTab): string => (tab.kind === "file" ? `file:${tab.session}:${tab.id}` : `item:${tab.number}`)
+export const panelTabKey = (tab: PanelTab): string =>
+  tab.kind === "file" ? `file:${tab.session}:${tab.id}` : tab.kind === "item" ? `item:${tab.number}` : `path:${tab.path}`
 
 /** The artifact panel's tabs in a window: open ones, the active one, and whether it fills the Chat screen. */
 export interface ArtifactPanelState {

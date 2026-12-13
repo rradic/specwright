@@ -86,7 +86,9 @@ function fakeEngine(calls: string[] = []) {
     item: async (number: number) => ({ number, title: "Login", body: "Body\n", hash: "h1" }),
     saveItem: async (): Promise<SaveItemResult> => ({ ok: true, hash: "h2" }),
     trackerTool: async () => ({ text: "", isError: false }),
-    publishProposal: async (): Promise<PublishResult> => ({ ok: true, numbers: [] })
+    publishProposal: async (): Promise<PublishResult> => ({ ok: true, numbers: [] }),
+    problems: async () => [],
+    projectFile: async (path: string) => ({ path, content: "" })
   }
 }
 
@@ -320,6 +322,8 @@ describe("the typed bridge", () => {
       "specwright:chatSaveFile",
       "specwright:chatAcceptProposal",
       "specwright:chatDiscardProposal",
+      "specwright:problems",
+      "specwright:projectFile",
       "specwright:item",
       "specwright:saveItem",
       "specwright:buildPlan",
@@ -537,6 +541,36 @@ describe("the typed bridge", () => {
     expect(chat.sent).toEqual(['[{"kind":"glossary"}] Read this'])
     expect(await bridge.chatCommands(session.id)).toEqual([{ name: "to-spec", description: "Write a spec", source: "user" }])
     expect(await bridge.chipChoices("/repos/app")).toEqual({ specs: [], adrs: ["docs/adr/0001.md"] })
+  })
+
+  it("asks the project's engine for its problems and for a problem's file (#67)", async () => {
+    const asked: string[] = []
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          engines: {
+            reload: () => {},
+            get: (project) => ({
+              ...fakeEngine(),
+              problems: async () => {
+                asked.push(project)
+                return [{ source: "placeholder", level: "warning", name: "STYLE", target: { kind: "file", path: ".specwright/rules.md" } }]
+              },
+              projectFile: async (path: string) => ({ path, content: `${project}:${path}` })
+            })
+          }
+        })
+      )
+    )
+
+    expect(await bridge.problems("/repos/app")).toEqual([
+      { source: "placeholder", level: "warning", name: "STYLE", target: { kind: "file", path: ".specwright/rules.md" } }
+    ])
+    expect(asked).toEqual(["/repos/app"])
+    expect(await bridge.projectFile({ project: "/repos/app", path: ".specwright/rules.md" })).toEqual({
+      path: ".specwright/rules.md",
+      content: "/repos/app:.specwright/rules.md"
+    })
   })
 
   it("answers a session's approval card and changes its permission mode through the chat (#58)", async () => {
