@@ -31,6 +31,8 @@ import {
   type PublishResult,
   type RecentProject,
   type RoundPlan,
+  type RuleItem,
+  type RuleScope,
   type RunHistory,
   type RunSummary,
   type SandboxRuntime,
@@ -46,6 +48,8 @@ import {
   type SettingsResult,
   type ShellOutput,
   type ShellView,
+  type SkillItem,
+  type SkillScope,
   type SlashCommand,
   type Started,
   sessionOf,
@@ -84,6 +88,10 @@ export interface ProjectEngine {
   problems(): Promise<readonly Problem[]>
   knowledge(): Promise<KnowledgeList>
   knowledgeDocument(scope: LibraryScope, path: string): Promise<KnowledgeDocument>
+  rules(): Promise<readonly RuleItem[]>
+  ruleDocument(scope: RuleScope, path: string): Promise<{ readonly content: string }>
+  skills(): Promise<readonly SkillItem[]>
+  skillDocument(scope: SkillScope, path: string): Promise<{ readonly content: string }>
   projectFile(path: string): Promise<ProjectFile>
   saveItem(number: number, body: string, hash: string): Promise<SaveItemResult>
   markReady(ticket: number): Promise<void>
@@ -483,6 +491,10 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     projectFile: ({ project, path }) => deps.engines.get(project).projectFile(path),
     knowledge: (project) => deps.engines.get(project).knowledge(),
     knowledgeDocument: ({ project, scope, path }) => deps.engines.get(project).knowledgeDocument(scope, path),
+    rules: (project) => deps.engines.get(project).rules(),
+    ruleDocument: ({ project, scope, path }) => deps.engines.get(project).ruleDocument(scope, path),
+    skills: (project) => deps.engines.get(project).skills(),
+    skillDocument: ({ project, scope, path }) => deps.engines.get(project).skillDocument(scope, path),
     item: ({ project, number }) => deps.engines.get(project).item(number),
     saveItem: ({ project, number, body, hash }) => deps.engines.get(project).saveItem(number, body, hash),
     markReady: async ({ project, ticket }) => {

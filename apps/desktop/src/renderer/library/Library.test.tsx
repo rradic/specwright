@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query"
 import { fireEvent, render, screen, within } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
-import type { KnowledgeDocument, KnowledgeList } from "../../shared/bridge"
+import type { KnowledgeDocument, KnowledgeList, RuleItem, SkillItem } from "../../shared/bridge"
 import { BridgeProvider } from "../bridge/BridgeProvider"
 import { createFakeBridge, type FakeBridgeImpl } from "../bridge/fakeBridge"
 import { ProjectData } from "../data/ProjectData"
@@ -49,10 +49,61 @@ const DOCUMENTS: Record<string, KnowledgeDocument> = {
   "docs/brief.md": { content: "# The brief\n\nWhat Specwright is." }
 }
 
+const RULES: RuleItem[] = [
+  { group: "claude", scope: "project", path: "CLAUDE.md", title: "Specwright" },
+  { group: "claude", scope: "project", path: "packages/core/CLAUDE.md", title: "Core" },
+  { group: "claude", scope: "global", path: ".claude/CLAUDE.md", title: "Mine" },
+  { group: "agent", scope: "project", path: ".specwright/agent-rules/ui.md", title: "How we build UI" },
+  { group: "agent", scope: "global", path: ".specwright/agent-rules/solid.md", title: "SOLID" },
+  { group: "build", prompt: "implementer", state: "default", scope: "engine", path: "implementer.md" },
+  { group: "build", prompt: "reviewer", state: "customized", scope: "project", path: ".specwright/prompts/reviewer.md" },
+  { group: "build", prompt: "fixer", state: "default", scope: "engine", path: "fixer.md" },
+  { group: "build", prompt: "rules", state: "default", scope: "engine", path: "rules.md" }
+]
+
+const SKILLS: SkillItem[] = [
+  {
+    scope: "project",
+    kind: "skill",
+    name: "grill-with-docs",
+    path: ".claude/skills/grill-with-docs/SKILL.md",
+    description: "Grill a plan against the docs",
+    readOnly: false
+  },
+  { scope: "project", kind: "command", name: "to-tickets", path: ".claude/commands/to-tickets.md", readOnly: false },
+  {
+    scope: "global",
+    kind: "skill",
+    name: "tdd",
+    path: ".claude/skills/tdd/SKILL.md",
+    description: "Red, green, refactor",
+    readOnly: false
+  },
+  {
+    scope: "plugin",
+    kind: "skill",
+    name: "deep-review",
+    plugin: "review-kit",
+    path: ".claude/plugins/review-kit/skills/deep-review/SKILL.md",
+    description: "Review deeply",
+    readOnly: true
+  }
+]
+
 function renderLibrary(overrides: FakeBridgeImpl = {}) {
   const asked: string[] = []
   const bridge = createFakeBridge({
     knowledge: async () => KNOWLEDGE,
+    rules: async () => RULES,
+    skills: async () => SKILLS,
+    ruleDocument: async ({ scope, path }) => {
+      asked.push(`rule ${scope}:${path}`)
+      return { content: `# ${path}\n\nThe rule's text.` }
+    },
+    skillDocument: async ({ scope, path }) => {
+      asked.push(`skill ${scope}:${path}`)
+      return { content: `# ${path}\n\nThe skill's text.` }
+    },
     knowledgeDocument: async ({ scope, path }) => {
       asked.push(`${scope}:${path}`)
       const doc = DOCUMENTS[path]
@@ -87,13 +138,8 @@ describe("Library", () => {
     renderLibrary()
 
     expect(await screen.findByRole("tab", { name: "Knowledge 5" })).toHaveProperty("ariaSelected", "true")
-    expect(screen.getByRole("tab", { name: "Rules 0" })).toBeTruthy()
-    expect(screen.getByRole("tab", { name: "Skills 0" })).toBeTruthy()
-
-    fireEvent.click(screen.getByRole("tab", { name: "Rules 0" }))
-    expect(screen.getByText("No rules yet.")).toBeTruthy()
-    fireEvent.click(screen.getByRole("tab", { name: "Skills 0" }))
-    expect(screen.getByText("No skills yet.")).toBeTruthy()
+    expect(await screen.findByRole("tab", { name: "Rules 9" })).toBeTruthy()
+    expect(await screen.findByRole("tab", { name: "Skills 4" })).toBeTruthy()
   })
 
   it("groups the knowledge by Project and Global", async () => {
@@ -204,5 +250,113 @@ describe("Library", () => {
     })
 
     expect(await screen.findByText("Invalid paths.knowledge in project.yaml")).toBeTruthy()
+  })
+})
+
+const rows = (group: HTMLElement) =>
+  within(group)
+    .getAllByRole("button")
+    .map((b) => b.textContent)
+
+describe("Library: Rules", () => {
+  it("shows the three groups, Claude Code's labelled as always loaded, build prompts as Default (engine) or Customized", async () => {
+    renderLibrary()
+    fireEvent.click(await screen.findByRole("tab", { name: "Rules 9" }))
+
+    const claude = await screen.findByRole("region", { name: "Claude Code always loads this" })
+    expect(rows(claude)).toEqual(["SpecwrightCLAUDE.md", "Corepackages/core/CLAUDE.md", "MineGlobal~/.claude/CLAUDE.md"])
+    expect(rows(screen.getByRole("region", { name: "Agent rules" }))).toEqual([
+      "How we build UI.specwright/agent-rules/ui.md",
+      "SOLIDGlobal~/.specwright/agent-rules/solid.md"
+    ])
+    expect(rows(screen.getByRole("region", { name: "Build prompts" }))).toEqual([
+      "ImplementerDefault (engine)",
+      "ReviewerCustomized.specwright/prompts/reviewer.md",
+      "FixerDefault (engine)",
+      "Build rules (engine)Default (engine)"
+    ])
+  })
+
+  it("previews a selected rule, saying Claude Code always loads it", async () => {
+    const { asked } = renderLibrary()
+    fireEvent.click(await screen.findByRole("tab", { name: "Rules 9" }))
+
+    fireEvent.click(await screen.findByRole("button", { name: /Core/ }))
+
+    const preview = await screen.findByRole("region", { name: "Preview" })
+    expect(await within(preview).findByText("The rule's text.")).toBeTruthy()
+    expect(within(preview).getByText("Claude Code always loads this")).toBeTruthy()
+    expect(asked).toEqual(["rule project:packages/core/CLAUDE.md"])
+  })
+
+  it("previews a default build prompt from the engine", async () => {
+    const { asked } = renderLibrary()
+    fireEvent.click(await screen.findByRole("tab", { name: "Rules 9" }))
+
+    fireEvent.click(await screen.findByRole("button", { name: /Fixer/ }))
+
+    const preview = await screen.findByRole("region", { name: "Preview" })
+    expect(await within(preview).findByText("The rule's text.")).toBeTruthy()
+    expect(within(preview).getByText("Default (engine)")).toBeTruthy()
+    expect(asked).toEqual(["rule engine:fixer.md"])
+  })
+
+  it("says where it looked when there are no Claude Code rules and no agent rules", async () => {
+    renderLibrary({ rules: async () => RULES.filter((r) => r.group === "build") })
+    fireEvent.click(await screen.findByRole("tab", { name: "Rules 4" }))
+
+    expect(
+      within(screen.getByRole("region", { name: "Claude Code always loads this" })).getByText(
+        "No CLAUDE.md, .claude/rules/ or ~/.claude/ rules."
+      )
+    ).toBeTruthy()
+    expect(
+      within(screen.getByRole("region", { name: "Agent rules" })).getByText(
+        "No agent rules in .specwright/agent-rules/ or ~/.specwright/agent-rules/."
+      )
+    ).toBeTruthy()
+  })
+})
+
+describe("Library: Skills", () => {
+  it("groups skills by Project, Global and Plugins with their descriptions, plugin skills read-only", async () => {
+    renderLibrary()
+    fireEvent.click(await screen.findByRole("tab", { name: "Skills 4" }))
+
+    expect(rows(await screen.findByRole("region", { name: "Project" }))).toEqual([
+      "/grill-with-docsGrill a plan against the docs",
+      "/to-ticketsCommandNo description."
+    ])
+    expect(rows(screen.getByRole("region", { name: "Global" }))).toEqual(["/tddRed, green, refactor"])
+    expect(rows(screen.getByRole("region", { name: "Plugins" }))).toEqual(["/review-kit:deep-reviewRead-onlyReview deeply"])
+  })
+
+  it("previews a selected skill", async () => {
+    const { asked } = renderLibrary()
+    fireEvent.click(await screen.findByRole("tab", { name: "Skills 4" }))
+
+    fireEvent.click(await screen.findByRole("button", { name: /tdd/ }))
+
+    expect(await within(await screen.findByRole("region", { name: "Preview" })).findByText("The skill's text.")).toBeTruthy()
+    expect(asked).toEqual(["skill global:.claude/skills/tdd/SKILL.md"])
+  })
+
+  it("says, for each scope without skills, where it looked", async () => {
+    renderLibrary({ skills: async () => [] })
+    fireEvent.click(await screen.findByRole("tab", { name: "Skills 0" }))
+
+    expect(await screen.findByText("No skills or commands in .claude/skills/ or .claude/commands/.")).toBeTruthy()
+    expect(screen.getByText("No skills or commands in ~/.claude/skills/ or ~/.claude/commands/.")).toBeTruthy()
+    expect(screen.getByText("No plugin skills.")).toBeTruthy()
+  })
+
+  it("filters skills by name or description", async () => {
+    renderLibrary()
+    fireEvent.click(await screen.findByRole("tab", { name: "Skills 4" }))
+    await screen.findByRole("region", { name: "Project" })
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "Filter" }), { target: { value: "red, green" } })
+    expect(rows(screen.getByRole("region", { name: "Global" }))).toEqual(["/tddRed, green, refactor"])
+    expect(screen.queryByRole("region", { name: "Project" })).toBeNull()
   })
 })

@@ -70,7 +70,7 @@ const exists = (path: string) =>
   )
 
 /** Every `.md` file under `folder`, relative to it and sorted; none when it doesn't exist. Hidden folders and `node_modules` are skipped. */
-async function markdownUnder(folder: string): Promise<string[]> {
+export async function markdownUnder(folder: string): Promise<string[]> {
   const entries = await readdir(folder, { withFileTypes: true, recursive: true }).catch(() => [])
   return entries
     .filter((e) => e.isFile() && e.name.toLowerCase().endsWith(".md"))
@@ -79,7 +79,8 @@ async function markdownUnder(folder: string): Promise<string[]> {
     .sort()
 }
 
-async function titleOf(file: string, path: string): Promise<string> {
+/** A file's first `# ` heading, else its file name without `.md`. */
+export async function titleOf(file: string, path: string): Promise<string> {
   const text = await readFile(file, "utf8").catch(() => "")
   const heading = /^#[ \t]+(.+?)[ \t#]*$/m.exec(text)?.[1]
   return heading ?? (path.split("/").pop() ?? path).replace(/\.md$/i, "")

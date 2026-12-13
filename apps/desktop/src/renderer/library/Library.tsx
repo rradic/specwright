@@ -1,11 +1,13 @@
 import { type CSSProperties, type ReactNode, useState } from "react"
-import type { KnowledgeDocument, KnowledgeItem, KnowledgeList, LibraryScope } from "../../shared/bridge"
+import type { KnowledgeDocument, KnowledgeItem, KnowledgeList, LibraryScope, RuleItem, SkillItem } from "../../shared/bridge"
 import { Markdown } from "../artifacts/Markdown"
-import { useKnowledge, useKnowledgeDocument } from "../data/library"
+import { useKnowledge, useKnowledgeDocument, useRules, useSkills } from "../data/library"
 import { useProject } from "../data/ProjectData"
 import { type MessageKey, t } from "../i18n/t"
 import { reasonOf } from "../reasonOf"
 import { colors, fonts, radius, target } from "../theme/tokens"
+import { badge, groupHeading, ItemGroup, ItemRow, note } from "./parts"
+import { RuleGroups, RulePreview, SkillGroups, SkillPreview } from "./RulesAndSkills"
 
 type LibraryTab = "knowledge" | "rules" | "skills"
 
@@ -17,19 +19,32 @@ const tabLabel: Record<LibraryTab, MessageKey> = {
 
 const scopeLabel: Record<LibraryScope, MessageKey> = { project: "library.scope.project", global: "library.scope.global" }
 
+/** What Preview shows: one item of one tab. */
+type Selected =
+  | { readonly tab: "knowledge"; readonly item: KnowledgeItem }
+  | { readonly tab: "rules"; readonly item: RuleItem }
+  | { readonly tab: "skills"; readonly item: SkillItem }
+
 /**
- * The Library screen (spec #70, ticket #71): tabs Knowledge, Rules and Skills with their counts,
- * a filter, the items grouped by Project and Global, and the selected one in Preview with an ADR's
- * status, Cited by and glossary terms. Read-only; Rules and Skills fill in with Library 02.
+ * The Library screen (spec #70, tickets #71 and #72): tabs Knowledge, Rules and Skills with their
+ * counts, a filter, each tab's groups, and the selected item in Preview (an ADR with its status,
+ * Cited by and glossary terms). Read-only.
  */
 export function Library() {
   const project = useProject()
-  const { data, error } = useKnowledge(project)
+  const knowledge = useKnowledge(project)
+  const rules = useRules(project)
+  const skills = useSkills(project)
   const [tab, setTab] = useState<LibraryTab>("knowledge")
   const [query, setQuery] = useState("")
-  const [selected, setSelected] = useState<KnowledgeItem>()
+  const [selected, setSelected] = useState<Selected>()
 
-  const counts: Record<LibraryTab, number> = { knowledge: data?.items.length ?? 0, rules: 0, skills: 0 }
+  const counts: Record<LibraryTab, number> = {
+    knowledge: knowledge.data?.items.length ?? 0,
+    rules: rules.data?.length ?? 0,
+    skills: skills.data?.length ?? 0
+  }
+  const shown = selected?.tab === tab ? selected : undefined
 
   return (
     <div style={{ display: "flex", height: "100%", minHeight: 0 }}>
@@ -57,28 +72,67 @@ export function Library() {
           style={filterInput}
         />
         <div role="tabpanel" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          {tab !== "knowledge" ? (
-            <p style={note}>{t(tab === "rules" ? "library.rules.empty" : "library.skills.empty")}</p>
-          ) : error ? (
-            <p role="alert" style={note}>
-              {reasonOf(error)}
-            </p>
-          ) : data === undefined ? (
-            <p style={note}>{t("library.loading")}</p>
+          {tab === "knowledge" ? (
+            <Loaded query={knowledge}>
+              {(data) => (
+                <KnowledgeGroups
+                  knowledge={data}
+                  query={query}
+                  selected={shown?.tab === "knowledge" ? shown.item : undefined}
+                  onSelect={(item) => setSelected({ tab: "knowledge", item })}
+                />
+              )}
+            </Loaded>
+          ) : tab === "rules" ? (
+            <Loaded query={rules}>
+              {(data) => (
+                <RuleGroups
+                  rules={data}
+                  query={query}
+                  selected={shown?.tab === "rules" ? shown.item : undefined}
+                  onSelect={(item) => setSelected({ tab: "rules", item })}
+                />
+              )}
+            </Loaded>
           ) : (
-            <KnowledgeGroups knowledge={data} query={query} selected={selected} onSelect={setSelected} />
+            <Loaded query={skills}>
+              {(data) => (
+                <SkillGroups
+                  skills={data}
+                  query={query}
+                  selected={shown?.tab === "skills" ? shown.item : undefined}
+                  onSelect={(item) => setSelected({ tab: "skills", item })}
+                />
+              )}
+            </Loaded>
           )}
         </div>
       </nav>
       <main style={{ flex: 1, minWidth: 0, overflow: "auto", padding: "24px 32px" }}>
-        {tab === "knowledge" && selected !== undefined ? (
-          <Preview key={`${selected.scope}:${selected.path}`} project={project} item={selected} />
-        ) : (
+        {shown === undefined ? (
           <p style={note}>{t("library.preview.none")}</p>
+        ) : shown.tab === "knowledge" ? (
+          <Preview key={`${shown.item.scope}:${shown.item.path}`} project={project} item={shown.item} />
+        ) : shown.tab === "rules" ? (
+          <RulePreview key={`${shown.item.scope}:${shown.item.path}`} project={project} rule={shown.item} />
+        ) : (
+          <SkillPreview key={`${shown.item.scope}:${shown.item.path}`} project={project} skill={shown.item} />
         )}
       </main>
     </div>
   )
+}
+
+/** A tab's list once read: the reason when it couldn't be, "Reading…" until it is. */
+function Loaded<T>({ query, children }: { query: { data: T | undefined; error: unknown }; children: (data: T) => ReactNode }) {
+  if (query.error)
+    return (
+      <p role="alert" style={note}>
+        {reasonOf(query.error)}
+      </p>
+    )
+  if (query.data === undefined) return <p style={note}>{t("library.loading")}</p>
+  return children(query.data)
 }
 
 const matches = (item: KnowledgeItem, query: string) => {
@@ -116,33 +170,17 @@ function KnowledgeGroups({
     const notes = scope === "global" && items.length > 0 ? [] : empties[scope]
     if (items.length === 0 && notes.length === 0) return null
     return (
-      <section key={scope} aria-label={t(scopeLabel[scope])} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-        <h2 style={groupHeading}>{t(scopeLabel[scope])}</h2>
-        {items.map((item) => {
-          const active = selected?.scope === item.scope && selected.path === item.path
-          return (
-            <button
-              key={item.path}
-              type="button"
-              aria-current={active ? "true" : undefined}
-              onClick={() => onSelect(item)}
-              style={{
-                ...row,
-                background: active ? colors.raised : "transparent",
-                borderLeftColor: active ? colors.accent : "transparent"
-              }}
-            >
-              <span style={{ fontSize: 13, color: colors.text }}>{item.title}</span>
-              <span style={{ fontSize: 11.5, color: colors.textSubtle, fontFamily: fonts.mono }}>{item.path}</span>
-            </button>
-          )
-        })}
-        {notes.map((text) => (
-          <p key={text} style={note}>
-            {text}
-          </p>
+      <ItemGroup key={scope} title={t(scopeLabel[scope])} notes={notes}>
+        {items.map((item) => (
+          <ItemRow
+            key={item.path}
+            active={selected?.scope === item.scope && selected.path === item.path}
+            onSelect={() => onSelect(item)}
+            title={item.title}
+            detail={item.path}
+          />
         ))}
-      </section>
+      </ItemGroup>
     )
   })
 }
@@ -250,42 +288,6 @@ const filterInput: CSSProperties = {
   color: colors.text,
   fontFamily: fonts.sans,
   fontSize: 13
-}
-
-const row: CSSProperties = {
-  minHeight: target,
-  display: "flex",
-  flexDirection: "column",
-  alignItems: "flex-start",
-  gap: 2,
-  padding: "6px 8px",
-  border: "none",
-  borderLeft: "2px solid transparent",
-  borderRadius: radius.control,
-  textAlign: "left",
-  cursor: "pointer",
-  fontFamily: fonts.sans
-}
-
-const groupHeading: CSSProperties = {
-  margin: "4px 0",
-  fontSize: 11.5,
-  fontWeight: 600,
-  textTransform: "uppercase",
-  letterSpacing: 0.4,
-  color: colors.textSubtle
-}
-
-const note: CSSProperties = { margin: 0, fontSize: 12.5, color: colors.textMuted, lineHeight: 1.5 }
-
-/** A neutral badge: an ADR's status is no ticket state, so it takes no status colour (CODING_STANDARDS, Screens 1). */
-const badge: CSSProperties = {
-  alignSelf: "flex-start",
-  padding: "2px 8px",
-  border: `1px solid ${colors.border}`,
-  borderRadius: 999,
-  fontSize: 12,
-  color: colors.text
 }
 
 const list: CSSProperties = { margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }

@@ -184,6 +184,18 @@ function scriptedEngine() {
       calls.push(["knowledgeDocument", scope, path])
       return { content: "" }
     },
+    async rules() {
+      return []
+    },
+    async ruleDocument() {
+      return { content: "" }
+    },
+    async skills() {
+      return []
+    },
+    async skillDocument() {
+      return { content: "" }
+    },
     async trackerTool(name, input) {
       calls.push(["trackerTool", name, input])
       return { text: "#1 Spec: Login (open, 0 tickets)", isError: false }

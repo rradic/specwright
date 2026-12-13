@@ -11,7 +11,8 @@ import { fileURLToPath } from "node:url"
 import type { AgentRole, ProjectConfig } from "../config.js"
 import { NO_GATES, PROJECT_DIR } from "../config.js"
 
-const DEFAULTS = fileURLToPath(new URL("./defaults/", import.meta.url))
+/** The folder holding the engine's default prompts and `rules.md`. */
+export const DEFAULT_PROMPTS = fileURLToPath(new URL("./defaults/", import.meta.url))
 
 /**
  * What the run gives a role's prompt. Each value is inserted as written, never scanned for placeholders.
@@ -130,6 +131,6 @@ async function resolveFile(root: string, path: string): Promise<{ text: string; 
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
   }
-  const fallback = join(DEFAULTS, path.replace(/^prompts[/\\]/, ""))
+  const fallback = join(DEFAULT_PROMPTS, path.replace(/^prompts[/\\]/, ""))
   return { text: await readFile(fallback, "utf8"), from: "default", file: fallback }
 }

@@ -109,7 +109,11 @@ function fakeEngine(calls: string[] = []) {
         global: "/home/u/.specwright/knowledge"
       }
     }),
-    knowledgeDocument: async () => ({ content: "" })
+    knowledgeDocument: async () => ({ content: "" }),
+    rules: async () => [],
+    ruleDocument: async () => ({ content: "" }),
+    skills: async () => [],
+    skillDocument: async () => ({ content: "" })
   }
 }
 
@@ -379,6 +383,10 @@ describe("the typed bridge", () => {
       "specwright:projectFile",
       "specwright:knowledge",
       "specwright:knowledgeDocument",
+      "specwright:rules",
+      "specwright:ruleDocument",
+      "specwright:skills",
+      "specwright:skillDocument",
       "specwright:item",
       "specwright:saveItem",
       "specwright:markReady",

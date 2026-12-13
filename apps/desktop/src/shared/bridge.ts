@@ -511,6 +511,39 @@ export interface KnowledgeList {
   }
 }
 
+/** Where a rule's file is: the project, the user's home, or the engine's default prompts (the engine's `RuleScope`, #72). */
+export type RuleScope = LibraryScope | "engine"
+
+/** A build prompt the engine ships and a project may customize (ADR 0004). */
+export type BuildPrompt = "implementer" | "reviewer" | "fixer" | "rules"
+
+/**
+ * A rule in the Library (the engine's `RuleItem`, #72): `claude` is always loaded by Claude Code,
+ * `agent` is an agent rule, `build` a build prompt, Default (engine) or Customized.
+ */
+export type RuleItem =
+  | { readonly group: "claude" | "agent"; readonly scope: LibraryScope; readonly path: string; readonly title: string }
+  | {
+      readonly group: "build"
+      readonly prompt: BuildPrompt
+      readonly state: "default" | "customized"
+      readonly scope: "engine" | "project"
+      readonly path: string
+    }
+
+export type SkillScope = LibraryScope | "plugin"
+
+/** A skill or slash command in the Library (the engine's `SkillItem`, #72); a plugin's is read-only. */
+export interface SkillItem {
+  readonly scope: SkillScope
+  readonly kind: "skill" | "command"
+  readonly name: string
+  readonly plugin?: string
+  readonly path: string
+  readonly description?: string
+  readonly readOnly: boolean
+}
+
 /** A spec or ticket citing an ADR (core's `Citation`). */
 export interface Citation {
   readonly number: number
@@ -858,6 +891,14 @@ export const channels = {
   knowledge: channel<string, KnowledgeList>(),
   /** A knowledge document with an ADR's metadata, for the Library's Preview (#71). */
   knowledgeDocument: channel<{ readonly project: string; readonly scope: LibraryScope; readonly path: string }, KnowledgeDocument>(),
+  /** The Library's rules: what Claude Code always loads, the agent rules and the build prompts (#72). */
+  rules: channel<string, readonly RuleItem[]>(),
+  /** A listed rule's text, for the Library's Preview (#72). */
+  ruleDocument: channel<{ readonly project: string; readonly scope: RuleScope; readonly path: string }, { readonly content: string }>(),
+  /** The Library's skills and commands: the project's, the user's and the plugins' (#72). */
+  skills: channel<string, readonly SkillItem[]>(),
+  /** A listed skill's text, for the Library's Preview (#72). */
+  skillDocument: channel<{ readonly project: string; readonly scope: SkillScope; readonly path: string }, { readonly content: string }>(),
   /** A spec or ticket for the artifact panel. */
   item: channel<{ readonly project: string; readonly number: number }, ItemView>(),
   /** Saves the artifact panel's edit of a spec or ticket, refused with theirs when it changed since `hash`. */
