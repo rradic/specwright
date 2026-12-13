@@ -30,6 +30,10 @@ _Avoid_: scope, area, lock
 A ticket (or spec) that must be done before another can start.
 _Avoid_: dependency, prerequisite
 
+**Git prerequisite**:
+What a folder needs from git before a lane can be cut from it: a repository, a git identity (`user.name` and `user.email`) to commit under, and a first commit on the base. Onboarding asks for the first two; the Overview says nothing can build until the last exists and offers "Create initial commit". Not a **Blocker**, which is between tickets.
+_Avoid_: blocker, requirement
+
 **Diagnostic**:
 A problem the source found while reading a project's specs and tickets (a malformed file, a duplicate number, a missing parent, a blocker cycle, a blocker in another repo), reported with the file and the reason instead of stopping the read. An item with an error-level diagnostic is left out of every build.
 _Avoid_: error, warning (as the noun for the record), lint
@@ -56,6 +60,10 @@ _Avoid_: sandcastle, AFK loop
 One start of the build on one lane; it plays rounds until nothing is ready or the round cap is hit. At most one run per lane at a time.
 _Avoid_: job, session
 
+**Live run**:
+A run between its `run.start` and its end: its `run.finish`, a `lock.takeover` naming it as the dead run, or its project's engine process exiting. Derived from run events alone; while any run is live the app keeps a tray icon, and quitting asks Stop or Keep in background (ADR 0003).
+_Avoid_: active build, running job
+
 **Run event**:
 One thing that happened in a run (`run.start`, `round.start`, `worker.start`, `step.start`, `step.finish`, `gate.result` (preflight, merge or lane-end, passed or not), `worker.failed`, `worker.merged`, `decision.raised`, `tracker.waiting`, `lock.takeover` (a start took over a dead run's lock), `instruction.dropped` (the worker finished before an instruction reached it), `round.finish`, and `run.finish` with why the run ended: `done`, `nothing-ready`, `round-cap`, `stopped`, `rate-limited`, `lane-conflict` or `error`), naming its run, lane and time; one schema in core, sent over IPC and written as one line of `events.jsonl`.
 _Avoid_: log line, message
@@ -81,7 +89,7 @@ A human stopping a worker and continuing its ticket in a chat session on the tic
 _Avoid_: hand-off, intervene
 
 **Sandbox image**:
-The container image every sandbox of a project runs: built from the project's `.specwright/Dockerfile`, else the engine's default, and tagged `specwright-<repo-slug>:<hash of the Dockerfile>`, so editing the Dockerfile means building a new image before the next run.
+The container image every sandbox of a project runs: built from the project's `.specwright/Dockerfile`, else the engine's default, and tagged `specwright-<repo-slug>:<hash of the Dockerfile>`, so editing the Dockerfile means building a new image before the next run. While only an earlier Dockerfile's image exists, the image is **stale**: the app says "Dockerfile changed: Rebuild image" and rebuilds only when asked.
 _Avoid_: container (one image runs many containers)
 
 **Role**:
@@ -113,6 +121,10 @@ _Avoid_: TODO, warning
 **Session**:
 A chat with an agent, belonging to a project (or to no project). A worker is not a session.
 _Avoid_: conversation, thread, chat (as a noun for the record)
+
+**Tab**:
+One open context in a project's window: a spec, a run, or onboarding. Its dot shows that context's state by shape and text label, never a chosen colour; the activity bar chooses which screen of it shows, and a project's tabs come back when it reopens.
+_Avoid_: document, editor (for the open context)
 
 **Artifact**:
 A file, spec or ticket an agent wrote or proposed in a session, shown as a card the human accepts or discards. A file is already on disk and discarding restores it; a spec or ticket is only a proposal until accepted, then written to the source.

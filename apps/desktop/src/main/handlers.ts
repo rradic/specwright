@@ -1,0 +1,225 @@
+import type {
+  AgentAvailability,
+  BridgeHandlers,
+  ConnectGitHubResult,
+  CredentialKind,
+  CredentialSummary,
+  DeviceCodeResult,
+  GitHubClientId,
+  ImageBuilt,
+  OnboardingAnswers,
+  OnboardingView,
+  Prerequisite,
+  ProjectOverview,
+  ProjectSummary,
+  ProjectTabs,
+  RecentProject,
+  SandboxRuntime,
+  SandboxStatus,
+  SaveCredentialResult,
+  SettingsResult,
+  Started,
+  TerminalSize
+} from "../shared/bridge"
+
+/** Secrets in clear, as the engine's `start` takes them (the engine's `Credentials`). */
+export interface Credentials {
+  readonly claude?: string
+  readonly github?: string
+}
+
+/** What a handler asks of a project's engine (`Engine`, over its IPC adapter). */
+export interface ProjectEngine {
+  overview(): Promise<ProjectOverview>
+  refresh(): Promise<void>
+  pause(): Promise<void>
+  resume(): Promise<void>
+  start(spec: number, options: { readonly credentials: Credentials }): Promise<Started>
+}
+
+export interface HandlerDeps {
+  /** The packaged app's version (`app.getVersion()`). */
+  readonly version: string
+  /** The engine's app state (`openAppState`). */
+  readonly appState: {
+    recentProjects(): readonly RecentProject[]
+    tabs(project: string): ProjectTabs
+    saveTabs(project: string, tabs: ProjectTabs): void
+  }
+  /** The engine's `describeProject`. */
+  readonly describeProject: (path: string) => Promise<ProjectSummary>
+  /** The project windows (`createProjectWindows`) and the folder dialog. */
+  readonly windows: { open(path: string): Promise<void>; openFolder(): Promise<void> }
+  /** The engine's `onboardingView`, `applyOnboarding`, `projectSettingsView` and `saveProjectSettings`. */
+  readonly setup: {
+    view(project: string, answers: OnboardingAnswers): Promise<OnboardingView>
+    apply(project: string, answers: OnboardingAnswers): Promise<void>
+    settings(project: string): Promise<SettingsResult>
+    saveSettings(project: string, change: OnboardingAnswers): Promise<SettingsResult>
+  }
+  /** The project's git prerequisites (the engine's `initializeGit`, `setGitIdentity`, `missingPrerequisites` and `createInitialCommit`). */
+  readonly git: {
+    initialize(project: string, base: string): Promise<void>
+    setIdentity(project: string, identity: { readonly name: string; readonly email: string }): Promise<void>
+    missing(project: string): Promise<readonly Prerequisite[]>
+    initialCommit(project: string): Promise<void>
+  }
+  /** The user's credentials: app state's rows, sealed and opened with `safeStorage` (the engine's `storeClaudeCredential` and `readCredentials`). */
+  readonly credentials: {
+    list(): readonly CredentialSummary[]
+    saveClaude(secret: string): Promise<SaveCredentialResult>
+    remove(kind: CredentialKind): void
+    /** Decrypts every stored credential; called only as a run starts. */
+    read(): Promise<Credentials>
+  }
+  /** The GitHub account (the engine's `createGitHubAuth`), and the browser and clipboard for the device flow's code. */
+  readonly github: {
+    requestCode(): Promise<DeviceCodeResult>
+    /** Copies the requested code and opens its verification page; nothing without a requested code. */
+    open(): Promise<void>
+    awaitApproval(): Promise<ConnectGitHubResult>
+    cancel(): void
+    ghAvailable(): Promise<boolean>
+    importGh(): Promise<ConnectGitHubResult>
+    clientId(): GitHubClientId
+    setClientId(id: string): void
+  }
+  /** The GitHub account was connected, replaced or removed: every engine reads it again and every window is told. */
+  readonly githubChanged: () => void
+  /** The setup-token terminal of each project window (`createSetupTokenTerminals`). */
+  readonly terminals: {
+    start(project: string, size: TerminalSize): void
+    input(project: string, data: string): void
+  }
+  /** The project's sandbox (the engine's `projectSandboxStatus`, `startSandbox`, `SANDBOX_DOWNLOAD` and `buildProjectImage`). */
+  readonly sandbox: {
+    status(project: string, answers: OnboardingAnswers): Promise<SandboxStatus>
+    start(runtime: SandboxRuntime): Promise<void>
+    /** Opens the runtime's download page in the browser. */
+    download(runtime: SandboxRuntime): Promise<void>
+    /** Builds the image, sending its output to the project's window. */
+    build(project: string, answers: OnboardingAnswers): Promise<ImageBuilt>
+  }
+  /** Whether `claude` is on the PATH (the engine's `onPath`). */
+  readonly agents: () => Promise<AgentAvailability>
+  /** The engine of each open project (`createProjectEngines`); `get` throws for a project with none. */
+  readonly engines: {
+    get(path: string): ProjectEngine
+    /** Restarts the project's engine so it reads its config again. */
+    reload(path: string): void
+  }
+}
+
+/** One handler per bridge channel; a channel without a handler fails typecheck. */
+export function createHandlers(deps: HandlerDeps): BridgeHandlers {
+  /** A connected account reaches every engine and window before the result goes back. */
+  const connected = async (attempt: Promise<ConnectGitHubResult>): Promise<ConnectGitHubResult> => {
+    const result = await attempt
+    if (result.ok) deps.githubChanged()
+    return result
+  }
+  return {
+    appVersion: () => deps.version,
+    recentProjects: () => deps.appState.recentProjects(),
+    openProject: async (path) => {
+      await deps.windows.open(path)
+      return undefined
+    },
+    openFolder: async () => {
+      await deps.windows.openFolder()
+      return undefined
+    },
+    projectInfo: (path) => deps.describeProject(path),
+    onboarding: ({ project, answers }) => deps.setup.view(project, answers),
+    applyOnboarding: async ({ project, answers }) => {
+      await deps.setup.apply(project, answers)
+      return undefined
+    },
+    initializeGit: async ({ project, base }) => {
+      await deps.git.initialize(project, base)
+      return undefined
+    },
+    setGitIdentity: async ({ project, name, email }) => {
+      await deps.git.setIdentity(project, { name, email })
+      return undefined
+    },
+    gitPrerequisites: (project) => deps.git.missing(project),
+    createInitialCommit: async (project) => {
+      await deps.git.initialCommit(project)
+      return undefined
+    },
+    projectSettings: (project) => deps.setup.settings(project),
+    saveProjectSettings: async ({ project, change }) => {
+      const result = await deps.setup.saveSettings(project, change)
+      // The engine read project.yaml when it opened; a saved change must reach it.
+      if (result.ok) deps.engines.reload(project)
+      return result
+    },
+    overview: (path) => deps.engines.get(path).overview(),
+    refresh: async (path) => {
+      await deps.engines.get(path).refresh()
+      return undefined
+    },
+    pausePolling: async (path) => {
+      await deps.engines.get(path).pause()
+      return undefined
+    },
+    resumePolling: async (path) => {
+      await deps.engines.get(path).resume()
+      return undefined
+    },
+    tabs: (project) => deps.appState.tabs(project),
+    saveTabs: ({ project, tabs }) => {
+      deps.appState.saveTabs(project, tabs)
+      return undefined
+    },
+    credentials: () => deps.credentials.list(),
+    saveClaudeCredential: (secret) => deps.credentials.saveClaude(secret),
+    removeCredential: (kind) => {
+      deps.credentials.remove(kind)
+      if (kind === "github") deps.githubChanged()
+      return undefined
+    },
+    githubDeviceCode: () => deps.github.requestCode(),
+    githubDeviceOpen: async () => {
+      await deps.github.open()
+      return undefined
+    },
+    githubDeviceWait: () => connected(deps.github.awaitApproval()),
+    githubDeviceCancel: () => {
+      deps.github.cancel()
+      return undefined
+    },
+    githubGhAvailable: () => deps.github.ghAvailable(),
+    githubImportGh: () => connected(deps.github.importGh()),
+    githubClientId: () => deps.github.clientId(),
+    saveGithubClientId: (id) => {
+      deps.github.setClientId(id)
+      return deps.github.clientId()
+    },
+    setupTokenStart: ({ project, size }) => {
+      deps.terminals.start(project, size)
+      return undefined
+    },
+    terminalInput: ({ project, data }) => {
+      deps.terminals.input(project, data)
+      return undefined
+    },
+    sandboxStatus: ({ project, answers }) => deps.sandbox.status(project, answers),
+    startSandbox: async (runtime) => {
+      await deps.sandbox.start(runtime)
+      return undefined
+    },
+    openSandboxDownload: async (runtime) => {
+      await deps.sandbox.download(runtime)
+      return undefined
+    },
+    buildImage: ({ project, answers }) => deps.sandbox.build(project, answers),
+    agents: () => deps.agents(),
+    // Decrypted at this moment and only for the engine; the renderer gets back the run or the refusal.
+    start: async ({ project, spec }) => {
+      const engine = deps.engines.get(project)
+      return engine.start(spec, { credentials: await deps.credentials.read() })
+    }
+  }
+}

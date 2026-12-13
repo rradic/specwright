@@ -361,6 +361,25 @@ export function localTracker(options: LocalTrackerOptions): Tracker {
       )
       return { value: tickets, diagnostics }
     },
+    async specs() {
+      const scanned = await scan(options)
+      const found = [...scanned.items.values()]
+      const specs = await Promise.all(
+        found
+          .filter((f) => f.isSpec)
+          .sort((a, b) => a.file.id - b.file.id)
+          .map(async (s) => {
+            const closed = await closedOnLane(s.file.id)
+            return {
+              number: s.file.id,
+              title: s.file.title,
+              open: s.item.ticket.open && !closed.has(s.file.id),
+              tickets: found.filter((f) => !f.isSpec && f.file.parent === s.file.id).length
+            }
+          })
+      )
+      return { value: specs, diagnostics: scanned.diagnostics }
+    },
     async done(spec) {
       const { scan, items } = await own(spec)
       const known = new Set(scan.items.keys())
@@ -427,6 +446,10 @@ export function localTracker(options: LocalTrackerOptions): Tracker {
       }
       return next
     },
-    subscribe: (onChange) => watch(options.root, options.specsDir, onChange)
+    subscribe: (onChange) => watch(options.root, options.specsDir, onChange),
+    // The watcher reports every change at once, so there is nothing to poll.
+    refresh: async () => {},
+    pause: () => {},
+    resume: () => {}
   }
 }

@@ -1,3 +1,7 @@
 packages:
   - packages/*
   - apps/*
+allowBuilds:
+  electron-winstaller: false
+  # The host's postinstall rebuilds it for Electron (electron-builder install-app-deps); macOS has prebuilds.
+  node-pty: false

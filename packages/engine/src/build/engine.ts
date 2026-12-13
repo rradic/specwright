@@ -52,12 +52,12 @@ import {
 } from "@specwright/core"
 import { type AgentRole, NO_GATES, type ProjectConfig } from "../config.js"
 import { githubPulls, type PullRequests } from "../github/pulls.js"
-import { findLane } from "../local/lane.js"
+import { findLane, lanesOf } from "../local/lane.js"
 import { renderPrompt } from "../prompts/render.js"
-import { Invalid, NotFound, type Tracker } from "../tracker.js"
+import { Invalid, NotFound, type SpecSummary, type Tracker } from "../tracker.js"
 import { readDecisions, updateDecisions } from "./decisions.js"
 import { addWorktree, commitWip, conflictBranch, Git, gitIdentity, isAncestor, laneName, removeWorktree, unmergedFiles } from "./git.js"
-import { effectiveImage, type Images } from "./image.js"
+import { buildEffectiveImage, effectiveImage, type ImageBuilt, type Images } from "./image.js"
 import { implementPrompt, instructionPrompt, instructionsFinding } from "./prompts.js"
 import { fetchBranch, githubRemote, push, pushWithLease, type Remote, remoteHead } from "./remote.js"
 import {
@@ -90,9 +90,26 @@ export interface WorkerOutput {
   readonly chunk: string
 }
 
-export type ImageBuilt = { readonly ok: true; readonly image: string } | { readonly ok: false; readonly reason: string }
+export type { ImageBuilt }
 
 export type Started = { readonly ok: true; readonly run: string } | { readonly ok: false; readonly reason: string }
+
+/** What a project's Overview shows (spec #35, ticket #38): source and base, and every spec. */
+export interface Overview {
+  readonly source: ProjectConfig["source"]
+  readonly base: string
+  readonly specs: readonly OverviewSpec[]
+}
+
+/** A spec as the Overview and a spec tab show it (#47): with the lane its run takes, absent while two branches claim it. */
+export interface OverviewSpec extends SpecSummary {
+  readonly lane?: string
+}
+
+/** A fresh overview after the tracker reported a change, or the reason it couldn't be read, with the error's tag (e.g. `Unauthorized`). */
+export type OverviewUpdate =
+  | { readonly ok: true; readonly overview: Overview }
+  | { readonly ok: false; readonly reason: string; readonly tag?: string }
 
 export interface Engine {
   /** The dry-run: the next round's plan for the spec. Writes nothing. */
@@ -124,6 +141,18 @@ export interface Engine {
   closeDecision(spec: number, id: number, answer: string): Promise<Decision>
   subscribe(onEvent: (event: RunEvent) => void): () => void
   subscribeOutput(onOutput: (output: WorkerOutput) => void): () => void
+  /** The project's source, base and specs, read from the tracker now. */
+  overview(): Promise<Overview>
+  /**
+   * Watches the tracker while anyone is subscribed: each change it reports (a file edited, an issue
+   * updated on GitHub) reaches subscribers as the overview read again, in the order they were read.
+   */
+  subscribeOverview(onUpdate: (update: OverviewUpdate) => void): () => void
+  /** Asks the tracker for changes now (window focus); see `Tracker.refresh`. */
+  refresh(): Promise<void>
+  /** Stops the tracker's polling until `resume` (a hidden window). */
+  pause(): Promise<void>
+  resume(): Promise<void>
 }
 
 export interface EngineOptions {
@@ -174,6 +203,39 @@ export function createEngine(options: EngineOptions): Engine {
   const clock = options.clock ?? (() => new Date())
   const eventListeners = new Set<(event: RunEvent) => void>()
   const outputListeners = new Set<(output: WorkerOutput) => void>()
+
+  const overviewListeners = new Set<(update: OverviewUpdate) => void>()
+  /** The tracker's subscription while anyone listens for overviews. */
+  let watching: Promise<() => void> | undefined
+  /** Reads run one after another, so an older read never lands after a newer one. */
+  let overviewReads: Promise<void> = Promise.resolve()
+
+  async function readOverview(): Promise<Overview> {
+    const { value: specs } = await tracker.specs()
+    // The lane is an optional field: a project whose branches can't be listed (not a git repo yet) keeps its spec list.
+    const lanes = await lanesOf(root, specs, (s) => laneName(s.number, s.title)).catch(() => new Map<number, string | undefined>())
+    return {
+      source: config.source,
+      base: config.base,
+      specs: specs.map((s) => {
+        const lane = lanes.get(s.number)
+        return lane === undefined ? s : { ...s, lane }
+      })
+    }
+  }
+
+  function pushOverview(read: () => Promise<Overview>): void {
+    overviewReads = overviewReads.then(async () => {
+      const update: OverviewUpdate = await read().then(
+        (overview) => ({ ok: true, overview }),
+        (e: unknown) => {
+          const tag = (e as { _tag?: unknown } | undefined)?._tag
+          return { ok: false, reason: e instanceof Error ? e.message : String(e), ...(typeof tag === "string" ? { tag } : {}) }
+        }
+      )
+      for (const l of overviewListeners) l(update)
+    })
+  }
 
   /** The live runs, for `retry`, `startOver`, the stops and `instruct`. */
   const live = new Map<string, Run>()
@@ -1055,15 +1117,7 @@ export function createEngine(options: EngineOptions): Engine {
       if (w && !w.signal.aborted) w.instructions.push(text)
       else r.emit({ kind: "instruction.dropped", run, lane: r.lane, at: clock().toISOString(), ticket, text })
     },
-    async buildImage(onOutput) {
-      try {
-        const image = await effectiveImage(root, config)
-        await images.build(image, onOutput)
-        return { ok: true, image: image.tag }
-      } catch (e) {
-        return { ok: false, reason: why(e) }
-      }
-    },
+    buildImage: (onOutput) => buildEffectiveImage(root, config, images, onOutput),
     decisions: (spec) => readDecisions(root, spec),
     async closeDecision(spec, id, answer) {
       const { name } = await gitIdentity(root)
@@ -1086,6 +1140,31 @@ export function createEngine(options: EngineOptions): Engine {
     subscribeOutput(onOutput) {
       outputListeners.add(onOutput)
       return () => outputListeners.delete(onOutput)
-    }
+    },
+    overview: readOverview,
+    subscribeOverview(onUpdate) {
+      overviewListeners.add(onUpdate)
+      if (!watching) {
+        const started = tracker.subscribe(() => pushOverview(readOverview))
+        watching = started
+        started.catch((e: unknown) => {
+          if (watching === started) watching = undefined
+          pushOverview(() => Promise.reject(e))
+        })
+      }
+      return () => {
+        overviewListeners.delete(onUpdate)
+        if (overviewListeners.size > 0 || !watching) return
+        const stopping = watching
+        watching = undefined
+        stopping.then(
+          (stop) => stop(),
+          () => {}
+        )
+      }
+    },
+    refresh: () => tracker.refresh(),
+    pause: async () => tracker.pause(),
+    resume: async () => tracker.resume()
   }
 }

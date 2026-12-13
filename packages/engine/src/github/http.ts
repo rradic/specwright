@@ -4,7 +4,8 @@
  * it cached (https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests-if-appropriate).
  * A restart starts cold. Lists follow the `Link` header's `rel="next"`
  * (https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api).
- * Writes go uncached; a `422 Unprocessable Entity` (GitHub's validation failure) is `Invalid`.
+ * Writes go uncached; a `422 Unprocessable Entity` (GitHub's validation failure) is `Invalid`. A
+ * `401 Unauthorized` (a revoked or expired token) is `Unauthorized`, so the host can mark the account.
  *
  * A rate limit is waited out, then the request is retried
  * (https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#exceeding-the-rate-limit):
@@ -14,7 +15,7 @@
  * minutes fails with `Unavailable` at once, without waiting.
  */
 import type { Clock } from "../clock.js"
-import { Invalid, RateLimited, Unavailable } from "../tracker.js"
+import { Invalid, RateLimited, Unauthorized, Unavailable } from "../tracker.js"
 
 interface Cached {
   readonly etag: string
@@ -82,6 +83,9 @@ async function rateLimitWait(response: Response, now: number, backoffs: number):
   return { wait: SECONDARY_WAIT_MS * 2 ** backoffs, backoff: true }
 }
 
+const unauthorized = (what: string) =>
+  new Unauthorized(`GitHub refused the token for ${what} (401): reconnect the GitHub account in Settings → Accounts.`)
+
 export function rest(apiUrl: string, token: string, limits: Limits): Rest {
   const root = apiUrl.replace(/\/+$/, "")
   const cache = new Map<string, Cached>()
@@ -121,6 +125,7 @@ export function rest(apiUrl: string, token: string, limits: Limits): Rest {
     const response = await call(url, { headers: sent })
     if (response.status === 304 && cached) return cached
     if (response.status === 404 || response.status === 410) return undefined
+    if (response.status === 401) throw unauthorized(url)
     if (!response.ok) throw new Unavailable(`GitHub answered ${response.status} for ${url}.`)
     let body: unknown
     try {
@@ -143,6 +148,7 @@ export function rest(apiUrl: string, token: string, limits: Limits): Rest {
         body: JSON.stringify(body)
       })
       if (response.status === 404 || response.status === 410) return undefined
+      if (response.status === 401) throw unauthorized(`${method} ${url}`)
       if (response.status === 422) throw new Invalid(`GitHub refused ${method} ${path}: ${await response.text()}`)
       if (!response.ok) throw new Unavailable(`GitHub answered ${response.status} for ${method} ${url}.`)
       const text = await response.text()

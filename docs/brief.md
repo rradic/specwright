@@ -145,7 +145,7 @@ Before asking, scan the repo: git remote, stack, `CLAUDE.md`, `.claude/skills/`,
 
 1. **Source**: local or GitHub; PR `github` or `none`; base branch proposed from `origin/HEAD` (or the current branch without a remote).
 2. **Connect**, each a checkmark and a button:
-   - GitHub (if chosen): OAuth device flow, or "Use existing gh login"; the token goes to the OS keychain via `safeStorage`. Specwright ships one GitHub OAuth App client id (scopes `repo`, `read:org`), replaceable in Settings.
+   - GitHub (if chosen): OAuth device flow, or "Use existing gh login" (shown when `gh` is installed, refused without `repo`); the token goes to the OS keychain via `safeStorage`. Specwright ships one GitHub OAuth App client id (scopes `repo`, `read:org`), replaceable in Settings → Accounts. A 401 on any GitHub call marks the account "Reconnect needed".
    - Claude for builds: runs `claude setup-token` in the built-in terminal and captures the token into the keychain; or paste an API key. Chat uses the host's Claude Code login.
    - Docker or Podman running; the image built ("Build image", output in the terminal panel); rebuilt, after asking, when the project's `.specwright/Dockerfile` (or the engine's default) changes.
 3. **Knowledge**: where ADRs and the glossary live; offer to create them.
@@ -193,7 +193,7 @@ Touches are checked when tickets are written or edited, as warnings, never block
 | Git        | `simple-git` + worktrees                                                                                                                                               |
 | GitHub     | REST, called directly, ETag caching                                                                                                                                    |
 | Secrets    | OS keychain via Electron `safeStorage`                                                                                                                                 |
-| App state  | SQLite (`node:sqlite`) in `~/.specwright/app.db` (sessions, cache, run index), owned by the engine; forward-only migrations                                            |
+| App state  | SQLite (`node:sqlite`) in `~/.specwright/app.db`, owned by the engine; forward-only migrations (recent projects, windows; later sessions, cache, run index)            |
 | i18n       | per-locale JSON, typed keys                                                                                                                                            |
 
 ## 10. Delivery

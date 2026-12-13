@@ -2,17 +2,49 @@
 export const PACKAGE = "@specwright/engine"
 
 export {
+  APP_DB,
+  type AppState,
+  type Bounds,
+  type CredentialKind,
+  type CredentialSummary,
+  describeProject,
+  openAppState,
+  type ProjectSource,
+  type ProjectSummary,
+  type ProjectTabs,
+  type RecentProject,
+  type StoredCredential,
+  type Tab,
+  type WindowRecord
+} from "./app-state/app-state.js"
+export {
+  type Cipher,
+  type ClaudeCredentialLabel,
+  type CredentialRefusal,
+  claudeCredentialLabel,
+  KeychainUnavailableError,
+  machineAccounts,
+  readCredential,
+  readCredentials,
+  type StoreResult,
+  storeClaudeCredential
+} from "./app-state/credentials.js"
+export {
   type Credentials,
   createEngine,
   type Engine,
   type EngineOptions,
   type ImageBuilt,
+  type Overview,
+  type OverviewSpec,
+  type OverviewUpdate,
   type Started,
   type WorkerOutput
 } from "./build/engine.js"
 export { containerImages, DEFAULT_DOCKERFILE, effectiveImage, type Image, type Images } from "./build/image.js"
 export type { AgentRequest, AgentResult, ExecResult, OpenSandbox, Sandbox, SandboxSession } from "./build/sandbox.js"
 export { type SandcastleRun, type SandcastleSandboxOptions, sandcastleSandbox } from "./build/sandcastle.js"
+export { captureSetupToken, maskSetupToken, maskSetupTokenOutput, watchSetupToken } from "./claude-auth/setup-token.js"
 export {
   type AgentConfig,
   type AgentRole,
@@ -25,6 +57,19 @@ export {
 } from "./config.js"
 export { type GitHubTracker, type GitHubTrackerOptions, githubTracker } from "./github/tracker.js"
 export {
+  CLIENT_ID_SETTING,
+  type CommandRunner,
+  type ConnectResult,
+  createGitHubAuth,
+  DEFAULT_GITHUB_CLIENT_ID,
+  type DeviceCode,
+  type DeviceCodeResult,
+  GITHUB_SCOPES,
+  type GitHubAuth,
+  type GitHubAuthOptions,
+  type GitHubRefusal
+} from "./github-auth/github-auth.js"
+export {
   type Closeable,
   connectEngine,
   type Endpoint,
@@ -33,8 +78,60 @@ export {
   portEndpoint,
   serveEngine
 } from "./host/ipc.js"
+export { openProjectEngine, type ProjectHostOptions, serveProject } from "./host/project.js"
+export { loginShellPath } from "./host/shell-path.js"
 export { type LocalTrackerOptions, localTracker } from "./local/tracker.js"
 export { type Prompt, type PromptRun, renderPrompt, type UnknownPlaceholder } from "./prompts/render.js"
+export {
+  applyOnboarding,
+  LOGS_IGNORE,
+  type OnboardingView,
+  onboardingView,
+  onboardingYaml,
+  type ProjectSettingsView,
+  projectSandbox,
+  projectSettingsView,
+  type SettingsRefusal,
+  type SettingsResult,
+  type Settled,
+  saveProjectSettings,
+  type YamlLine
+} from "./setup/apply.js"
+export { createInitialCommit, initializeGit, setGitIdentity } from "./setup/git.js"
+export {
+  type GitQuestionId,
+  type MachineAccounts,
+  type OnboardingAnswers,
+  onboardingPlan,
+  type Question,
+  type QuestionAnswers,
+  type QuestionId,
+  type QuestionOption,
+  type ReadyBy,
+  type Reason,
+  type SettledAnswers
+} from "./setup/plan.js"
+export {
+  buildProjectImage,
+  type ImageState,
+  projectSandboxStatus,
+  SANDBOX_DOWNLOAD,
+  type SandboxConfig,
+  type SandboxRuntime,
+  type SandboxStatus,
+  sandboxStatus,
+  startSandbox
+} from "./setup/sandbox.js"
+export {
+  gitPrerequisites,
+  missingPrerequisites,
+  onPath,
+  type Prerequisite,
+  type Remote,
+  type RepoScan,
+  type ScanOptions,
+  scanRepo
+} from "./setup/scan.js"
 export {
   type Change,
   Conflict,
@@ -45,8 +142,10 @@ export {
   NotFound,
   RateLimited,
   type Read,
+  type SpecSummary,
   type Tracker,
   type TrackerError,
+  Unauthorized,
   Unavailable,
   type WriteTarget
 } from "./tracker.js"

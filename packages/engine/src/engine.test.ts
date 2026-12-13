@@ -17,9 +17,11 @@ import {
   githubTracker,
   loadProjectConfig,
   localTracker,
+  type OverviewUpdate,
   type Sandbox,
   type SandcastleRun,
   sandcastleSandbox,
+  Unauthorized,
   type WorkerOutput
 } from "./index.js"
 
@@ -1348,5 +1350,88 @@ describe("publishing the lane", () => {
     )
     expect(fake.requests.filter((r) => r.path.includes("/pulls"))).toEqual([])
     expect(fake.issue(3).comments).toEqual([])
+  })
+})
+
+describe("the project's overview (#38)", () => {
+  test("source, base and every spec with its ticket count", async () => {
+    const { engine } = await host(await project())
+    expect(await engine.overview()).toEqual({
+      source: "local",
+      base: "main",
+      specs: [{ number: 1, title: "Ticket graph", open: true, tickets: 1, lane: LANE }]
+    })
+  })
+
+  test("a spec whose lane already exists names that branch, even after its title changed (#47)", async () => {
+    const root = await project({ "specs/0001-ticket-graph/spec.md": SPEC.replace('"Ticket graph"', '"Ticket DAG"') })
+    await git(root, ["branch", LANE])
+    const { engine } = await host(root)
+    expect((await engine.overview()).specs.map((s) => s.lane)).toEqual([LANE])
+  })
+
+  test("a spec edited on disk reaches overview subscribers as the fresh list", async () => {
+    const root = await project()
+    const { engine } = await host(root)
+    const updates: OverviewUpdate[] = []
+    const off = engine.subscribeOverview((u) => updates.push(u))
+    try {
+      // Rewritten on each attempt, so an edit made before the watcher is up is not the only one.
+      await vi.waitFor(
+        async () => {
+          await writeFile(join(root, "specs/0001-ticket-graph/spec.md"), SPEC.replace('"Ticket graph"', '"Ticket DAG"'))
+          expect(updates.at(-1)).toEqual({
+            ok: true,
+            overview: {
+              source: "local",
+              base: "main",
+              specs: [{ number: 1, title: "Ticket DAG", open: true, tickets: 1, lane: "spec-1-ticket-dag" }]
+            }
+          })
+        },
+        { timeout: 5000, interval: 200 }
+      )
+    } finally {
+      off()
+    }
+  })
+
+  test("a token GitHub refused reaches subscribers tagged Unauthorized, so the host marks the account", async () => {
+    const root = await project()
+    const config = await loadProjectConfig(root)
+    const tracker = localTracker({ root, specsDir: "specs", base: "main" })
+    const engine = createEngine({
+      root,
+      config,
+      tracker: { ...tracker, subscribe: () => Promise.reject(new Unauthorized("GitHub refused the token (401).")) },
+      sandbox: fakeSandbox({}),
+      images: fakeImages([])
+    })
+    const updates: OverviewUpdate[] = []
+    const off = engine.subscribeOverview((u) => updates.push(u))
+    try {
+      await vi.waitFor(() => expect(updates[0]).toEqual({ ok: false, reason: "GitHub refused the token (401).", tag: "Unauthorized" }))
+    } finally {
+      off()
+    }
+  })
+
+  test("a source that can't be read reaches subscribers as its reason", async () => {
+    const root = await project()
+    const config = await loadProjectConfig(root)
+    const engine = createEngine({
+      root,
+      config,
+      tracker: localTracker({ root, specsDir: "nowhere", base: "main" }),
+      sandbox: fakeSandbox({}),
+      images: fakeImages([])
+    })
+    const updates: OverviewUpdate[] = []
+    const off = engine.subscribeOverview((u) => updates.push(u))
+    try {
+      await vi.waitFor(() => expect(updates[0]).toMatchObject({ ok: false, reason: expect.stringContaining("nowhere") }))
+    } finally {
+      off()
+    }
   })
 })

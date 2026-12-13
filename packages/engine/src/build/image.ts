@@ -79,3 +79,22 @@ export function containerImages(runtime: "docker" | "podman"): Images {
     }
   }
 }
+
+/** What "Build image" gives back: the built tag, or why it failed. */
+export type ImageBuilt = { readonly ok: true; readonly image: string } | { readonly ok: false; readonly reason: string }
+
+/** Builds the image for the current Dockerfile, streaming the runtime's output; a failed build is a value with its reason. */
+export async function buildEffectiveImage(
+  root: string,
+  config: Pick<ProjectConfig, "github">,
+  images: Images,
+  onOutput: (chunk: string) => void
+): Promise<ImageBuilt> {
+  try {
+    const image = await effectiveImage(root, config)
+    await images.build(image, onOutput)
+    return { ok: true, image: image.tag }
+  } catch (e) {
+    return { ok: false, reason: e instanceof Error ? e.message : String(e) }
+  }
+}

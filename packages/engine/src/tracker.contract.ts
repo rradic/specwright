@@ -144,6 +144,17 @@ export function trackerContract(source: string, seed: SeedTracker, { numbering, 
       expect(value.body.trim()).toBe("## Problem\n\nNo graph.")
     })
 
+    test("every spec in number order, with its ticket count and whether it is open", async () => {
+      const tracker = await seed([...ALL, { number: 7, title: "Spec: Done", labels: ["spec"], status: "closed", body: "Done.\n" }])
+      const { value, diagnostics } = await tracker.specs()
+      expect(value).toEqual([
+        { number: 1, title: "Spec: Ticket graph", open: true, tickets: 2 },
+        { number: 4, title: "Spec: Kanban", open: true, tickets: 1 },
+        { number: 7, title: "Spec: Done", open: false, tickets: 0 }
+      ])
+      expect(diagnostics).toEqual([])
+    })
+
     test("one item, with its body", async () => {
       const tracker = await seed(ALL)
       const { value } = await tracker.item(2)

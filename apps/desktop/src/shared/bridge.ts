@@ -1,0 +1,499 @@
+/**
+ * The one typed bridge between the renderer and the main process (CODING_STANDARDS, Boundaries 4).
+ *
+ * Every channel is declared once, in `channels`, with its payload and result types. The preload
+ * exposes it as `window.specwright` and main registers its handlers from the same map, so adding a
+ * channel means adding one line here and one handler in `main/handlers.ts`; the preload, the
+ * renderer and the fake bridge pick it up from the types.
+ *
+ * A handler's failure crosses as a value and is thrown again on the renderer's side as a
+ * `BridgeError` carrying the original message and tag, so a screen shows the reason as written
+ * (Electron's own rejection would prefix it with the IPC plumbing). Events go the other way, from
+ * main to a window, each declared once in `events`.
+ */
+
+/** A channel's payload and result types; the value carries no data at runtime. */
+export interface Channel<Payload, Result> {
+  readonly payload?: Payload
+  readonly result?: Result
+}
+
+const channel = <Payload = undefined, Result = undefined>(): Channel<Payload, Result> => ({})
+
+/** A project's source as the picker shows it; `unset` until it has a `.specwright/project.yaml`. */
+export type ProjectSource = "local" | "github" | "unset"
+
+export interface ProjectSummary {
+  /** The project's folder, absolute. */
+  readonly path: string
+  readonly name: string
+  readonly source: ProjectSource
+}
+
+export interface RecentProject extends ProjectSummary {
+  /** When it was last opened, ISO 8601. */
+  readonly lastOpened: string
+}
+
+/** The answers to onboarding's questions so far (the engine's `QuestionAnswers`); a key is absent until answered. */
+export interface QuestionAnswers {
+  readonly source?: "local" | "github"
+  readonly pr?: "github" | "none"
+  readonly base?: string
+  readonly adr?: string
+  readonly glossary?: string
+}
+
+/** Who gives tickets `ready-for-agent` (the engine's `ReadyBy`). */
+export type ReadyBy = "human"
+
+/** A role an agent plays in a build (the engine's `AgentRole`). */
+export type AgentRole = "implementer" | "reviewer" | "fixer"
+
+/** What "Skip, use defaults" settles and Settings → Project changes (the engine's `SettledAnswers`). */
+export interface SettledAnswers {
+  readonly maxParallel?: number
+  readonly readyBy?: ReadyBy
+  readonly models?: Partial<Record<AgentRole, string>>
+}
+
+/** Everything onboarding and Settings → Project write to `project.yaml` (the engine's `OnboardingAnswers`). */
+export interface OnboardingAnswers extends QuestionAnswers, SettledAnswers {}
+
+/**
+ * A question `project.yaml` answers; an account (GitHub, Claude for builds), which the user's stored
+ * credentials answer; the sandbox, which its built image answers; or a git prerequisite (a
+ * repository, an identity), which meeting it answers.
+ */
+export type QuestionId = keyof QuestionAnswers | "github" | "claude" | "sandbox" | "git" | "identity"
+
+/** What a lane needs from git that the folder lacks (the engine's `Prerequisite`). */
+export type Prerequisite = "git" | "identity" | "commits"
+
+/** The container runtime a project's sandbox runs on (`project.yaml`'s `sandbox`). */
+export type SandboxRuntime = "docker" | "podman"
+
+/** The image for the current Dockerfile: built; only an earlier Dockerfile's image exists (stale); or none of the project (the engine's `ImageState`). */
+export type ImageState = "built" | "stale" | "missing"
+
+/** The configured sandbox on this machine (the engine's `SandboxStatus`). */
+export type SandboxStatus =
+  | { readonly runtime: SandboxRuntime; readonly state: "notInstalled" }
+  | { readonly runtime: SandboxRuntime; readonly state: "notRunning" }
+  | { readonly runtime: SandboxRuntime; readonly state: "running"; readonly image: { readonly tag: string; readonly state: ImageState } }
+
+/** The image built, by its tag, or why not (the engine's `ImageBuilt`). */
+export type ImageBuilt = { readonly ok: true; readonly image: string } | { readonly ok: false; readonly reason: string }
+
+/** Why an option is recommended or disabled, as data; the renderer words it from the locale. */
+export type Reason =
+  | { readonly kind: "githubRemote"; readonly repo: string }
+  | { readonly kind: "noGithubRemote" }
+  | { readonly kind: "originHead"; readonly branch: string }
+  | { readonly kind: "currentBranch"; readonly branch: string }
+  | { readonly kind: "noBranch" }
+  | { readonly kind: "found"; readonly path: string }
+  | { readonly kind: "createdLater" }
+  | { readonly kind: "skeleton" }
+  | { readonly kind: "subscription" }
+  | { readonly kind: "deviceFlow" }
+  | { readonly kind: "ghInstalled" }
+  | { readonly kind: "sandbox"; readonly status: SandboxStatus }
+  | { readonly kind: "noGit" }
+  | { readonly kind: "identity"; readonly name?: string; readonly email?: string }
+
+/** The questions `project.yaml` does not answer: an account, the sandbox, or a git prerequisite. */
+export type MachineQuestionId = "github" | "claude" | "sandbox" | "git" | "identity"
+
+/** True for a question this machine or the repository's git state answers, not a value in `project.yaml`. */
+export function isMachineQuestion(id: QuestionId): id is MachineQuestionId {
+  return id === "github" || id === "claude" || id === "sandbox" || id === "git" || id === "identity"
+}
+
+export interface Question {
+  readonly id: QuestionId
+  readonly options: readonly { readonly value: string; readonly disabled?: Reason }[]
+  readonly recommended: string
+  readonly reason: Reason
+  readonly answer?: string
+}
+
+/** What the engine's `scanRepo` saw in the folder. */
+export interface RepoScan {
+  readonly root: string
+  readonly git: boolean
+  readonly hasCommits: boolean
+  readonly identity: { readonly name?: string; readonly email?: string }
+  readonly remotes: readonly { readonly name: string; readonly url: string }[]
+  readonly github?: string
+  readonly originHead?: string
+  readonly currentBranch?: string
+  readonly stack: readonly string[]
+  readonly claudeMd: boolean
+  readonly skills: readonly string[]
+  readonly adr?: string
+  readonly glossary?: string
+  readonly config: boolean
+  readonly gh: boolean
+  readonly claude: boolean
+}
+
+/** The onboarding screen's data: the scan, the questions and the live `project.yaml`, line by line. */
+export interface OnboardingView {
+  readonly scan: RepoScan
+  readonly questions: readonly Question[]
+  readonly yaml: readonly { readonly text: string; readonly undecided: boolean }[]
+}
+
+export interface OnboardingRequest {
+  /** The project's folder. */
+  readonly project: string
+  readonly answers: OnboardingAnswers
+}
+
+/** Settings → Project (the engine's `ProjectSettingsView`): the project's questions and the settled values in effect. */
+export interface ProjectSettingsView {
+  readonly questions: readonly Question[]
+  readonly settled: {
+    readonly maxParallel: number
+    readonly readyBy: ReadyBy
+    readonly models: Readonly<Record<AgentRole, string>>
+  }
+  readonly models: readonly string[]
+  readonly readyBy: readonly ReadyBy[]
+}
+
+/** Why Settings → Project did not read or save (the engine's `SettingsRefusal`); the renderer words it from its locale file. */
+export type SettingsRefusal = "notSetUp" | "openQuestions" | "parallelLimit"
+
+export type SettingsResult =
+  | { readonly ok: true; readonly view: ProjectSettingsView }
+  | { readonly ok: false; readonly refusal: SettingsRefusal }
+
+/** A change made in Settings → Project: only the fields it changes. */
+export interface ProjectSettingsChange {
+  /** The project's folder. */
+  readonly project: string
+  readonly change: OnboardingAnswers
+}
+
+/** A spec as the Overview lists it (the engine's `SpecSummary`). */
+export interface SpecSummary {
+  readonly number: number
+  readonly title: string
+  readonly open: boolean
+  /** How many tickets the spec has, open or closed. */
+  readonly tickets: number
+  /** The lane its run takes (ADR 0002); absent while two branches claim it (the engine's `OverviewSpec`). */
+  readonly lane?: string
+}
+
+/** What a tab shows within its project (the engine's `Tab`): a spec by its number, a run by its id, or onboarding (`ref` empty). */
+export interface Tab {
+  readonly kind: "spec" | "run" | "onboarding"
+  readonly ref: string
+}
+
+/** A project's open tabs in order, and the active one if any (the engine's `ProjectTabs`). */
+export interface ProjectTabs {
+  readonly tabs: readonly Tab[]
+  readonly active?: Tab
+}
+
+/** What a project's Overview shows (the engine's `Overview`). */
+export interface ProjectOverview {
+  readonly source: "local" | "github"
+  readonly base: string
+  readonly specs: readonly SpecSummary[]
+}
+
+/**
+ * A fresh overview the engine pushed after its tracker changed, or why it couldn't read one: the
+ * engine's own reason, or that its process exited (main sends the code, the renderer words it).
+ */
+export type OverviewUpdate =
+  | { readonly ok: true; readonly overview: ProjectOverview }
+  | { readonly ok: false; readonly reason: string; readonly tag?: string }
+  | { readonly ok: false; readonly kind: "engineExited"; readonly code: number }
+
+/** Whose credential: the Claude build credential, or the GitHub account. */
+export type CredentialKind = "claude" | "github"
+
+/**
+ * A stored credential as the renderer may see it (the engine's `CredentialSummary`): what names it,
+ * never the secret. Main seals the secret with `safeStorage` and decrypts it only for an engine's `start`.
+ */
+export interface CredentialSummary {
+  readonly kind: CredentialKind
+  /** For Claude, `oauthToken` or `apiKey`; for GitHub, the login. */
+  readonly label: string
+  readonly lastFour: string
+  /** For GitHub, the account's avatar URL. */
+  readonly avatar?: string
+  /** GitHub answered 401 to the token: the account shows "Reconnect needed" until it is replaced. */
+  readonly reconnect?: true
+}
+
+/** Why a pasted credential was not stored; the renderer words it from its locale file. */
+export type CredentialRefusal = "empty" | "spaces" | "keychain" | "storage"
+
+export type SaveCredentialResult =
+  | { readonly ok: true; readonly summary: CredentialSummary }
+  | { readonly ok: false; readonly refusal: CredentialRefusal }
+
+/** Why GitHub was not connected (the engine's `GitHubRefusal`); the renderer words it from its locale file. */
+export type GitHubRefusal =
+  | { readonly kind: "expired" }
+  | { readonly kind: "denied" }
+  | { readonly kind: "noGh" }
+  | { readonly kind: "ghNotLoggedIn" }
+  | { readonly kind: "missingScope"; readonly scopes: readonly string[] }
+  | { readonly kind: "unauthorized" }
+  | { readonly kind: "keychain" }
+  | { readonly kind: "failed"; readonly reason: string }
+
+/** The device flow's code to show, typed by the user at `verificationUri` within `expiresIn` seconds. */
+export interface DeviceCode {
+  readonly userCode: string
+  readonly verificationUri: string
+  readonly expiresIn: number
+}
+
+export type DeviceCodeResult = { readonly ok: true; readonly code: DeviceCode } | { readonly ok: false; readonly refusal: GitHubRefusal }
+
+/** The GitHub account connected, or why not. */
+export type ConnectGitHubResult =
+  | { readonly ok: true; readonly summary: CredentialSummary }
+  | { readonly ok: false; readonly refusal: GitHubRefusal }
+
+/** The GitHub OAuth App client id the device flow uses, and whether the user replaced the shipped one. */
+export interface GitHubClientId {
+  readonly value: string
+  readonly custom: boolean
+}
+
+/** A run that started, or why the engine refused to start one (the engine's `Started`). */
+export type Started = { readonly ok: true; readonly run: string } | { readonly ok: false; readonly reason: string }
+
+/** The size of the terminal pane, in character cells. */
+export interface TerminalSize {
+  readonly cols: number
+  readonly rows: number
+}
+
+/** Which agents the machine has: whether `claude` is on the PATH. */
+export interface AgentAvailability {
+  readonly claude: boolean
+}
+
+export interface StartRequest {
+  /** The project's folder. */
+  readonly project: string
+  readonly spec: number
+}
+
+export const channels = {
+  /** The running app's version, as packaged. */
+  appVersion: channel<undefined, string>(),
+  /** Recent projects, most recently opened first. */
+  recentProjects: channel<undefined, readonly RecentProject[]>(),
+  /** Opens the project at a folder in its own window, or focuses its window if it is already open. */
+  openProject: channel<string, undefined>(),
+  /** Asks for a folder and opens it as `openProject` does; does nothing when the dialog is cancelled. */
+  openFolder: channel<undefined, undefined>(),
+  /** The name, path and source of the project at a folder. */
+  projectInfo: channel<string, ProjectSummary>(),
+  /** Scans the project and returns onboarding's questions and the `project.yaml` the answers would write. */
+  onboarding: channel<OnboardingRequest, OnboardingView>(),
+  /** Writes the project's setup from complete answers; nothing is committed. */
+  applyOnboarding: channel<OnboardingRequest, undefined>(),
+  /** "Initialize git": `git init` in the project's folder, on the chosen base branch. */
+  initializeGit: channel<{ readonly project: string; readonly base: string }, undefined>(),
+  /** Sets `user.name` and `user.email` in the project's repository config. */
+  setGitIdentity: channel<{ readonly project: string; readonly name: string; readonly email: string }, undefined>(),
+  /** What the project's folder lacks from git before a lane can build: a repository, an identity, a first commit. */
+  gitPrerequisites: channel<string, readonly Prerequisite[]>(),
+  /** "Create initial commit": commits everything not ignored, the onboarding files included. */
+  createInitialCommit: channel<string, undefined>(),
+  /** Settings → Project of a set-up project: the questions onboarding asks and the values it settled. */
+  projectSettings: channel<string, SettingsResult>(),
+  /**
+   * Writes a change to `project.yaml` through onboarding's plan, keeping unknown keys and comments;
+   * nothing is committed. A saved change restarts the project's engine so it reads the new config.
+   */
+  saveProjectSettings: channel<ProjectSettingsChange, SettingsResult>(),
+  /** The source, base and specs of the project at a folder, read by its engine. */
+  overview: channel<string, ProjectOverview>(),
+  /** Asks the project's engine to check its tracker for changes now (window focus). */
+  refresh: channel<string, undefined>(),
+  /** Pauses the project engine's polling (its window is hidden) until `resumePolling`. */
+  pausePolling: channel<string, undefined>(),
+  resumePolling: channel<string, undefined>(),
+  /** The project's open tabs and the active one, as last saved. */
+  tabs: channel<string, ProjectTabs>(),
+  /** Replaces the project's saved tabs, so reopening the project restores them. */
+  saveTabs: channel<{ readonly project: string; readonly tabs: ProjectTabs }, undefined>(),
+  /** The user's stored credentials, global to every project: kind, label and last four only. */
+  credentials: channel<undefined, readonly CredentialSummary[]>(),
+  /** Stores a pasted Claude token or API key, sealed by the keychain, replacing the one before. */
+  saveClaudeCredential: channel<string, SaveCredentialResult>(),
+  removeCredential: channel<CredentialKind, undefined>(),
+  /** Starts GitHub's device flow, ending one in progress: the code to show. */
+  githubDeviceCode: channel<undefined, DeviceCodeResult>(),
+  /** Copies the requested code to the clipboard and opens GitHub's verification page in the browser. */
+  githubDeviceOpen: channel<undefined, undefined>(),
+  /** Waits until the user approves the requested code, then stores the account; or why not. */
+  githubDeviceWait: channel<undefined, ConnectGitHubResult>(),
+  /** Stops waiting for the requested code. */
+  githubDeviceCancel: channel<undefined, undefined>(),
+  /** Whether `gh` is installed, so "Use existing gh login" is offered. */
+  githubGhAvailable: channel<undefined, boolean>(),
+  /** Stores `gh auth token` as the GitHub account, once verified to carry the `repo` scope. */
+  githubImportGh: channel<undefined, ConnectGitHubResult>(),
+  githubClientId: channel<undefined, GitHubClientId>(),
+  /** Replaces the OAuth App client id; blank puts back the shipped one. */
+  saveGithubClientId: channel<string, GitHubClientId>(),
+  /**
+   * Runs `claude setup-token` in the project window's terminal, ending the one before. Its output
+   * comes back as `terminalOutput`; a token in it is stored by main and reported as `claudeCaptured`.
+   */
+  setupTokenStart: channel<{ readonly project: string; readonly size: TerminalSize }, undefined>(),
+  /** Keys typed in the terminal. */
+  terminalInput: channel<{ readonly project: string; readonly data: string }, undefined>(),
+  /**
+   * The project's sandbox: its runtime installed, running, and holding the current Dockerfile's
+   * image; `answers` are onboarding's so far, which may name the image's repo.
+   */
+  sandboxStatus: channel<OnboardingRequest, SandboxStatus>(),
+  /** "Start Docker": opens Docker Desktop, or starts the Podman machine; the caller checks again. */
+  startSandbox: channel<SandboxRuntime, undefined>(),
+  /** "Download": opens the runtime vendor's download page in the browser. */
+  openSandboxDownload: channel<SandboxRuntime, undefined>(),
+  /** Builds the image for the current Dockerfile; its output comes back as `imageOutput`. */
+  buildImage: channel<OnboardingRequest, ImageBuilt>(),
+  /** Whether the agents Specwright drives are installed. */
+  agents: channel<undefined, AgentAvailability>(),
+  /** Starts a run on the spec; main hands the project's engine the credentials, decrypted only then. */
+  start: channel<StartRequest, Started>()
+}
+
+/** An event's payload type; the value carries no data at runtime. */
+export interface BridgeEvent<Payload> {
+  readonly payload?: Payload
+}
+
+const event = <Payload>(): BridgeEvent<Payload> => ({})
+
+/** What main sends a window; a project window hears only its own project's. */
+export const events = {
+  /** The window's project engine read the overview again after its tracker changed. */
+  overviewUpdated: event<OverviewUpdate>(),
+  /** Output of the window's terminal, as the command wrote it. */
+  terminalOutput: event<string>(),
+  /** The terminal's command ended, with its exit code. */
+  terminalExit: event<number>(),
+  /** A token was captured from `claude setup-token`'s output: what was stored, or why not. */
+  claudeCaptured: event<SaveCredentialResult>(),
+  /** Output of the image build the window started, as the runtime wrote it. */
+  imageOutput: event<string>(),
+  /** The stored credentials changed outside this window: an account was connected, or GitHub answered 401 and marked it. */
+  credentialsChanged: event<null>()
+}
+
+export type Events = typeof events
+export type EventName = keyof Events
+export type EventPayloadOf<Name extends EventName> = Events[Name] extends BridgeEvent<infer P> ? P : never
+
+export type Channels = typeof channels
+export type ChannelName = keyof Channels
+export type PayloadOf<Name extends ChannelName> = Channels[Name] extends Channel<infer P, unknown> ? P : never
+export type ResultOf<Name extends ChannelName> = Channels[Name] extends Channel<unknown, infer R> ? R : never
+
+type Call<P, R> = [P] extends [undefined] ? () => Promise<R> : (payload: P) => Promise<R>
+
+/** What the renderer sees as `window.specwright`: one method per channel, and `on` for events. */
+export type Bridge = { readonly [Name in ChannelName]: Call<PayloadOf<Name>, ResultOf<Name>> } & {
+  /** Listens for an event from main; returns a function that stops listening. */
+  readonly on: <Name extends EventName>(name: Name, listener: (payload: EventPayloadOf<Name>) => void) => () => void
+}
+
+/** What main registers: one handler per channel, taking the payload and returning the result. */
+export type BridgeHandlers = {
+  readonly [Name in ChannelName]: [PayloadOf<Name>] extends [undefined]
+    ? () => ResultOf<Name> | Promise<ResultOf<Name>>
+    : (payload: PayloadOf<Name>) => ResultOf<Name> | Promise<ResultOf<Name>>
+}
+
+export const channelNames = Object.keys(channels) as ChannelName[]
+
+/** The IPC channel a bridge channel travels on, shared by the preload and main. */
+export const ipcChannel = (name: ChannelName): string => `specwright:${name}`
+
+/** The IPC channel an event travels on, shared by main's send and the preload's listener. */
+export const eventChannel = (name: EventName): string => `specwright:event:${name}`
+
+/** The tag of the failure main answers with once a project's engine process has exited; its message is the exit code. */
+export const ENGINE_EXITED = "engineExited"
+
+/** A handler's answer as it crosses IPC: its result, or the message and tag it failed with. */
+type Outcome = { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly message: string; readonly tag?: string }
+
+/** A main-side failure as the renderer sees it: the handler's message, and the engine's tag if it had one. */
+export class BridgeError extends Error {
+  override readonly name = "BridgeError"
+  constructor(
+    message: string,
+    readonly tag: string | undefined
+  ) {
+    super(message)
+  }
+}
+
+/** The key the preload exposes the bridge under, as `window[bridgeKey]`. */
+export const bridgeKey = "specwright"
+
+/**
+ * Builds a bridge whose every method forwards its channel name and payload to `invoke`, and whose
+ * `on` listens on an event's IPC channel through `listen` (`ipcRenderer.on` in the preload).
+ */
+export function createBridge(
+  invoke: (name: ChannelName, payload: unknown) => Promise<unknown>,
+  listen: (ipcName: string, listener: (payload: unknown) => void) => () => void
+): Bridge {
+  const call = async (name: ChannelName, payload: unknown) => {
+    const outcome = (await invoke(name, payload)) as Outcome
+    if (!outcome.ok) throw new BridgeError(outcome.message, outcome.tag)
+    return outcome.value
+  }
+  const methods = Object.fromEntries(channelNames.map((name) => [name, (payload?: unknown) => call(name, payload)]))
+  const on: Bridge["on"] = (name, listener) => listen(eventChannel(name), listener as (payload: unknown) => void)
+  return { ...(methods as Omit<Bridge, "on">), on }
+}
+
+/** Sends an event to a window; `send` is the window's `webContents.send`. */
+export function sendEvent<Name extends EventName>(
+  send: (ipcName: string, payload: unknown) => void,
+  name: Name,
+  payload: EventPayloadOf<Name>
+): void {
+  send(eventChannel(name), payload)
+}
+
+/** Registers every handler under its IPC channel; `handle` is `ipcMain.handle` in the app. */
+export function registerHandlers(
+  handlers: BridgeHandlers,
+  handle: (ipcName: string, listener: (payload: unknown) => unknown) => void
+): void {
+  for (const name of channelNames) {
+    const handler = handlers[name] as (payload: unknown) => unknown
+    handle(ipcChannel(name), async (payload): Promise<Outcome> => {
+      try {
+        return { ok: true, value: await handler(payload) }
+      } catch (e) {
+        const tag = (e as { _tag?: unknown })._tag
+        const message = e instanceof Error ? e.message : String(e)
+        return typeof tag === "string" ? { ok: false, message, tag } : { ok: false, message }
+      }
+    })
+  }
+}

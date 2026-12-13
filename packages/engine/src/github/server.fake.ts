@@ -164,6 +164,17 @@ export async function fakeGitHub(repo = "acme/widgets"): Promise<FakeGitHub> {
     if (req.method !== "GET") return write(req.method ?? "", rest, body ?? {}, res)
     const page = (all: unknown[]) => paged(req, res, at, all)
 
+    if (rest === "issues" && at.searchParams.has("labels")) {
+      // Every issue carrying all the comma-separated labels; `state=all` takes open and closed.
+      const wanted = (at.searchParams.get("labels") ?? "").split(",")
+      const all = at.searchParams.get("state") === "all"
+      return page(
+        [...issues.values()]
+          .filter((i) => i.repo === repo && (all || i.state === "open") && wanted.every((l) => i.labels.includes(l)))
+          .sort((a, b) => b.number - a.number)
+          .map(json)
+      )
+    }
     if (rest === "issues") {
       // Open and closed issues and pull requests updated at or after `since`, oldest change first.
       const since = at.searchParams.get("since") ?? ""

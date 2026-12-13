@@ -1,0 +1,396 @@
+import { describe, expect, it } from "vitest"
+import { createHandlers, type HandlerDeps } from "../main/handlers"
+import {
+  type BridgeHandlers,
+  createBridge,
+  eventChannel,
+  type OverviewUpdate,
+  type ProjectOverview,
+  type ProjectTabs,
+  registerHandlers,
+  type SettingsResult,
+  type Started,
+  sendEvent
+} from "./bridge"
+
+/** Wires a bridge to handlers the way preload and main do, with maps standing in for IPC. */
+function wire(handlers: BridgeHandlers) {
+  const listeners = new Map<string, (payload: unknown) => unknown>()
+  registerHandlers(handlers, (name, listener) => listeners.set(name, listener))
+  const ipcNames = [...listeners.keys()]
+  const subscribers = new Map<string, Set<(payload: unknown) => void>>()
+  const bridge = createBridge(
+    async (name, payload) => {
+      const listener = listeners.get(`specwright:${name}`)
+      if (!listener) throw new Error(`no handler on specwright:${name}`)
+      return listener(payload)
+    },
+    (channel, listener) => {
+      const set = subscribers.get(channel) ?? new Set()
+      subscribers.set(channel, set)
+      set.add(listener)
+      return () => set.delete(listener)
+    }
+  )
+  /** What main's `webContents.send` does: every listener on the channel gets the payload. */
+  const send = (channel: string, payload: unknown) => {
+    for (const l of subscribers.get(channel) ?? []) l(payload)
+  }
+  return { bridge, ipcNames, send }
+}
+
+const SETTINGS = {
+  questions: [],
+  settled: { maxParallel: 2, readyBy: "human", models: { implementer: "m", reviewer: "m", fixer: "m" } },
+  models: ["m"],
+  readyBy: ["human"]
+} as const
+
+const OVERVIEW: ProjectOverview = {
+  source: "local",
+  base: "main",
+  specs: [{ number: 35, title: "Spec: Desktop shell", open: true, tickets: 4 }]
+}
+
+/** A project engine as main holds it, recording the poll controls it is asked for. */
+function fakeEngine(calls: string[] = []) {
+  return {
+    overview: async () => OVERVIEW,
+    refresh: async () => {
+      calls.push("refresh")
+    },
+    pause: async () => {
+      calls.push("pause")
+    },
+    resume: async () => {
+      calls.push("resume")
+    },
+    start: async (): Promise<Started> => ({ ok: true, run: "run-1" })
+  }
+}
+
+const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
+  version: "1.4.0",
+  appState: { recentProjects: () => [], tabs: () => ({ tabs: [] }), saveTabs: () => {} },
+  describeProject: async (path) => ({ path, name: "app", source: "unset" }),
+  windows: { open: async () => {}, openFolder: async () => {} },
+  setup: {
+    view: async () => {
+      throw new Error("no view in this test")
+    },
+    apply: async () => {},
+    settings: async () => {
+      throw new Error("no settings in this test")
+    },
+    saveSettings: async () => {
+      throw new Error("no settings in this test")
+    }
+  },
+  git: { initialize: async () => {}, setIdentity: async () => {}, missing: async () => [], initialCommit: async () => {} },
+  engines: { get: () => fakeEngine(), reload: () => {} },
+  credentials: {
+    list: () => [],
+    saveClaude: async () => ({ ok: true, summary: { kind: "claude", label: "oauthToken", lastFour: "0000" } }),
+    remove: () => {},
+    read: async () => ({})
+  },
+  github: {
+    requestCode: async () => ({ ok: false, refusal: { kind: "failed", reason: "no GitHub in this test" } }),
+    open: async () => {},
+    awaitApproval: async () => ({ ok: false, refusal: { kind: "expired" } }),
+    cancel: () => {},
+    ghAvailable: async () => false,
+    importGh: async () => ({ ok: false, refusal: { kind: "noGh" } }),
+    clientId: () => ({ value: "Ov23shipped", custom: false }),
+    setClientId: () => {}
+  },
+  githubChanged: () => {},
+  terminals: { start: () => {}, input: () => {} },
+  sandbox: {
+    status: async () => ({ runtime: "docker", state: "notInstalled" }),
+    start: async () => {},
+    download: async () => {},
+    build: async () => ({ ok: false, reason: "no sandbox in this test" })
+  },
+  agents: async () => ({ claude: true }),
+  ...overrides
+})
+
+describe("the typed bridge", () => {
+  it("carries the app version from main's handler to the renderer's call", async () => {
+    const { bridge } = wire(createHandlers(deps()))
+
+    expect(await bridge.appVersion()).toBe("1.4.0")
+  })
+
+  it("registers every channel on its own specwright: IPC name", () => {
+    const { ipcNames } = wire(createHandlers(deps()))
+
+    expect(ipcNames).toEqual([
+      "specwright:appVersion",
+      "specwright:recentProjects",
+      "specwright:openProject",
+      "specwright:openFolder",
+      "specwright:projectInfo",
+      "specwright:onboarding",
+      "specwright:applyOnboarding",
+      "specwright:initializeGit",
+      "specwright:setGitIdentity",
+      "specwright:gitPrerequisites",
+      "specwright:createInitialCommit",
+      "specwright:projectSettings",
+      "specwright:saveProjectSettings",
+      "specwright:overview",
+      "specwright:refresh",
+      "specwright:pausePolling",
+      "specwright:resumePolling",
+      "specwright:tabs",
+      "specwright:saveTabs",
+      "specwright:credentials",
+      "specwright:saveClaudeCredential",
+      "specwright:removeCredential",
+      "specwright:githubDeviceCode",
+      "specwright:githubDeviceOpen",
+      "specwright:githubDeviceWait",
+      "specwright:githubDeviceCancel",
+      "specwright:githubGhAvailable",
+      "specwright:githubImportGh",
+      "specwright:githubClientId",
+      "specwright:saveGithubClientId",
+      "specwright:setupTokenStart",
+      "specwright:terminalInput",
+      "specwright:sandboxStatus",
+      "specwright:startSandbox",
+      "specwright:openSandboxDownload",
+      "specwright:buildImage",
+      "specwright:agents",
+      "specwright:start"
+    ])
+  })
+
+  it("reads and saves a project's tabs in app state, under that project (#47)", async () => {
+    const saved = new Map<string, ProjectTabs>()
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          appState: {
+            recentProjects: () => [],
+            tabs: (project) => saved.get(project) ?? { tabs: [] },
+            saveTabs: (project, tabs) => {
+              saved.set(project, tabs)
+            }
+          }
+        })
+      )
+    )
+
+    const tabs: ProjectTabs = { tabs: [{ kind: "spec", ref: "35" }], active: { kind: "spec", ref: "35" } }
+    await bridge.saveTabs({ project: "/repos/app", tabs })
+
+    expect(await bridge.tabs("/repos/app")).toEqual(tabs)
+    expect(await bridge.tabs("/repos/other")).toEqual({ tabs: [] })
+  })
+
+  it("hands openProject's folder to the project windows", async () => {
+    const opened: string[] = []
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          windows: {
+            open: async (path) => {
+              opened.push(path)
+            },
+            openFolder: async () => {}
+          }
+        })
+      )
+    )
+
+    await bridge.openProject("/repos/app")
+
+    expect(opened).toEqual(["/repos/app"])
+  })
+
+  it("restarts the project's engine after a saved settings change, not after a refused one", async () => {
+    const reloaded: string[] = []
+    let result: SettingsResult = { ok: true, view: SETTINGS }
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          setup: { ...deps().setup, saveSettings: async () => result },
+          engines: { get: () => fakeEngine(), reload: (path) => reloaded.push(path) }
+        })
+      )
+    )
+
+    await bridge.saveProjectSettings({ project: "/repos/app", change: { maxParallel: 2 } })
+    result = { ok: false, refusal: "parallelLimit" }
+    expect(await bridge.saveProjectSettings({ project: "/repos/app", change: { maxParallel: 0 } })).toEqual(result)
+
+    expect(reloaded).toEqual(["/repos/app"])
+  })
+
+  it("asks the project's own engine for its overview and passes it the poll controls (#38)", async () => {
+    const calls: string[] = []
+    const asked: string[] = []
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          engines: {
+            get: (path) => {
+              asked.push(path)
+              return fakeEngine(calls)
+            },
+            reload: () => {}
+          }
+        })
+      )
+    )
+
+    expect(await bridge.overview("/repos/app")).toEqual(OVERVIEW)
+    await bridge.refresh("/repos/app")
+    await bridge.pausePolling("/repos/app")
+    await bridge.resumePolling("/repos/app")
+
+    expect(asked).toEqual(["/repos/app", "/repos/app", "/repos/app", "/repos/app"])
+    expect(calls).toEqual(["refresh", "pause", "resume"])
+  })
+
+  it("decrypts the credentials only when a run starts, hands them to that project's engine and returns only the run (#41)", async () => {
+    let stored = "sk-ant-oat01-first1111"
+    let reads = 0
+    const handed: unknown[] = []
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          credentials: {
+            list: () => [{ kind: "claude", label: "oauthToken", lastFour: stored.slice(-4) }],
+            saveClaude: async (secret) => {
+              stored = secret
+              return { ok: true, summary: { kind: "claude", label: "oauthToken", lastFour: secret.slice(-4) } }
+            },
+            remove: () => {},
+            read: async () => {
+              reads++
+              return { claude: stored }
+            }
+          },
+          engines: {
+            reload: () => {},
+            get: () => ({
+              ...fakeEngine(),
+              start: async (spec, options) => {
+                handed.push({ spec, ...options })
+                return { ok: true, run: "spec-7-run-1" }
+              }
+            })
+          }
+        })
+      )
+    )
+
+    expect(await bridge.credentials()).toEqual([{ kind: "claude", label: "oauthToken", lastFour: "1111" }])
+    await bridge.saveClaudeCredential("sk-ant-oat01-second2222")
+    expect(reads).toBe(0)
+
+    expect(await bridge.start({ project: "/repos/app", spec: 7 })).toEqual({ ok: true, run: "spec-7-run-1" })
+    expect(reads).toBe(1)
+    expect(handed).toEqual([{ spec: 7, credentials: { claude: "sk-ant-oat01-second2222" } }])
+  })
+
+  it("hands the terminal's start, keys and size to that project's terminal, and says whether claude is installed (#43)", async () => {
+    const calls: unknown[] = []
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          terminals: {
+            start: (project, size) => calls.push(["start", project, size]),
+            input: (project, data) => calls.push(["input", project, data])
+          },
+          agents: async () => ({ claude: false })
+        })
+      )
+    )
+    await bridge.setupTokenStart({ project: "/repos/app", size: { cols: 80, rows: 20 } })
+    await bridge.terminalInput({ project: "/repos/app", data: "abc\r" })
+
+    expect(calls).toEqual([
+      ["start", "/repos/app", { cols: 80, rows: 20 }],
+      ["input", "/repos/app", "abc\r"]
+    ])
+    expect(await bridge.agents()).toEqual({ claude: false })
+  })
+
+  it("tells every engine and window when a GitHub account is connected or removed, not when an attempt is refused (#42)", async () => {
+    let changed = 0
+    const summary = { kind: "github", label: "octocat", lastFour: "ABCD", avatar: "https://avatars.example/octocat" } as const
+    let approve = false
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          github: {
+            ...deps().github,
+            awaitApproval: async () => (approve ? { ok: true, summary } : { ok: false, refusal: { kind: "denied" } })
+          },
+          githubChanged: () => changed++
+        })
+      )
+    )
+
+    expect(await bridge.githubDeviceWait()).toEqual({ ok: false, refusal: { kind: "denied" } })
+    expect(changed).toBe(0)
+    approve = true
+    expect(await bridge.githubDeviceWait()).toEqual({ ok: true, summary })
+    expect(changed).toBe(1)
+    await bridge.removeCredential("claude")
+    await bridge.removeCredential("github")
+    expect(changed).toBe(2)
+  })
+
+  it("rejects the renderer's call with the reason main's handler failed with, unwrapped", async () => {
+    const failing = Object.assign(new Error("Cannot read /repos/app/.specwright/project.yaml: ENOENT"), { _tag: "ConfigError" })
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          engines: {
+            reload: () => {},
+            get: () => ({
+              ...fakeEngine(),
+              overview: async () => {
+                throw failing
+              }
+            })
+          }
+        })
+      )
+    )
+
+    const error = await bridge.overview("/repos/app").catch((e: unknown) => e)
+
+    expect(error).toMatchObject({ message: "Cannot read /repos/app/.specwright/project.yaml: ENOENT", tag: "ConfigError" })
+  })
+
+  it("delivers an event main sends to each listener until it unsubscribes", () => {
+    const { bridge, send } = wire(createHandlers(deps()))
+    const got: OverviewUpdate[] = []
+    const off = bridge.on("overviewUpdated", (u) => got.push(u))
+
+    sendEvent(send, "overviewUpdated", { ok: true, overview: OVERVIEW })
+    off()
+    sendEvent(send, "overviewUpdated", { ok: false, reason: "gone" })
+
+    expect(got).toEqual([{ ok: true, overview: OVERVIEW }])
+    expect(eventChannel("overviewUpdated")).toBe("specwright:event:overviewUpdated")
+  })
+
+  it("rejects a mismatched payload or result at typecheck", () => {
+    const { bridge } = wire(createHandlers(deps()))
+    // @ts-expect-error appVersion takes no payload
+    void bridge.appVersion("x")
+    // @ts-expect-error a handler must return the channel's result type
+    const wrong: BridgeHandlers = { appVersion: () => 42 }
+    // @ts-expect-error every channel needs a handler
+    const missing: BridgeHandlers = {}
+    expect([wrong, missing]).toHaveLength(2)
+  })
+})
