@@ -841,6 +841,14 @@ describe("deleting and exporting a session (#83)", () => {
     expect(await readFile(join(root, "a.ts"), "utf8")).toBe("export {}\n")
   })
 
+  it("counts an unknown id as already deleted without stopping the batch", async () => {
+    const { chat } = setUp()
+    const session = chat.create({ project: null })
+
+    expect(await chat.remove(["gone", session.id])).toEqual({ deleted: ["gone", session.id], refused: [] })
+    expect(chat.session(session.id)).toBeUndefined()
+  })
+
   it("deletes several sessions, a session without a project with its scratch folder", async () => {
     const { agent, chat } = setUp()
     const scratch = chat.create({ project: null })

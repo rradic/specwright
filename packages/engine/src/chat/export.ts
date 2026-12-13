@@ -33,15 +33,18 @@ export function shortInput(input: string): string {
   return line.length > SHORT_INPUT ? `${line.slice(0, SHORT_INPUT - 1)}…` : line
 }
 
+/** The length of the longest run of backticks in `text`, 0 when none. */
+const longestTickRun = (text: string): number => Math.max(0, ...[...text.matchAll(/`+/g)].map((m) => m[0].length))
+
 /** A backtick fence longer than any run of backticks in `text`, so the text cannot close it. */
 const fenceFor = (text: string): string => {
-  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((m) => m[0].length))
+  const longest = Math.max(2, longestTickRun(text))
   return "`".repeat(longest + 1)
 }
 
 /** Inline code that `text` cannot close. */
 const code = (text: string): string => {
-  const ticks = "`".repeat(Math.max(0, ...[...text.matchAll(/`+/g)].map((m) => m[0].length)) + 1)
+  const ticks = "`".repeat(longestTickRun(text) + 1)
   return ticks.length > 1 ? `${ticks} ${text} ${ticks}` : `\`${text}\``
 }
 

@@ -766,7 +766,11 @@ export function createChat({
       const deleted: string[] = []
       const refused: DeleteRefusal[] = []
       for (const id of ids) {
-        const session = record(id)
+        const session = state.session(id)
+        if (session === undefined) {
+          deleted.push(id) // Already gone, e.g. deleted from another window.
+          continue
+        }
         const l = live.get(id)
         if (l?.working || (l?.queued.length ?? 0) > 0 || sends.has(id)) {
           refused.push({ session: id, reason: "turn" })
