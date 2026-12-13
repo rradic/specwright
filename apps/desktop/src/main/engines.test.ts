@@ -76,6 +76,20 @@ describe("project engines (#38)", () => {
     expect(got).toEqual(["/a run.start", "/a text 2"])
   })
 
+  it("forwards each run event with its run as it was live before it, so a run's end still knows its Notify choice (#56)", () => {
+    const fake = fakeSpawn()
+    const got: (string | undefined)[] = []
+    const engines = createProjectEngines(fake.spawn, {
+      onRunEvent: (_project, event, run) => got.push(run && `${event.kind} spec ${run.spec} notify ${run.notify}`)
+    })
+    engines.start("/a", () => {})
+    const at = "2026-12-13T10:00:00.000Z"
+    fake.events.get("/a")?.({ kind: "run.start", run: "r", lane: "spec-1-x", at, spec: 1, notify: false })
+    fake.events.get("/a")?.({ kind: "run.finish", run: "r", lane: "spec-1-x", at, reason: "done" })
+    expect(got).toEqual([undefined, "run.finish spec 1 notify false"])
+    expect(engines.live()).toEqual([])
+  })
+
   it("gives each project its own engine process, forwarding its updates, until it is stopped", async () => {
     const fake = fakeSpawn()
     const engines = createProjectEngines(fake.spawn)

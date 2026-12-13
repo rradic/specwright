@@ -41,12 +41,26 @@ import {
   storeClaudeCredential,
   writeShellIntegration
 } from "@specwright/engine"
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, shell, Tray, utilityProcess } from "electron"
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  ipcMain,
+  Menu,
+  Notification,
+  nativeImage,
+  safeStorage,
+  shell,
+  Tray,
+  utilityProcess
+} from "electron"
 import { type IPty, spawn as spawnPty } from "node-pty"
 import { toEngineArgs, toEngineEnv } from "../engine/args"
-import { eventChannel, registerHandlers, type ShellEvent } from "../shared/bridge"
+import { eventChannel, type RunNotification, registerHandlers, type ShellEvent } from "../shared/bridge"
 import { createProjectEngines, type EngineProcess } from "./engines"
 import { createHandlers, forwardChatUpdates } from "./handlers"
+import { createRunNotifier } from "./notifications"
 import { createQuitGuard, quitDialog } from "./quit"
 import { trayMenu } from "./tray"
 import { createProjectWindows, type WindowEvents, type WindowHandle } from "./windows"
@@ -129,6 +143,22 @@ function createRunsTray(open: (project: string) => void, quit: () => void) {
       ])
     )
   }
+}
+
+/** OS notifications shown and not yet clicked or closed: held so a collected one keeps its click handler. */
+const shownNotifications = new Set<Notification>()
+
+/** Shows a run's notification through the OS (#56); `onClick` runs when it is clicked. */
+function showOsNotification({ title, body }: RunNotification, onClick: () => Promise<void>): void {
+  if (!Notification.isSupported()) return
+  const notification = new Notification({ title, body })
+  shownNotifications.add(notification)
+  notification.on("click", () => {
+    shownNotifications.delete(notification)
+    void onClick()
+  })
+  notification.on("close", () => shownNotifications.delete(notification))
+  notification.show()
 }
 
 /** Runs a command on the login shell's PATH, as `gh auth token`; a missing command rejects with `ENOENT`. */
@@ -221,6 +251,7 @@ function browserWindow(
       if (!window.isDestroyed()) window.webContents.send(ipcName, payload)
     },
     bounds: () => window.getBounds(),
+    focused: () => !window.isDestroyed() && window.isFocused(),
     focus: () => {
       if (window.isMinimized()) window.restore()
       window.focus()
@@ -256,8 +287,19 @@ void app.whenReady().then(async () => {
     },
     onRuns: showRuns,
     // The Build screen follows these after reading the run's history (#52); a closed window gets nothing.
-    onRunEvent: (project, event) => windows.send(project, eventChannel("runEvent"), event),
+    onRunEvent: (project, event, run) => {
+      windows.send(project, eventChannel("runEvent"), event)
+      notifier.notify(project, event, run)
+    },
     onOutput: (project, block) => windows.send(project, eventChannel("workerOutput"), block)
+  })
+  // The engine raises no notification (#19): main maps run events to them, for runs started with Notify on (#56).
+  const notifier = createRunNotifier({
+    window: (project) => windows.state(project),
+    toast: (notification) => windows.send(notification.project, eventChannel("runNotification"), notification),
+    show: showOsNotification,
+    open: (project) => windows.open(project),
+    openBuild: (project, spec) => windows.send(project, eventChannel("openBuild"), spec)
   })
   const setupToken = createSetupTokenTerminals({
     spawn: spawnSetupToken,
@@ -364,6 +406,7 @@ void app.whenReady().then(async () => {
       agents: async () => ({ claude: await onPath("claude") }),
       liveRuns: () => engines.live(),
       browser: { open: (url) => shell.openExternal(url) },
+      notifications: notifier,
       chat,
       windows: {
         open: (path) => windows.open(path),

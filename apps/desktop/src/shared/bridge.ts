@@ -443,6 +443,15 @@ export type ChatUpdate =
 export const sessionOf = (update: ChatUpdate): string =>
   update.kind === "event" ? update.event.session : update.kind === "session" ? update.session.id : update.session
 
+/** A run's news as a notification (#56): an OS notification, or a toast while the project's window is focused. */
+export interface RunNotification {
+  readonly project: string
+  /** The lane's spec: a click opens its Build tab. */
+  readonly spec: number
+  readonly title: string
+  readonly body: string
+}
+
 /** A run's events (in the order written) and output blocks (in `seq` order), as its log folder holds them (the engine's `RunHistory`). */
 export interface RunHistory {
   readonly events: readonly RunEvent[]
@@ -623,7 +632,12 @@ export const channels = {
   /** Writes a run's events and worker output, in `seq` order, as one text file at `path` (the engine's `exportRun`, #53). */
   exportRun: channel<LaneRequest & { readonly run: string; readonly path: string }, undefined>(),
   /** Opens a lane's pull request on GitHub in the browser; refuses any other URL. */
-  openPullRequest: channel<string, undefined>()
+  openPullRequest: channel<string, undefined>(),
+  /**
+   * The lane whose Build tab a clicked OS notification asks the project's window to open, taken
+   * once: a window the click opened reads it as it loads (#56). `null` for none.
+   */
+  takeBuildToOpen: channel<string, number | null>()
 }
 
 /** An event's payload type; the value carries no data at runtime. */
@@ -654,7 +668,11 @@ export const events = {
   /** An event of a run of the window's project, live (#52). */
   runEvent: event<RunEvent>(),
   /** A worker output block of a run of the window's project, live (#52). */
-  workerOutput: event<OutputBlock>()
+  workerOutput: event<OutputBlock>(),
+  /** A run of the window's project raised a notification while the window was focused: shown as a toast (#56). */
+  runNotification: event<RunNotification>(),
+  /** An OS notification of the window's project was clicked: open the lane's Build tab (#56). */
+  openBuild: event<number>()
 }
 
 export type Events = typeof events

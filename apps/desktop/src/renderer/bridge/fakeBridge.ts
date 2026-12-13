@@ -27,7 +27,9 @@ const defaults: FakeBridgeImpl = {
   // A project with no chat sessions yet.
   chatSessions: async () => [],
   // No run live in the project.
-  liveRuns: async () => []
+  liveRuns: async () => [],
+  // No clicked notification waits for the window.
+  takeBuildToOpen: async () => null
 }
 
 /**

@@ -141,6 +141,7 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
   agents: async () => ({ claude: true }),
   liveRuns: () => [],
   browser: { open: async () => {} },
+  notifications: { takeBuildToOpen: () => null },
   chat: stubChat(),
   ...overrides
 })
@@ -285,7 +286,8 @@ describe("the typed bridge", () => {
       "specwright:instruct",
       "specwright:chooseSavePath",
       "specwright:exportRun",
-      "specwright:openPullRequest"
+      "specwright:openPullRequest",
+      "specwright:takeBuildToOpen"
     ])
   })
 

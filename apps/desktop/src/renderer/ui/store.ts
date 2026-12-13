@@ -22,6 +22,8 @@ export interface UiState {
   setActiveScreen(screen: ActiveScreen): void
   /** Activates `tab`, opening it after the others when it is not open yet. */
   openTab(tab: Tab): void
+  /** Opens the lane's Build tab (a `run` tab whose ref is the spec) and shows the Build screen in it. */
+  openBuild(spec: number): void
   /** Closes `tab`; closing the active one activates its neighbour, or none once the last is closed. */
   closeTab(tab: Tab): void
   /** Set by the first change the user makes: a restore that arrives later must not overwrite their tabs. */
@@ -40,6 +42,11 @@ export const useUiStore = create<UiState>()((set) => ({
   ...initialUiState,
   setActiveScreen: (screen) => set((s) => ({ screens: { ...s.screens, [tabKey(s.activeTab)]: screen } })),
   openTab: (tab) => set((s) => ({ tabs: s.tabs.some((t) => sameTab(t, tab)) ? s.tabs : [...s.tabs, tab], activeTab: tab })),
+  openBuild: (spec) => {
+    const tab: Tab = { kind: "run", ref: String(spec) }
+    useUiStore.getState().openTab(tab)
+    useUiStore.getState().setActiveScreen("build")
+  },
   closeTab: (tab) =>
     set((s) => {
       const at = s.tabs.findIndex((t) => sameTab(t, tab))
