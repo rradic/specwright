@@ -1,4 +1,4 @@
-import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
+import type { CanUseTool, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
 import { describe, expect, it } from "vitest"
 import type { AgentEvent } from "./agent.js"
 import { type QueryFn, sdkChatAgent } from "./sdk-agent.js"
@@ -29,6 +29,7 @@ function fakeQuery(answer: (text: string) => SDKMessage[]) {
         }
       },
       interrupt: async () => deliver([sdk({ type: "result", subtype: "error_during_execution", is_error: true, errors: [] })]),
+      setPermissionMode: async () => undefined,
       close: () => undefined
     }
   }
@@ -131,5 +132,42 @@ describe("sdkChatAgent's tool hooks (#61)", () => {
     })
 
     expect(seen).toEqual(['before t1 Edit {"file_path":"a.ts"}', "after t1 Edit"])
+  })
+})
+
+describe("sdkChatAgent's approvals and mode (#58)", () => {
+  it("answers the SDK's canUseTool with the chat's answer, and sets the mode on the live query", async () => {
+    const { run, calls } = fakeQuery(() => [])
+    const asked: string[] = []
+    const modes: unknown[] = []
+    const wrapped: QueryFn = (params) => {
+      const q = run(params)
+      return Object.assign(q, { setPermissionMode: async (mode: unknown) => void modes.push(mode) })
+    }
+    const connection = sdkChatAgent(wrapped).open(
+      {
+        cwd: "/repos/app",
+        permissionMode: "default",
+        settingSources: ["project"],
+        approve: async (call) => {
+          asked.push(`${call.id} ${call.name} ${JSON.stringify(call.input)}`)
+          return call.name === "Bash" ? "deny" : "allow"
+        }
+      },
+      () => undefined
+    )
+    const canUseTool = (calls[0] as { options: { canUseTool: CanUseTool } }).options.canUseTool
+    const signal = new AbortController().signal
+
+    expect(await canUseTool("Edit", { file_path: "a.ts" }, { signal, toolUseID: "t1", requestId: "r1" })).toEqual({ behavior: "allow" })
+    expect(await canUseTool("Bash", { command: "rm -rf /" }, { signal, toolUseID: "t2", requestId: "r2" })).toEqual({
+      behavior: "deny",
+      message: "The user denied this tool use."
+    })
+    expect(asked).toEqual(['t1 Edit {"file_path":"a.ts"}', 't2 Bash {"command":"rm -rf /"}'])
+
+    await connection.setMode("plan")
+    expect(modes).toEqual(["plan"])
+    connection.close()
   })
 })

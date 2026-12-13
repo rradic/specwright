@@ -1,6 +1,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { type CSSProperties, useId, useState } from "react"
-import type { ArtifactDecision, Chip, ChipChoices, SessionBlock, SessionEvent, SessionRecord, SessionView } from "../../shared/bridge"
+import type {
+  ArtifactDecision,
+  Chip,
+  ChipChoices,
+  PermissionMode,
+  SessionBlock,
+  SessionEvent,
+  SessionRecord,
+  SessionView
+} from "../../shared/bridge"
 import { ArtifactCard } from "../artifacts/ArtifactCard"
 import { ArtifactPanel } from "../artifacts/ArtifactPanel"
 import { useArtifactPanel } from "../artifacts/store"
@@ -13,6 +22,7 @@ import { changeTabs } from "../shell/changeTabs"
 import { type TerminalLayout, TerminalPanel } from "../terminal/TerminalPanel"
 import { colors, fonts, radius, target } from "../theme/tokens"
 import { useUiStore } from "../ui/store"
+import { ApprovalCard } from "./ApprovalCard"
 
 type ToolCall = SessionBlock & { kind: "tool-call" }
 type ToolResult = SessionBlock & { kind: "tool-result" }
@@ -92,8 +102,14 @@ function SessionPane({ id }: { id: string }) {
   return (
     <>
       <Header view={data} />
-      <Transcript session={id} project={data.session.project} events={data.events} queued={data.status.queued} />
-      <Composer id={id} working={data.status.working} project={data.session.project} />
+      <Transcript
+        session={id}
+        project={data.session.project}
+        events={data.events}
+        queued={data.status.queued}
+        working={data.status.working}
+      />
+      <Composer id={id} working={data.status.working} project={data.session.project} mode={data.session.permissionMode} />
     </>
   )
 }
@@ -195,17 +211,21 @@ function Transcript({
   session,
   project,
   events,
-  queued
+  queued,
+  working
 }: {
   session: string
   project: string | null
   events: readonly SessionEvent[]
   queued: readonly string[]
+  working: boolean
 }) {
   const results = new Map<string, ToolResult>()
   const decisions = new Map<string, ArtifactDecision>()
   const carded = new Set<string>()
+  const answers = new Map<string, (SessionBlock & { kind: "approval" })["answer"]>()
   for (const { block } of events) {
+    if (block.kind === "approval") answers.set(block.id, block.answer)
     if (block.kind === "artifact") carded.add(block.id)
     if (block.kind === "tool-result") results.set(block.id, block)
     else if (block.kind === "artifact-decision") decisions.set(block.id, block.decision)
@@ -215,6 +235,10 @@ function Transcript({
       {events.map(({ seq, block }) => {
         if (block.kind === "artifact")
           return <ArtifactCard key={seq} session={session} project={project} block={block} decision={decisions.get(block.id)} />
+        if (block.kind === "approval-request")
+          return (
+            <ApprovalCard key={seq} session={session} project={project} block={block} answer={answers.get(block.id)} working={working} />
+          )
         const result = block.kind === "tool-call" ? results.get(block.id) : undefined
         // A file edit that made its card (the card's id is the call's id) gives way to it; any other call stays a pill.
         if (block.kind === "tool-call" && carded.has(block.id)) return null
@@ -255,6 +279,8 @@ function Block({ block, result }: { block: SessionBlock; result: ToolResult | un
     case "tool-result":
     case "artifact":
     case "artifact-decision":
+    case "approval-request":
+    case "approval":
       return null
     case "turn-end":
       if (block.reason === "done") return null
@@ -470,7 +496,7 @@ function AttachMenu({ project, added, onPick }: { project: string; added: readon
  * for it. "/" opens the skills and commands; in a project, Attach adds chips whose content is read
  * when the message is sent.
  */
-function Composer({ id, working, project }: { id: string; working: boolean; project: string | null }) {
+function Composer({ id, working, project, mode }: { id: string; working: boolean; project: string | null; mode: PermissionMode }) {
   const bridge = useBridge()
   const [text, setText] = useState("")
   const [chips, setChips] = useState<readonly PendingChip[]>([])
@@ -578,6 +604,7 @@ function Composer({ id, working, project }: { id: string; working: boolean; proj
         style={{ ...field, resize: "vertical", minHeight: 64, padding: 10 }}
       />
       <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "flex-end" }}>
+        <ModePicker session={id} mode={mode} onFailure={setNotice} />
         {project === null ? null : (
           <button
             type="button"
@@ -603,6 +630,42 @@ function Composer({ id, working, project }: { id: string; working: boolean; proj
         </button>
       </div>
     </form>
+  )
+}
+
+const MODES: readonly { readonly mode: PermissionMode; readonly label: Parameters<typeof t>[0] }[] = [
+  { mode: "default", label: "chat.mode.default" },
+  { mode: "acceptEdits", label: "chat.mode.acceptEdits" },
+  { mode: "plan", label: "chat.mode.plan" }
+]
+
+/** The session's permission mode (#58), stored on the session; there is no bypass mode. A change shows at once and is rolled back on a failure. */
+function ModePicker({ session, mode, onFailure }: { session: string; mode: PermissionMode; onFailure: (notice: string) => void }) {
+  const bridge = useBridge()
+  const client = useQueryClient()
+  const setMode = (next: PermissionMode) =>
+    client.setQueryData<SessionView>(chatSessionKey(session), (v) => (v ? { ...v, session: { ...v.session, permissionMode: next } } : v))
+  const change = (next: PermissionMode) => {
+    const before = mode
+    setMode(next)
+    bridge.chatSetMode({ session, mode: next }).catch((e: unknown) => {
+      setMode(before)
+      onFailure(t("chat.mode.failed", { reason: reasonOf(e) }))
+    })
+  }
+  return (
+    <select
+      aria-label={t("chat.mode.label")}
+      value={mode}
+      onChange={(e) => change(e.target.value as PermissionMode)}
+      style={{ ...field, marginRight: "auto" }}
+    >
+      {MODES.map((m) => (
+        <option key={m.mode} value={m.mode}>
+          {t(m.label)}
+        </option>
+      ))}
+    </select>
   )
 }
 

@@ -6,6 +6,12 @@
 /** How often the agent asks before a tool runs, per session; there is no bypass mode (spec #50). */
 export type PermissionMode = "default" | "acceptEdits" | "plan"
 
+/**
+ * The human's answer to a tool's approval card (#58): allow this call, allow it for the rest of the
+ * session (the tool; for Bash, the same command), or deny it.
+ */
+export type ApprovalAnswer = "once" | "session" | "deny"
+
 /** Why a turn ended: the agent finished, the user stopped it, or it failed. */
 export type TurnEnd = "done" | "interrupted" | "error"
 
@@ -35,6 +41,10 @@ export type SessionBlock =
   | { readonly kind: "artifact"; readonly id: string; readonly path: string; readonly before: string | null }
   /** The human kept the artifact's file as it is, or discarded it back to `before`. */
   | { readonly kind: "artifact-decision"; readonly id: string; readonly decision: ArtifactDecision }
+  /** The agent asks to run a tool (#58): `id` is its tool use id, `input` the full call as JSON text. */
+  | { readonly kind: "approval-request"; readonly id: string; readonly name: string; readonly input: string }
+  /** The answer to the request with the same `id`; `cancelled` when the turn ended unanswered, which denies it. */
+  | { readonly kind: "approval"; readonly id: string; readonly answer: ApprovalAnswer | "cancelled" }
   /** The turn ended; `message` says why when it failed. */
   | { readonly kind: "turn-end"; readonly reason: TurnEnd; readonly message?: string }
 
@@ -58,11 +68,13 @@ export function searchableText(block: SessionBlock): string {
     case "text":
       return block.text
     case "tool-call":
+    case "approval-request":
       return block.name
     case "artifact":
       return block.path
     case "tool-result":
     case "artifact-decision":
+    case "approval":
       return ""
     case "turn-end":
       return block.message ?? ""
