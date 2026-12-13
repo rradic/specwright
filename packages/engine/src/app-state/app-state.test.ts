@@ -18,7 +18,7 @@ afterEach(async () => {
 describe("appState", () => {
   it("migrates an empty database to the latest schema version", () => {
     const state = openAppState(dbFile())
-    expect(state.schemaVersion()).toBe(1)
+    expect(state.schemaVersion()).toBe(2)
     expect(state.recentProjects()).toEqual([])
     expect(state.windowsOpenAtQuit()).toEqual([])
     state.close()
@@ -26,7 +26,7 @@ describe("appState", () => {
     const raw = new DatabaseSync(dbFile())
     const versions = raw.prepare("SELECT version FROM schema_version ORDER BY version").all()
     raw.close()
-    expect(versions).toEqual([{ version: 1 }])
+    expect(versions).toEqual([{ version: 1 }, { version: 2 }])
   })
 
   it("reopens an existing database without migrating again or losing rows", () => {
@@ -35,14 +35,14 @@ describe("appState", () => {
     first.close()
 
     const second = openAppState(dbFile())
-    expect(second.schemaVersion()).toBe(1)
+    expect(second.schemaVersion()).toBe(2)
     expect(second.recentProjects().map((p) => p.path)).toEqual(["/repos/app"])
     second.close()
 
     const raw = new DatabaseSync(dbFile())
     const versions = raw.prepare("SELECT version FROM schema_version").all()
     raw.close()
-    expect(versions).toHaveLength(1)
+    expect(versions).toHaveLength(2)
   })
 
   it("lists recent projects by last opened, newest first, one row per path", () => {
@@ -77,6 +77,65 @@ describe("appState", () => {
     expect(reopened.lastBounds("/repos/c")).toEqual({ x: 0, y: 0, width: 960, height: 600 })
     expect(reopened.lastBounds("/repos/none")).toBeUndefined()
     reopened.close()
+  })
+})
+
+describe("appState credentials", () => {
+  const blob = (text: string) => new TextEncoder().encode(text)
+
+  it("round-trips a credential blob with its label and last four, across a reopen", () => {
+    const state = openAppState(dbFile())
+    state.saveCredential({ kind: "claude", blob: blob("sealed-1"), label: "oauthToken", lastFour: "a1b2" })
+    state.close()
+
+    const reopened = openAppState(dbFile())
+    expect(reopened.credential("claude")).toEqual({ kind: "claude", blob: blob("sealed-1"), label: "oauthToken", lastFour: "a1b2" })
+    expect(reopened.credentials()).toEqual([{ kind: "claude", label: "oauthToken", lastFour: "a1b2" }])
+    expect(reopened.credential("github")).toBeUndefined()
+    reopened.close()
+  })
+
+  it("keeps one row per kind when a credential is replaced", () => {
+    const state = openAppState(dbFile())
+    state.saveCredential({ kind: "claude", blob: blob("sealed-1"), label: "oauthToken", lastFour: "a1b2" })
+    state.saveCredential({ kind: "github", blob: blob("sealed-gh"), label: "ada", lastFour: "9z9z" })
+    state.saveCredential({ kind: "claude", blob: blob("sealed-2"), label: "apiKey", lastFour: "c3d4" })
+
+    expect(state.credentials()).toEqual([
+      { kind: "claude", label: "apiKey", lastFour: "c3d4" },
+      { kind: "github", label: "ada", lastFour: "9z9z" }
+    ])
+    expect(state.credential("claude")?.blob).toEqual(blob("sealed-2"))
+    state.close()
+  })
+
+  it("deletes a removed credential and leaves the other kinds", () => {
+    const state = openAppState(dbFile())
+    state.saveCredential({ kind: "claude", blob: blob("sealed-1"), label: "oauthToken", lastFour: "a1b2" })
+    state.saveCredential({ kind: "github", blob: blob("sealed-gh"), label: "ada", lastFour: "9z9z" })
+    state.removeCredential("claude")
+
+    expect(state.credential("claude")).toBeUndefined()
+    expect(state.credentials().map((c) => c.kind)).toEqual(["github"])
+    state.close()
+  })
+
+  it("migrates a version 1 database, keeping its rows", () => {
+    const raw = new DatabaseSync(join(dir, "v1.db"))
+    raw.exec("CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
+    raw.exec("CREATE TABLE recent_projects (path TEXT PRIMARY KEY, name TEXT NOT NULL, source TEXT NOT NULL, last_opened TEXT NOT NULL)")
+    raw.exec(
+      "CREATE TABLE windows (project TEXT PRIMARY KEY, x INTEGER NOT NULL, y INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, open_at_quit INTEGER NOT NULL DEFAULT 0)"
+    )
+    raw.exec("INSERT INTO schema_version VALUES (1, '2026-12-01T00:00:00Z')")
+    raw.exec("INSERT INTO recent_projects VALUES ('/repos/a', 'a', 'local', '2026-12-01T00:00:00.000Z')")
+    raw.close()
+
+    const state = openAppState(join(dir, "v1.db"))
+    expect(state.schemaVersion()).toBe(2)
+    expect(state.recentProjects().map((p) => p.path)).toEqual(["/repos/a"])
+    expect(state.credentials()).toEqual([])
+    state.close()
   })
 })
 

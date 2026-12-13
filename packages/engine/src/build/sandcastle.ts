@@ -14,6 +14,7 @@ import { join } from "node:path"
 import { type AgentProvider, type AgentStreamEvent, claudeCode, type RunOptions, type RunResult, run } from "@ai-hero/sandcastle"
 import { docker } from "@ai-hero/sandcastle/sandboxes/docker"
 import { podman } from "@ai-hero/sandcastle/sandboxes/podman"
+import { claudeCredentialLabel } from "../app-state/credentials.js"
 import type { Sandbox } from "./sandbox.js"
 
 /** Sandcastle's `run`, a port so tests can check the options the engine hands it. */
@@ -30,9 +31,8 @@ export interface SandcastleSandboxOptions {
   readonly idleTimeoutSeconds?: number
 }
 
-/** API keys start `sk-ant-api`; anything else is taken as an OAuth token from `claude setup-token`. */
 const claudeEnv = (credential: string): Record<string, string> =>
-  credential.startsWith("sk-ant-api") ? { ANTHROPIC_API_KEY: credential } : { CLAUDE_CODE_OAUTH_TOKEN: credential }
+  claudeCredentialLabel(credential) === "apiKey" ? { ANTHROPIC_API_KEY: credential } : { CLAUDE_CODE_OAUTH_TOKEN: credential }
 
 const EXIT = "__specwright_exit__"
 

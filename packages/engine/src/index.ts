@@ -5,13 +5,24 @@ export {
   APP_DB,
   type AppState,
   type Bounds,
+  type CredentialKind,
+  type CredentialSummary,
   describeProject,
   openAppState,
   type ProjectSource,
   type ProjectSummary,
   type RecentProject,
+  type StoredCredential,
   type WindowRecord
 } from "./app-state/app-state.js"
+export {
+  type Cipher,
+  type ClaudeCredentialLabel,
+  claudeCredentialLabel,
+  machineAccounts,
+  readCredentials,
+  storeClaudeCredential
+} from "./app-state/credentials.js"
 export {
   type Credentials,
   createEngine,
@@ -51,6 +62,7 @@ export { type LocalTrackerOptions, localTracker } from "./local/tracker.js"
 export { type Prompt, type PromptRun, renderPrompt, type UnknownPlaceholder } from "./prompts/render.js"
 export { applyOnboarding, LOGS_IGNORE, type OnboardingView, onboardingView, onboardingYaml, type YamlLine } from "./setup/apply.js"
 export {
+  type MachineAccounts,
   type OnboardingAnswers,
   onboardingPlan,
   type Question,

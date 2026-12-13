@@ -7,7 +7,7 @@ import { access, mkdir, readFile, writeFile } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { Document, isMap, parseDocument } from "yaml"
 import { CONFIG_FILE, DEFAULT_AGENTS, DEFAULT_MAX_PARALLEL, DEFAULT_SPECS } from "../config.js"
-import { type OnboardingAnswers, onboardingPlan, type Question, type QuestionId } from "./plan.js"
+import { type MachineAccounts, type OnboardingAnswers, onboardingPlan, type Question, type QuestionId } from "./plan.js"
 import { type RepoScan, type ScanOptions, scanRepo } from "./scan.js"
 
 /** The line `.gitignore` gains, so run logs never land in a commit. */
@@ -88,17 +88,32 @@ export interface OnboardingView {
   readonly yaml: readonly YamlLine[]
 }
 
-export async function onboardingView(root: string, answers: OnboardingAnswers, options: ScanOptions = {}): Promise<OnboardingView> {
+/** `accounts` are the credentials this machine has, which answer Claude for builds. */
+export async function onboardingView(
+  root: string,
+  answers: OnboardingAnswers,
+  accounts: MachineAccounts,
+  options: ScanOptions = {}
+): Promise<OnboardingView> {
   const scan = await scanRepo(root, options)
   const existing = await readConfig(scan.root)
-  return { scan, questions: onboardingPlan(scan, configAnswers(existing), answers), yaml: onboardingYaml(existing, scan, answers) }
+  return {
+    scan,
+    questions: onboardingPlan(scan, configAnswers(existing), answers, accounts),
+    yaml: onboardingYaml(existing, scan, answers)
+  }
 }
 
 /** Writes the project's setup; rejects, writing nothing, while any question is open. */
-export async function applyOnboarding(root: string, answers: OnboardingAnswers, options: ScanOptions = {}): Promise<void> {
+export async function applyOnboarding(
+  root: string,
+  answers: OnboardingAnswers,
+  accounts: MachineAccounts,
+  options: ScanOptions = {}
+): Promise<void> {
   const scan = await scanRepo(root, options)
   const existing = await readConfig(scan.root)
-  const open: QuestionId[] = onboardingPlan(scan, configAnswers(existing), answers)
+  const open: QuestionId[] = onboardingPlan(scan, configAnswers(existing), answers, accounts)
     .filter((q) => q.answer === undefined)
     .map((q) => q.id)
   if (open.length > 0) throw new Error(`Onboarding has open questions: ${open.join(", ")}`)

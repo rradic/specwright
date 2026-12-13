@@ -23,11 +23,27 @@ const onGitHub: RepoScan = {
   currentBranch: "feature/x"
 }
 
-const question = (scan: RepoScan, id: string, answers = {}) => onboardingPlan(scan, {}, answers).find((q) => q.id === id)
+const question = (scan: RepoScan, id: string, answers = {}) => onboardingPlan(scan, {}, answers, {}).find((q) => q.id === id)
 
 describe("onboardingPlan", () => {
-  it("asks Source, PR, base, the ADR folder and the glossary, in that order", () => {
-    expect(onboardingPlan(bare, {}, {}).map((q) => q.id)).toEqual(["source", "pr", "base", "adr", "glossary"])
+  it("asks Source, PR, base, Claude for builds, the ADR folder and the glossary, in that order", () => {
+    expect(onboardingPlan(bare, {}, {}, {}).map((q) => q.id)).toEqual(["source", "pr", "base", "claude", "adr", "glossary"])
+  })
+
+  it("leaves Claude for builds open until this machine has a Claude credential, and answers it with its kind", () => {
+    expect(question(bare, "claude")).toEqual({
+      id: "claude",
+      options: [{ value: "oauthToken" }, { value: "apiKey" }],
+      recommended: "oauthToken",
+      reason: { kind: "subscription" }
+    })
+    expect(onboardingPlan(bare, {}, {}, { claude: "apiKey" }).find((q) => q.id === "claude")?.answer).toBe("apiKey")
+  })
+
+  it("on a configured repo, asks a fresh machine only for its Claude credential", () => {
+    const config = { source: "local", pr: "none", base: "main", adr: "docs/adr/", glossary: "GLOSSARY.md" } as const
+    const open = onboardingPlan(bare, config, {}, {}).filter((q) => q.answer === undefined)
+    expect(open.map((q) => q.id)).toEqual(["claude"])
   })
 
   it("recommends the GitHub source and GitHub PRs from a GitHub remote", () => {
@@ -101,16 +117,17 @@ describe("onboardingPlan", () => {
   })
 
   it("marks the questions answered so far, with their answer", () => {
-    const plan = onboardingPlan(onGitHub, {}, { source: "local", base: "feature/x" })
-    expect(plan.map((q) => q.answer)).toEqual(["local", undefined, "feature/x", undefined, undefined])
+    const plan = onboardingPlan(onGitHub, {}, { source: "local", base: "feature/x" }, {})
+    expect(plan.map((q) => q.answer)).toEqual(["local", undefined, "feature/x", undefined, undefined, undefined])
   })
 
   it("counts a question the existing config settles as answered, this session's answer winning", () => {
-    const plan = onboardingPlan(onGitHub, { pr: "none", base: "dev", adr: "decisions/" }, { base: "main" })
+    const plan = onboardingPlan(onGitHub, { pr: "none", base: "dev", adr: "decisions/" }, { base: "main" }, { claude: "oauthToken" })
     expect(plan.map((q) => [q.id, q.answer])).toEqual([
       ["source", undefined],
       ["pr", "none"],
       ["base", "main"],
+      ["claude", "oauthToken"],
       ["adr", "decisions/"],
       ["glossary", undefined]
     ])

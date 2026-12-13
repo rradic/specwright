@@ -5,7 +5,7 @@ import { simpleGit } from "simple-git"
 import { afterEach, describe, expect, it } from "vitest"
 import { loadProjectConfig } from "../config.js"
 import { applyOnboarding, onboardingView, onboardingYaml } from "./apply.js"
-import type { OnboardingAnswers } from "./plan.js"
+import type { MachineAccounts, OnboardingAnswers } from "./plan.js"
 import type { RepoScan } from "./scan.js"
 
 const roots: string[] = []
@@ -40,6 +40,9 @@ const answers: Required<OnboardingAnswers> = {
   glossary: "GLOSSARY.md"
 }
 
+/** This machine has a Claude credential, so only the project's questions can be open. */
+const withClaude: MachineAccounts = { claude: "oauthToken" }
+
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
@@ -48,7 +51,7 @@ describe("applyOnboarding", () => {
   it("writes a project.yaml the loader reads, taking github.repo from the remote and the brief's defaults", async () => {
     const root = await repo()
 
-    await applyOnboarding(root, answers)
+    await applyOnboarding(root, answers, withClaude)
 
     expect(await loadProjectConfig(root)).toMatchObject({
       source: "local",
@@ -71,7 +74,7 @@ describe("applyOnboarding", () => {
         "# Our team's config\nsource: github # where specs live\nbase: develop\npr: none\nlater_spec:\n  key: 1 # kept\n"
     })
 
-    await applyOnboarding(root, answers)
+    await applyOnboarding(root, answers, withClaude)
 
     const text = await read(root, ".specwright/project.yaml")
     expect(text).toContain("# Our team's config\n")
@@ -83,8 +86,8 @@ describe("applyOnboarding", () => {
   it("adds .specwright/logs/ to .gitignore once", async () => {
     const root = await repo({ ".gitignore": "node_modules" })
 
-    await applyOnboarding(root, answers)
-    await applyOnboarding(root, answers)
+    await applyOnboarding(root, answers, withClaude)
+    await applyOnboarding(root, answers, withClaude)
 
     expect(await read(root, ".gitignore")).toBe("node_modules\n.specwright/logs/\n")
   })
@@ -92,7 +95,7 @@ describe("applyOnboarding", () => {
   it("creates a skeleton glossary when there is none", async () => {
     const root = await repo()
 
-    await applyOnboarding(root, { ...answers, glossary: "docs/terms.md" })
+    await applyOnboarding(root, { ...answers, glossary: "docs/terms.md" }, withClaude)
 
     const glossary = await read(root, "docs/terms.md")
     expect(glossary).toMatch(/^# .+\n\n.+\.\n\n## Language\n$/)
@@ -101,7 +104,7 @@ describe("applyOnboarding", () => {
   it("leaves an existing glossary untouched and creates no ADR or specs folder", async () => {
     const root = await repo({ "GLOSSARY.md": "# Shop\n\nOur words.\n" })
 
-    await applyOnboarding(root, answers)
+    await applyOnboarding(root, answers, withClaude)
 
     expect(await read(root, "GLOSSARY.md")).toBe("# Shop\n\nOur words.\n")
     await expect(read(root, "docs/adr")).rejects.toThrow()
@@ -112,7 +115,7 @@ describe("applyOnboarding", () => {
     const root = await repo()
     const git = simpleGit(root)
 
-    await applyOnboarding(root, answers)
+    await applyOnboarding(root, answers, withClaude)
 
     expect(await git.raw(["rev-list", "--count", "HEAD"])).toBe("1\n")
     const status = await git.status()
@@ -122,25 +125,32 @@ describe("applyOnboarding", () => {
   it("refuses while a question is open", async () => {
     const root = await repo()
 
-    await expect(applyOnboarding(root, { ...answers, base: undefined })).rejects.toThrow(/base/)
+    await expect(applyOnboarding(root, { ...answers, base: undefined }, withClaude)).rejects.toThrow(/base/)
+  })
+
+  it("refuses while this machine has no Claude credential, naming the question", async () => {
+    const root = await repo()
+
+    await expect(applyOnboarding(root, answers, {})).rejects.toThrow(/claude/)
+    await expect(readFile(join(root, ".specwright/project.yaml"), "utf8")).rejects.toThrow()
   })
 
   it("takes the questions an existing config settles from it", async () => {
     const root = await repo({
       ".specwright/project.yaml": "source: unset\npr: none\nbase: dev\npaths:\n  adr: decisions/\n  glossary: TERMS.md\n"
     })
-    const view = await onboardingView(root, {})
+    const view = await onboardingView(root, {}, withClaude)
 
     expect(view.questions.filter((q) => q.answer === undefined).map((q) => q.id)).toEqual(["source"])
     expect(view.yaml.filter((l) => l.undecided).map((l) => l.text)).toEqual(["source: "])
-    await applyOnboarding(root, { source: "local" })
+    await applyOnboarding(root, { source: "local" }, withClaude)
     expect(await readFile(join(root, ".specwright/project.yaml"), "utf8")).toMatch(/base: dev/)
   })
 
   it.each(["../outside.md", "/tmp/outside.md"])("refuses a glossary path outside the repo (%s), writing nothing", async (glossary) => {
     const root = await repo()
 
-    await expect(applyOnboarding(root, { ...answers, glossary })).rejects.toThrow(/outside the repo/)
+    await expect(applyOnboarding(root, { ...answers, glossary }, withClaude)).rejects.toThrow(/outside the repo/)
     await expect(readFile(join(root, ".specwright/project.yaml"), "utf8")).rejects.toThrow()
   })
 })
