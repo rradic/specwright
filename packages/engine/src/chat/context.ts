@@ -125,8 +125,13 @@ async function readAttachment(chip: Chip, { tracker, root }: ChipSource): Promis
       ]
       return { chip, label: `#${ticket.number} ${ticket.title}`, content: lines.join("\n") }
     }
-    case "adr":
+    case "adr": {
+      const folder = await firstExisting(root, ADR_FOLDERS)
+      const inside = relative(resolve(root), resolve(root, chip.path))
+      if (folder === undefined || !inside.startsWith(folder) || extname(inside) !== ".md")
+        throw new Invalid(`${chip.path} is not in the project's ADR folder.`)
       return fileAttachment(chip, root, chip.path)
+    }
     case "glossary": {
       const path = await firstExisting(root, GLOSSARIES)
       if (path === undefined) throw new Invalid("The project has no glossary.")

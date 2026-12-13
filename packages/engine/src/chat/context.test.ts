@@ -153,8 +153,22 @@ describe("chips (#60)", () => {
   it("refuses an ADR path outside the project", async () => {
     const { tracker } = fakeTracker()
     await expect(readAttachments([{ kind: "adr", path: "../secret.md" }], { tracker, root: join(dir, "app") })).rejects.toThrow(
-      /outside the project/
+      /ADR folder/
     )
+  })
+
+  it("refuses an ADR chip on a file outside the ADR folder", async () => {
+    const { tracker } = fakeTracker()
+    await put("docs/adr/0001-record.md", "# Record\n")
+    await put(".env", "SECRET=1\n")
+    await expect(readAttachments([{ kind: "adr", path: ".env" }], { tracker, root: dir })).rejects.toThrow(/ADR folder/)
+  })
+
+  it("reads a ticket's current body when asked, not when it was last read", async () => {
+    const { tracker, bodies } = fakeTracker()
+    bodies.set(60, "Edited since.")
+    const [attachment] = await readAttachments([{ kind: "ticket", number: 60 }], { tracker, root: dir })
+    expect(attachment?.content.endsWith("Edited since.")).toBe(true)
   })
 
   it("offers every spec with its tickets, the ADRs and the glossary to attach", async () => {

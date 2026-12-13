@@ -439,9 +439,10 @@ function Composer({ id, working, project }: { id: string; working: boolean; proj
   const [chips, setChips] = useState<readonly PendingChip[]>([])
   const [attaching, setAttaching] = useState(false)
   const [highlight, setHighlight] = useState(0)
+  const [dismissed, setDismissed] = useState<string>()
   const [notice, setNotice] = useState<string>()
   const empty = text.trim() === ""
-  const query = commandQuery(text)
+  const query = dismissed === text ? undefined : commandQuery(text)
   const commands = useCommands(id, query)
   const pickCommand = (name: string) => {
     setText(`/${name} `)
@@ -498,7 +499,7 @@ function Composer({ id, working, project }: { id: string; working: boolean; proj
                 type="button"
                 aria-label={t("chat.chips.remove", { label: c.label })}
                 onClick={() => setChips((all) => all.filter((a) => !sameChip(a.chip, c.chip)))}
-                style={{ border: "none", background: "transparent", color: colors.textMuted, font: "inherit", minWidth: 24, minHeight: 24 }}
+                style={{ border: "none", background: "transparent", color: colors.textMuted, font: "inherit", minWidth: 32, minHeight: 32 }}
               >
                 {t("chat.chips.removeMark")}
               </button>
@@ -531,7 +532,7 @@ function Composer({ id, working, project }: { id: string; working: boolean; proj
               return
             }
           }
-          if (e.key === "Escape" && query !== undefined) setText("")
+          if (e.key === "Escape" && query !== undefined) setDismissed(text)
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault()
             send()
@@ -605,7 +606,7 @@ const chipStyle: CSSProperties = {
   display: "inline-flex",
   alignItems: "center",
   gap: 6,
-  minHeight: 28,
+  minHeight: 32,
   padding: "0 10px",
   borderRadius: 999,
   border: `1px solid ${colors.border}`,

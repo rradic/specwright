@@ -86,9 +86,12 @@ interface Live {
   queued: Message[]
 }
 
+const escapeAttr = (s: string): string =>
+  s.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+
 /** What the agent is sent: each attachment, labelled, then the text. */
 const forAgent = ({ text, attachments }: Message): string =>
-  [...attachments.map((a) => `<attachment label="${a.label}">\n${a.content}\n</attachment>`), text].join("\n\n")
+  [...attachments.map((a) => `<attachment label="${escapeAttr(a.label)}">\n${a.content}\n</attachment>`), text].join("\n\n")
 
 export function createChat({
   agent,
@@ -107,6 +110,7 @@ export function createChat({
     for (const l of listeners) l(update)
   }
   const stamp = () => now().toISOString()
+  const sends = new Map<string, Promise<void>>()
   const liveOf = (id: string): Live => {
     let l = live.get(id)
     if (l === undefined) {
@@ -220,18 +224,37 @@ export function createChat({
     sessions: (project) => state.sessions(project),
     events: (id) => state.sessionEvents(id),
     status: statusOf,
-    send: async (id, text, chips = []) => {
-      let attachments: readonly Attachment[] = []
-      if (chips.length > 0) {
-        const { project } = record(id)
-        if (project === null) throw new Error("A session without a project takes no chips.")
-        attachments = await attach(project, chips)
+    send: (id, text, chips = []) => {
+      // Sends of a session go one after the other, so a message with chips keeps its place while they are read.
+      const place = (attachments: readonly Attachment[]) => {
+        const l = liveOf(id)
+        if (l.working) {
+          l.queued.push({ text, attachments })
+          publishStatus(id)
+        } else startTurn(id, { text, attachments })
       }
-      const l = liveOf(id)
-      if (l.working) {
-        l.queued.push({ text, attachments })
-        publishStatus(id)
-      } else startTurn(id, { text, attachments })
+      const pending = sends.get(id)
+      if (chips.length === 0 && pending === undefined) {
+        place([])
+        return Promise.resolve()
+      }
+      const run = async () => {
+        let attachments: readonly Attachment[] = []
+        if (chips.length > 0) {
+          const { project } = record(id)
+          if (project === null) throw new Error("A session without a project takes no chips.")
+          attachments = await attach(project, chips)
+        }
+        place(attachments)
+      }
+      const result = (pending ?? Promise.resolve()).then(run)
+      const tail = result
+        .catch(() => undefined)
+        .then(() => {
+          if (sends.get(id) === tail) sends.delete(id)
+        })
+      sends.set(id, tail)
+      return result
     },
     commands: async (id) => slashCommands({ project: record(id).project, home }),
     interrupt: async (id) => {
