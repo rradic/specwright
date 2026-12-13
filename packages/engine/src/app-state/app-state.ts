@@ -95,7 +95,9 @@ export interface SessionRecord {
 
 export type NewSession = Pick<SessionRecord, "id" | "project" | "title" | "model" | "permissionMode" | "created">
 
-export type SessionChange = Partial<Pick<SessionRecord, "title" | "model" | "permissionMode" | "sdkSessionId" | "takeoverTicket">> & {
+export type SessionChange = Partial<
+  Pick<SessionRecord, "project" | "title" | "model" | "permissionMode" | "sdkSessionId" | "takeoverTicket">
+> & {
   /** ISO 8601. */
   readonly updated: string
 }
@@ -362,6 +364,7 @@ export function openAppState(file: string = APP_DB): AppState {
       ).map(toSession),
     updateSession: (id, change) => {
       const columns: Record<string, string | number | null> = { updated: change.updated }
+      if (change.project !== undefined) columns.project = change.project
       if (change.title !== undefined) columns.title = change.title
       if (change.model !== undefined) columns.model = change.model
       if (change.permissionMode !== undefined) columns.permission_mode = change.permissionMode

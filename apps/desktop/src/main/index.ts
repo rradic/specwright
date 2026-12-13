@@ -420,6 +420,10 @@ void app.whenReady().then(async () => {
           const path = chosen.filePaths[0]
           if (!chosen.canceled && path !== undefined) await windows.open(path)
         },
+        chooseFolder: async () => {
+          const chosen = await dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"] })
+          return chosen.canceled ? null : (chosen.filePaths[0] ?? null)
+        },
         chooseSavePath: async (name) => {
           const chosen = await dialog.showSaveDialog({ defaultPath: join(app.getPath("downloads"), name) })
           return chosen.canceled || chosen.filePath === "" ? null : chosen.filePath

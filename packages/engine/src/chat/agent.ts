@@ -89,4 +89,10 @@ export interface AgentConnection {
 
 export interface ChatAgent {
   open(options: AgentOptions, onEvent: (event: AgentEvent) => void): AgentConnection
+  /**
+   * Copies the agent's transcript of its session `session`, kept for the folder `from`, to where
+   * the agent looks for it from the folder `to` (#63), so a `resume` with cwd `to` goes on from it.
+   * Fails when there is no such transcript.
+   */
+  moveTranscript(session: string, from: string, to: string): Promise<void>
 }

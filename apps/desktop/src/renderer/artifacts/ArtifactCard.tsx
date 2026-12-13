@@ -69,9 +69,12 @@ export function ArtifactCard({
           </span>
         ) : null}
         <span style={{ flex: 1 }} />
-        <button type="button" onClick={() => open({ kind: "file", session, id: block.id, path: block.path })} style={secondaryButton()}>
-          {t("artifact.card.open")}
-        </button>
+        {project === null ? null : (
+          // The artifact panel is a project window's; a session without a project shows the diff only (#63).
+          <button type="button" onClick={() => open({ kind: "file", session, id: block.id, path: block.path })} style={secondaryButton()}>
+            {t("artifact.card.open")}
+          </button>
+        )}
         {decision === undefined ? (
           <>
             <button type="button" onClick={() => void decide("discarded")} style={secondaryButton()}>

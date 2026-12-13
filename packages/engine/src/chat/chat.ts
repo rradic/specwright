@@ -5,9 +5,9 @@
  * after a restart through the agent's `resume` with the stored id.
  */
 import { mkdirSync } from "node:fs"
-import { readFile, rm, writeFile } from "node:fs/promises"
+import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import type { AppState, SessionRecord } from "../app-state/app-state.js"
 import { MODELS } from "../setup/plan.js"
 import type { AgentConnection, AgentEvent, AgentTool, ChatAgent, ToolUse } from "./agent.js"
@@ -68,6 +68,8 @@ export type ChatUpdate =
   | { readonly kind: "event"; readonly event: SessionEvent }
   | { readonly kind: "status"; readonly session: string; readonly status: SessionStatus }
   | { readonly kind: "session"; readonly session: SessionRecord }
+  /** A session without a project was moved into the project it now names (#63). */
+  | { readonly kind: "moved"; readonly session: SessionRecord }
   /** The agent wrote an artifact's file (#61), its first edit in the turn or a later one. */
   | { readonly kind: "artifact"; readonly session: string; readonly id: string; readonly path: string }
 
@@ -125,6 +127,23 @@ export interface Chat {
   acceptProposal(session: string, id: string, hash?: string): Promise<PublishResult>
   /** Drops the proposal: nothing is written. Fails once the card is decided. */
   discardProposal(session: string, id: string): Promise<void>
+  /**
+   * "Make a project from this session" (#63): holds the move of a session without a project into
+   * `folder` until the folder's window has run onboarding and calls `move`. Fails for a session
+   * that already has a project.
+   */
+  startMove(session: string, folder: string): void
+  /** The session whose move into `folder` waits for its window, if any. */
+  pendingMove(folder: string): string | undefined
+  /** The session's files that `folder` already has with other content, relative to it, sorted: the human chooses for each. */
+  moveClashes(session: string, folder: string): Promise<string[]>
+  /**
+   * Moves a session without a project into the project at `folder`: copies its scratch files
+   * there (a clashing file is replaced only when named in `replace`, else the project's is kept),
+   * copies the agent's transcript so `resume` finds it from the new cwd, and sets the session's
+   * project. Fails for a session that has a project or is in a turn, before anything is copied.
+   */
+  move(session: string, folder: string, replace: readonly string[]): Promise<SessionRecord>
   subscribe(listener: (update: ChatUpdate) => void): () => void
   /** Closes every connection. */
   close(): void
@@ -188,6 +207,30 @@ const fileOf = (call: ToolUse, cwd: string): string | undefined => {
   if (!FILE_TOOLS.has(call.name)) return undefined
   const path = (call.input as { file_path?: unknown } | null)?.file_path
   return typeof path === "string" ? resolve(cwd, path) : undefined
+}
+
+/** The regular files under `root`, relative to it, sorted; none when it does not exist. */
+const filesUnder = async (root: string): Promise<string[]> => {
+  let entries: string[]
+  try {
+    entries = await readdir(root, { recursive: true })
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return []
+    throw e
+  }
+  const files: string[] = []
+  for (const entry of entries) if ((await stat(join(root, entry))).isFile()) files.push(entry)
+  return files.sort()
+}
+
+/** Whether `path` exists with content other than `content`. */
+const differs = async (path: string, content: Buffer): Promise<boolean> => {
+  try {
+    return !content.equals(await readFile(path))
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return false
+    throw e
+  }
 }
 
 const escapeAttr = (s: string): string =>
@@ -299,11 +342,12 @@ export function createChat({
     }))
   }
 
+  const scratchOf = (id: string) => join(scratch, id)
   const connect = (session: SessionRecord, l: Live): AgentConnection => {
     if (l.connection) return l.connection
     let cwd = session.project
     if (cwd === null) {
-      cwd = join(scratch, session.id)
+      cwd = scratchOf(session.id)
       mkdirSync(cwd, { recursive: true })
     }
     const tools = trackerTools(session)
@@ -431,6 +475,19 @@ export function createChat({
     return block.proposal
   }
   const publishing = new Set<string>()
+  /** Moves waiting for their project's window, by the project's folder. */
+  const moves = new Map<string, string>()
+  const movable = (id: string) => {
+    const session = record(id)
+    if (session.project !== null) throw new Error(`The session is already in the project ${session.project}.`)
+    return session
+  }
+  const clashes = async (id: string, folder: string) => {
+    const from = scratchOf(id)
+    const found: string[] = []
+    for (const file of await filesUnder(from)) if (await differs(join(folder, file), await readFile(join(from, file)))) found.push(file)
+    return found
+  }
 
   return {
     create: ({ project, model = defaultModel(), permissionMode = "default" }) => {
@@ -542,6 +599,37 @@ export function createChat({
     discardProposal: async (id, proposal) => {
       proposalCard(id, proposal)
       append(id, { kind: "proposal-decision", id: proposal, decision: "discarded" })
+    },
+    startMove: (id, folder) => {
+      movable(id)
+      moves.set(resolve(folder), id)
+    },
+    pendingMove: (folder) => moves.get(resolve(folder)),
+    moveClashes: async (id, folder) => {
+      movable(id)
+      return clashes(id, resolve(folder))
+    },
+    move: async (id, to, replace) => {
+      const session = movable(id)
+      const l = live.get(id)
+      if (l?.working || (l?.queued.length ?? 0) > 0) throw new Error("The session is in a turn; move it once the turn ends.")
+      const folder = resolve(to)
+      const from = scratchOf(id)
+      const kept = new Set((await clashes(id, folder)).filter((file) => !replace.includes(file)))
+      // The transcript first: it is what can still fail, and a copy of it left behind harms nothing.
+      if (session.sdkSessionId !== undefined) await agent.moveTranscript(session.sdkSessionId, from, folder)
+      for (const file of await filesUnder(from)) {
+        if (kept.has(file)) continue
+        await mkdir(dirname(join(folder, file)), { recursive: true })
+        await copyFile(join(from, file), join(folder, file))
+      }
+      // The live agent runs in the scratch folder: the next message opens one in the project, resuming.
+      l?.connection?.close()
+      live.delete(id)
+      if (moves.get(folder) === id) moves.delete(folder)
+      const moved = update(id, { project: folder })
+      publish({ kind: "moved", session: moved })
+      return moved
     },
     subscribe: (listener) => {
       listeners.add(listener)

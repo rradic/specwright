@@ -570,3 +570,78 @@ describe("tracker tools and proposals (ADR 0007, #62)", () => {
     expect(state.sessionEvents(session.id).at(-1)?.block.kind).toBe("proposal")
   })
 })
+
+describe("making a project from a session without one (#63)", () => {
+  /** A session without a project that ran a turn, the agent's transcript under its scratch folder, and its files. */
+  const scratchSession = async () => {
+    const setup = setUp()
+    const { agent, chat } = setup
+    const session = chat.create({ project: null })
+    chat.send(session.id, "An idea")
+    agent.last().emit({ kind: "session", id: "sdk-1" })
+    agent.last().emit({ kind: "turn-end", reason: "done" })
+    const folder = join(dir, "scratch", session.id)
+    await mkdir(join(folder, "notes"), { recursive: true })
+    await writeFile(join(folder, "idea.md"), "# Idea\n")
+    await writeFile(join(folder, "notes", "plan.md"), "Plan\n")
+    const project = join(dir, "project")
+    await mkdir(project, { recursive: true })
+    return { ...setup, session, project }
+  }
+
+  it("copies the session's files into the project, sets its project, and resumes from the transcript under the new cwd", async () => {
+    const { agent, chat, updates, session, project } = await scratchSession()
+
+    const moved = await chat.move(session.id, project, [])
+
+    expect(moved.project).toBe(project)
+    // Told apart from a rename, so the windows of sessions without a project drop it from their list.
+    expect(updates.at(-1)).toEqual({ kind: "moved", session: moved })
+    expect(await readFile(join(project, "idea.md"), "utf8")).toBe("# Idea\n")
+    expect(await readFile(join(project, "notes", "plan.md"), "utf8")).toBe("Plan\n")
+    expect(chat.sessions(project).map((s) => s.id)).toEqual([session.id])
+    expect(chat.sessions(null)).toEqual([])
+    expect(agent.hasTranscript(project, "sdk-1")).toBe(true)
+
+    chat.send(session.id, "Go on")
+    expect(agent.last().options).toMatchObject({ cwd: project, resume: "sdk-1", settingSources: ["project", "user"] })
+  })
+
+  it("asks about each file the project already has with other content, and keeps the project's unless told to replace it", async () => {
+    const { chat, session, project } = await scratchSession()
+    await mkdir(join(project, "notes"), { recursive: true })
+    await writeFile(join(project, "idea.md"), "# Theirs\n")
+    await writeFile(join(project, "notes", "plan.md"), "Plan\n")
+    await writeFile(join(dir, "scratch", session.id, "README.md"), "Mine\n")
+    await writeFile(join(project, "README.md"), "Theirs\n")
+
+    expect(await chat.moveClashes(session.id, project)).toEqual(["README.md", "idea.md"])
+
+    await chat.move(session.id, project, ["README.md"])
+    expect(await readFile(join(project, "README.md"), "utf8")).toBe("Mine\n")
+    expect(await readFile(join(project, "idea.md"), "utf8")).toBe("# Theirs\n")
+  })
+
+  it("holds the move the human started for the project's window to finish after onboarding", async () => {
+    const { chat, session, project } = await scratchSession()
+
+    chat.startMove(session.id, project)
+    expect(chat.pendingMove(project)).toBe(session.id)
+    expect(chat.pendingMove(join(dir, "elsewhere"))).toBeUndefined()
+
+    await chat.move(session.id, project, [])
+    expect(chat.pendingMove(project)).toBeUndefined()
+  })
+
+  it("refuses to move a session that has a project or is in a turn, leaving it where it was", async () => {
+    const { chat, session, project } = await scratchSession()
+    const inProject = chat.create({ project: "/repos/app" })
+    await expect(chat.move(inProject.id, project, [])).rejects.toThrow(/already/)
+    expect(() => chat.startMove(inProject.id, project)).toThrow(/already/)
+
+    chat.send(session.id, "Still thinking")
+    await expect(chat.move(session.id, project, [])).rejects.toThrow(/turn/)
+    expect(chat.session(session.id)?.project).toBeNull()
+    expect(existsSync(join(project, "idea.md"))).toBe(false)
+  })
+})

@@ -98,6 +98,10 @@ export interface ChatSessions {
   discard(session: string, id: string): Promise<void>
   saveFile(session: string, id: string, content: string): Promise<void>
   acceptProposal(session: string, id: string, hash?: string): Promise<PublishResult>
+  startMove(session: string, folder: string): void
+  pendingMove(folder: string): string | undefined
+  moveClashes(session: string, folder: string): Promise<readonly string[]>
+  move(session: string, folder: string, replace: readonly string[]): Promise<SessionRecord>
   discardProposal(session: string, id: string): Promise<void>
   subscribe(listener: (update: ChatUpdate) => void): () => void
 }
@@ -108,8 +112,10 @@ export interface ChatSessions {
  */
 export function forwardChatUpdates(chat: ChatSessions, send: (project: string | null, update: ChatUpdate) => void): () => void {
   return chat.subscribe((update) => {
+    // The windows of sessions without a project drop a moved one; its project's window adds it.
+    if (update.kind === "moved") send(null, update)
     const id = sessionOf(update)
-    const project = update.kind === "session" ? update.session.project : chat.session(id)?.project
+    const project = update.kind === "session" || update.kind === "moved" ? update.session.project : chat.session(id)?.project
     if (project !== undefined) send(project, update)
   })
 }
@@ -129,6 +135,8 @@ export interface HandlerDeps {
   readonly windows: {
     open(path: string): Promise<void>
     openFolder(): Promise<void>
+    /** The OS folder dialog; `null` when cancelled. */
+    chooseFolder(): Promise<string | null>
     /** The OS save dialog, offering `name`; `null` when cancelled. */
     chooseSavePath(name: string): Promise<string | null>
   }
@@ -370,6 +378,16 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       return { session, events: deps.chat.events(id), status: deps.chat.status(id) }
     },
     chatCreate: ({ project, model }) => deps.chat.create(model === undefined ? { project } : { project, model }),
+    chooseFolder: () => deps.windows.chooseFolder(),
+    chatStartMove: async ({ session, folder }) => {
+      deps.chat.startMove(session, folder)
+      // Opening the folder's window starts onboarding when it is not a project yet (#35's `startOnboarding`).
+      await deps.windows.open(folder)
+      return undefined
+    },
+    chatPendingMove: (folder) => deps.chat.pendingMove(folder) ?? null,
+    chatMoveClashes: ({ session, folder }) => deps.chat.moveClashes(session, folder),
+    chatMove: ({ session, folder, replace }) => deps.chat.move(session, folder, replace),
     chatSend: async ({ session, text, chips }) => {
       await deps.chat.send(session, text, chips)
       return undefined

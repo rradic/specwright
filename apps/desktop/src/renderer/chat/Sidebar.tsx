@@ -25,9 +25,15 @@ const dayLabel: Record<DayGroup, MessageKey> = {
  * session opens in its tab; a spec or ticket opens in the artifact panel.
  */
 export function ChatSidebar({ active }: { active: string | undefined }) {
+  const bridge = useBridge()
+  const project = useProject()
   const start = useNewSession()
   const [notice, setNotice] = useState<string>()
   const newSession = () => void start().then(setNotice)
+  const open = (id: string) =>
+    void changeTabs(bridge, project, (ui) => ui.openTab({ kind: "session", ref: id })).then((e) =>
+      setNotice(e === undefined ? undefined : t("shell.tabs.notSaved", { reason: reasonOf(e) }))
+    )
 
   return (
     <nav
@@ -52,22 +58,24 @@ export function ChatSidebar({ active }: { active: string | undefined }) {
           {notice}
         </p>
       ) : null}
-      <Sessions active={active} onNotice={setNotice} />
+      <Sessions project={project} active={active} onOpen={open} />
       <Specs />
     </nav>
   )
 }
 
-function Sessions({ active, onNotice }: { active: string | undefined; onNotice: (notice: string | undefined) => void }) {
-  const bridge = useBridge()
-  const project = useProject()
+/** The sessions of a project (`null`: those without one) grouped by day, with a search by title. */
+export function Sessions({
+  project,
+  active,
+  onOpen: open
+}: {
+  project: string | null
+  active: string | undefined
+  onOpen: (id: string) => void
+}) {
   const { data, error } = useChatSessions(project)
   const [query, setQuery] = useState("")
-
-  const open = (id: string) =>
-    void changeTabs(bridge, project, (ui) => ui.openTab({ kind: "session", ref: id })).then((e) =>
-      onNotice(e === undefined ? undefined : t("shell.tabs.notSaved", { reason: reasonOf(e) }))
-    )
 
   let body: ReactNode
   if (error) body = <p style={note}>{t("chat.sidebar.sessions.notRead", { reason: reasonOf(error) })}</p>
@@ -176,7 +184,7 @@ function Specs() {
   )
 }
 
-const newButton: CSSProperties = {
+export const newButton: CSSProperties = {
   display: "flex",
   alignItems: "center",
   justifyContent: "space-between",
@@ -210,7 +218,7 @@ const row: CSSProperties = {
   textAlign: "left"
 }
 const ellipsis: CSSProperties = { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }
-const note: CSSProperties = { margin: 0, fontSize: 12.5, color: colors.textMuted }
+export const note: CSSProperties = { margin: 0, fontSize: 12.5, color: colors.textMuted }
 const field: CSSProperties = {
   minHeight: target,
   padding: "0 10px",

@@ -2,7 +2,8 @@ import { type QueryClient, useQuery } from "@tanstack/react-query"
 import { type ChatUpdate, type SessionListItem, type SessionView, sessionOf } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 
-export const chatSessionsKey = (project: string) => ["chatSessions", project] as const
+/** The sessions of a project, or (`null`) those without one. */
+export const chatSessionsKey = (project: string | null) => ["chatSessions", project] as const
 export const chatModelKey = ["chatModel"] as const
 export const chipChoicesKey = (project: string) => ["chipChoices", project] as const
 export const chatSessionKey = (session: string) => ["chatSession", session] as const
@@ -30,8 +31,8 @@ export function useChipChoices(project: string) {
   return useQuery({ queryKey: chipChoicesKey(project), queryFn: () => bridge.chipChoices(project) })
 }
 
-/** The project's sessions with their status, most recently updated first. */
-export function useChatSessions(project: string) {
+/** The project's sessions (`null`: those without one) with their status, most recently updated first. */
+export function useChatSessions(project: string | null) {
   const bridge = useBridge()
   return useQuery({ queryKey: chatSessionsKey(project), queryFn: () => bridge.chatSessions(project) })
 }
@@ -47,7 +48,7 @@ export function useChatSession(session: string) {
  * created or renamed. A session whose view is still loading is read again, so a block pushed
  * while it loaded is not lost.
  */
-export function applyChatUpdate(client: QueryClient, project: string, update: ChatUpdate): void {
+export function applyChatUpdate(client: QueryClient, project: string | null, update: ChatUpdate): void {
   const id = sessionOf(update)
   // The agent wrote a file, or a card was decided (Discard changes the disk): its file is read again.
   if (update.kind === "artifact" || (update.kind === "event" && update.event.block.kind === "artifact-decision")) {
@@ -68,6 +69,7 @@ export function applyChatUpdate(client: QueryClient, project: string, update: Ch
         case "status":
           return { ...view, status: update.status }
         case "session":
+        case "moved":
           return { ...view, session: update.session }
       }
     })
@@ -76,6 +78,8 @@ export function applyChatUpdate(client: QueryClient, project: string, update: Ch
   if (update.kind === "event" || (update.kind === "session" && update.session.project !== project)) return
   client.setQueryData<readonly SessionListItem[]>(chatSessionsKey(project), (list) => {
     if (list === undefined) return list
+    // A session moved into another project leaves this list (#63).
+    if (update.kind === "moved" && update.session.project !== project) return list.filter((item) => item.session.id !== id)
     if (update.kind === "status") return list.map((item) => (item.session.id === id ? { ...item, status: update.status } : item))
     const known = list.some((item) => item.session.id === id)
     return known
