@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useEffect } from "react"
 import type { CredentialKind, CredentialSummary } from "../../shared/bridge"
 import { expectedClaudeSummary } from "../../shared/claude-label"
 import { useBridge } from "../bridge/BridgeProvider"
@@ -6,10 +7,17 @@ import { useBridge } from "../bridge/BridgeProvider"
 /** The query key of the user's credentials: global, not per project. */
 export const credentialsKey = ["credentials"] as const
 
-/** The user's stored credentials, by what may be shown of them. */
+/** The user's stored credentials, by what may be shown of them; read again when main says they changed (a 401, another window). */
 export function useCredentials() {
   const bridge = useBridge()
+  const client = useQueryClient()
+  useEffect(() => bridge.on("credentialsChanged", () => void client.invalidateQueries({ queryKey: credentialsKey })), [bridge, client])
   return useQuery({ queryKey: credentialsKey, queryFn: () => bridge.credentials() })
+}
+
+/** The connected GitHub account, if any: its login, avatar, and whether it needs reconnecting. */
+export function useGitHubAccount(): CredentialSummary | undefined {
+  return useCredentials().data?.find((c) => c.kind === "github")
 }
 
 /**

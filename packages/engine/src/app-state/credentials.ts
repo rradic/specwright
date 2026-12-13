@@ -57,17 +57,31 @@ export async function storeClaudeCredential(state: AppState, cipher: Cipher, pas
 export async function readCredentials(state: AppState, cipher: Cipher): Promise<Credentials> {
   const credentials: { -readonly [K in keyof Credentials]: Credentials[K] } = {}
   for (const kind of ["claude", "github"] as const satisfies readonly CredentialKind[]) {
-    const stored = state.credential(kind)
-    if (stored === undefined) continue
-    const { plain, reseal } = await cipher.decrypt(stored.blob)
-    if (reseal) state.saveCredential({ ...stored, blob: await cipher.encrypt(plain) })
-    credentials[kind] = plain
+    const plain = await readCredential(state, cipher, kind)
+    if (plain !== undefined) credentials[kind] = plain
   }
   return credentials
 }
 
-/** What this machine's stored credentials answer in onboarding: the Claude credential's kind. */
+/**
+ * One stored credential in clear: the GitHub token as a project's engine opens, for its tracker.
+ * A token GitHub refused (401) is not handed out; the account waits to be reconnected.
+ */
+export async function readCredential(state: AppState, cipher: Cipher, kind: CredentialKind): Promise<string | undefined> {
+  const stored = state.credential(kind)
+  if (stored === undefined || stored.reconnect) return undefined
+  const { plain, reseal } = await cipher.decrypt(stored.blob)
+  if (reseal) state.saveCredential({ ...stored, blob: await cipher.encrypt(plain) })
+  return plain
+}
+
+/** What this machine's stored credentials answer in onboarding: the Claude credential's kind, and the GitHub login unless it needs reconnecting. */
 export function machineAccounts(state: AppState): MachineAccounts {
-  const claude = state.credentials().find((c) => c.kind === "claude")
-  return claude === undefined ? {} : { claude: claude.label === "apiKey" ? "apiKey" : "oauthToken" }
+  const stored = state.credentials()
+  const claude = stored.find((c) => c.kind === "claude")
+  const github = stored.find((c) => c.kind === "github" && !c.reconnect)
+  return {
+    ...(claude === undefined ? {} : { claude: claude.label === "apiKey" ? "apiKey" : "oauthToken" }),
+    ...(github === undefined ? {} : { github: github.label })
+  }
 }

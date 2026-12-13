@@ -116,15 +116,6 @@ describe("Settings → Accounts", () => {
     expect(await screen.findByText("Paste a token or key to save it.")).toBeTruthy()
   })
 
-  it("shows GitHub as a placeholder until it can be connected", async () => {
-    renderProject()
-    await claudeQuestion()
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }))
-
-    const github = within(await accounts()).getByRole("group", { name: "GitHub" })
-    expect(within(github).getByText("Connecting a GitHub account comes in a later version.")).toBeTruthy()
-  })
-
   it("puts a removed credential back with the reason when the removal fails", async () => {
     renderProject({ removeFails: true })
     await paste(await claudeQuestion(), "sk-ant-oat01-tokenWXYZ")
@@ -138,10 +129,10 @@ describe("Settings → Accounts", () => {
     await waitFor(async () => expect(within(await claudeRow()).getByText("OAuth token ····WXYZ")).toBeTruthy())
   })
 
-  it("never receives a decrypted secret: only kind, label and last four cross the bridge", () => {
+  it("never receives a decrypted secret: only kind, label, last four, the avatar and the reconnect mark cross the bridge", () => {
     type Listed = Awaited<ReturnType<FakeBridge["credentials"]>>[number]
     type Saved = Awaited<ReturnType<FakeBridge["saveClaudeCredential"]>>
-    expectTypeOf<keyof Listed>().toEqualTypeOf<"kind" | "label" | "lastFour">()
+    expectTypeOf<keyof Listed>().toEqualTypeOf<"kind" | "label" | "lastFour" | "avatar" | "reconnect">()
     expectTypeOf<Saved>().toEqualTypeOf<SaveCredentialResult>()
     expectTypeOf<Awaited<ReturnType<FakeBridge["removeCredential"]>>>().toEqualTypeOf<undefined>()
     expectTypeOf<Awaited<ReturnType<FakeBridge["start"]>>>().toEqualTypeOf<

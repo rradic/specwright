@@ -92,6 +92,17 @@ const deps = (overrides: Partial<HandlerDeps> = {}): HandlerDeps => ({
     remove: () => {},
     read: async () => ({})
   },
+  github: {
+    requestCode: async () => ({ ok: false, refusal: { kind: "failed", reason: "no GitHub in this test" } }),
+    open: async () => {},
+    awaitApproval: async () => ({ ok: false, refusal: { kind: "expired" } }),
+    cancel: () => {},
+    ghAvailable: async () => false,
+    importGh: async () => ({ ok: false, refusal: { kind: "noGh" } }),
+    clientId: () => ({ value: "Ov23shipped", custom: false }),
+    setClientId: () => {}
+  },
+  githubChanged: () => {},
   terminals: { start: () => {}, input: () => {} },
   agents: async () => ({ claude: true }),
   ...overrides
@@ -124,6 +135,14 @@ describe("the typed bridge", () => {
       "specwright:credentials",
       "specwright:saveClaudeCredential",
       "specwright:removeCredential",
+      "specwright:githubDeviceCode",
+      "specwright:githubDeviceOpen",
+      "specwright:githubDeviceWait",
+      "specwright:githubDeviceCancel",
+      "specwright:githubGhAvailable",
+      "specwright:githubImportGh",
+      "specwright:githubClientId",
+      "specwright:saveGithubClientId",
       "specwright:setupTokenStart",
       "specwright:terminalInput",
       "specwright:agents",
@@ -259,6 +278,32 @@ describe("the typed bridge", () => {
       ["input", "/repos/app", "abc\r"]
     ])
     expect(await bridge.agents()).toEqual({ claude: false })
+  })
+
+  it("tells every engine and window when a GitHub account is connected or removed, not when an attempt is refused (#42)", async () => {
+    let changed = 0
+    const summary = { kind: "github", label: "octocat", lastFour: "ABCD", avatar: "https://avatars.example/octocat" } as const
+    let approve = false
+    const { bridge } = wire(
+      createHandlers(
+        deps({
+          github: {
+            ...deps().github,
+            awaitApproval: async () => (approve ? { ok: true, summary } : { ok: false, refusal: { kind: "denied" } })
+          },
+          githubChanged: () => changed++
+        })
+      )
+    )
+
+    expect(await bridge.githubDeviceWait()).toEqual({ ok: false, refusal: { kind: "denied" } })
+    expect(changed).toBe(0)
+    approve = true
+    expect(await bridge.githubDeviceWait()).toEqual({ ok: true, summary })
+    expect(changed).toBe(1)
+    await bridge.removeCredential("claude")
+    await bridge.removeCredential("github")
+    expect(changed).toBe(2)
   })
 
   it("rejects the renderer's call with the reason main's handler failed with, unwrapped", async () => {

@@ -21,6 +21,7 @@ import {
   type Sandbox,
   type SandcastleRun,
   sandcastleSandbox,
+  Unauthorized,
   type WorkerOutput
 } from "./index.js"
 
@@ -1379,6 +1380,26 @@ describe("the project's overview (#38)", () => {
         },
         { timeout: 5000, interval: 200 }
       )
+    } finally {
+      off()
+    }
+  })
+
+  test("a token GitHub refused reaches subscribers tagged Unauthorized, so the host marks the account", async () => {
+    const root = await project()
+    const config = await loadProjectConfig(root)
+    const tracker = localTracker({ root, specsDir: "specs", base: "main" })
+    const engine = createEngine({
+      root,
+      config,
+      tracker: { ...tracker, subscribe: () => Promise.reject(new Unauthorized("GitHub refused the token (401).")) },
+      sandbox: fakeSandbox({}),
+      images: fakeImages([])
+    })
+    const updates: OverviewUpdate[] = []
+    const off = engine.subscribeOverview((u) => updates.push(u))
+    try {
+      await vi.waitFor(() => expect(updates[0]).toEqual({ ok: false, reason: "GitHub refused the token (401).", tag: "Unauthorized" }))
     } finally {
       off()
     }

@@ -18,10 +18,12 @@ export interface ShellProps {
   readonly content?: ReactNode
   /** The set-up project Settings → Project edits; absent before onboarding has written its config. */
   readonly settingsProject?: string | undefined
+  /** Banners across the window under the top bar, e.g. "Reconnect needed". */
+  readonly banners?: ReactNode
 }
 
 /** The window frame from the prototype: top bar, activity bar, the active screen, status bar. */
-export function Shell({ screens, slots = {}, decisionsWaiting = 0, content, settingsProject }: ShellProps) {
+export function Shell({ screens, slots = {}, decisionsWaiting = 0, content, settingsProject, banners }: ShellProps) {
   const bridge = useBridge()
   const ordered = orderScreens(screens)
   const chosen = useUiStore((s) => s.activeScreen)
@@ -60,6 +62,7 @@ export function Shell({ screens, slots = {}, decisionsWaiting = 0, content, sett
       }}
     >
       <TopBar slots={slots} decisionsWaiting={decisionsWaiting} />
+      {banners}
       <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
         <ActivityBar screens={ordered} active={active} onSelect={setActive} />
         <main style={{ flex: 1, minWidth: 0, overflow: "auto" }}>{body}</main>

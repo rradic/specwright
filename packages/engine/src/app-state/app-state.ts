@@ -40,7 +40,7 @@ export interface WindowRecord {
   readonly bounds: Bounds
 }
 
-/** Whose credential: the Claude build credential, or the GitHub account (a later ticket). Global to the user, not per project. */
+/** Whose credential: the Claude build credential, or the GitHub account. Global to the user, not per project. */
 export type CredentialKind = "claude" | "github"
 
 /** A credential as the app may show it: never the secret, only what names it. */
@@ -50,6 +50,10 @@ export interface CredentialSummary {
   readonly label: string
   /** The secret's last four characters, so the user can tell two apart. */
   readonly lastFour: string
+  /** For GitHub, the account's avatar URL. */
+  readonly avatar?: string
+  /** Set once GitHub answered 401 to the token: it was revoked or expired, and the account must be connected again. */
+  readonly reconnect?: true
 }
 
 /** A credential as stored: `blob` is the secret encrypted by main (`safeStorage`); the engine never sees it in clear here. */
@@ -83,6 +87,12 @@ export interface AppState {
   /** Every stored credential without its blob, by kind. */
   credentials(): readonly CredentialSummary[]
   removeCredential(kind: CredentialKind): void
+  /** Marks the stored credential of `kind` as refused by its service; saving one of that kind clears the mark. */
+  markReconnect(kind: CredentialKind): void
+  /** An app setting the user changed (e.g. `githubClientId`); `undefined` while it keeps its default. */
+  setting(key: string): string | undefined
+  /** Stores a setting; `undefined` puts back its default. */
+  saveSetting(key: string, value: string | undefined): void
   close(): void
 }
 
@@ -107,6 +117,12 @@ const MIGRATIONS: readonly string[] = [
      blob BLOB NOT NULL,
      label TEXT NOT NULL,
      last_four TEXT NOT NULL
+   );`,
+  `ALTER TABLE credentials ADD COLUMN avatar TEXT;
+   ALTER TABLE credentials ADD COLUMN reconnect INTEGER NOT NULL DEFAULT 0;
+   CREATE TABLE settings (
+     key TEXT PRIMARY KEY,
+     value TEXT NOT NULL
    );`
 ]
 
@@ -188,26 +204,47 @@ export function openAppState(file: string = APP_DB): AppState {
       const row = db.prepare("SELECT x, y, width, height FROM windows WHERE project = ?").get(project)
       return row === undefined ? undefined : toBounds(row)
     },
-    saveCredential: ({ kind, blob, label, lastFour }) => {
+    saveCredential: ({ kind, blob, label, lastFour, avatar }) => {
       db.prepare(
-        `INSERT INTO credentials (kind, blob, label, last_four) VALUES (?, ?, ?, ?)
-         ON CONFLICT (kind) DO UPDATE SET blob = excluded.blob, label = excluded.label, last_four = excluded.last_four`
-      ).run(kind, blob, label, lastFour)
+        `INSERT INTO credentials (kind, blob, label, last_four, avatar, reconnect) VALUES (?, ?, ?, ?, ?, 0)
+         ON CONFLICT (kind) DO UPDATE SET blob = excluded.blob, label = excluded.label, last_four = excluded.last_four,
+           avatar = excluded.avatar, reconnect = 0`
+      ).run(kind, blob, label, lastFour, avatar ?? null)
     },
     credential: (kind) => {
-      const row = db.prepare("SELECT kind, blob, label, last_four FROM credentials WHERE kind = ?").get(kind)
+      const row = db.prepare(`SELECT ${SUMMARY_COLUMNS}, blob FROM credentials WHERE kind = ?`).get(kind)
       return row === undefined ? undefined : { ...toSummary(row), blob: new Uint8Array(row.blob as Uint8Array) }
     },
-    credentials: () => db.prepare("SELECT kind, label, last_four FROM credentials ORDER BY kind").all().map(toSummary),
+    credentials: () => db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM credentials ORDER BY kind`).all().map(toSummary),
     removeCredential: (kind) => {
       db.prepare("DELETE FROM credentials WHERE kind = ?").run(kind)
+    },
+    markReconnect: (kind) => {
+      db.prepare("UPDATE credentials SET reconnect = 1 WHERE kind = ?").run(kind)
+    },
+    setting: (key) => {
+      const row = db.prepare("SELECT value FROM settings WHERE key = ?").get(key)
+      return row === undefined ? undefined : String(row.value)
+    },
+    saveSetting: (key, value) => {
+      if (value === undefined) db.prepare("DELETE FROM settings WHERE key = ?").run(key)
+      else
+        db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(key, value)
     },
     close: () => db.close()
   }
 }
 
+const SUMMARY_COLUMNS = "kind, label, last_four, avatar, reconnect"
+
 function toSummary(r: Record<string, unknown>): CredentialSummary {
-  return { kind: r.kind as CredentialKind, label: String(r.label), lastFour: String(r.last_four) }
+  return {
+    kind: r.kind as CredentialKind,
+    label: String(r.label),
+    lastFour: String(r.last_four),
+    ...(typeof r.avatar === "string" ? { avatar: r.avatar } : {}),
+    ...(Number(r.reconnect) === 1 ? { reconnect: true as const } : {})
+  }
 }
 
 /** A folder as the project picker shows it: its folder name and the source its `project.yaml` names. */

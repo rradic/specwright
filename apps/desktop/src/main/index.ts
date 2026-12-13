@@ -1,9 +1,12 @@
+import { execFile } from "node:child_process"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import {
   applyOnboarding,
   type Cipher,
+  type CommandRunner,
   connectEngine,
+  createGitHubAuth,
   describeProject,
   type Endpoint,
   KeychainUnavailableError,
@@ -13,14 +16,15 @@ import {
   onPath,
   openAppState,
   projectSettingsView,
+  readCredential,
   readCredentials,
   saveProjectSettings,
   storeClaudeCredential
 } from "@specwright/engine"
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, utilityProcess } from "electron"
+import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell, utilityProcess } from "electron"
 import { spawn as spawnPty } from "node-pty"
-import { toEngineArgs } from "../engine/args"
-import { registerHandlers } from "../shared/bridge"
+import { toEngineArgs, toEngineEnv } from "../engine/args"
+import { eventChannel, registerHandlers } from "../shared/bridge"
 import { createProjectEngines, type EngineProcess } from "./engines"
 import { createHandlers } from "./handlers"
 import { createSetupTokenTerminals, type Pty } from "./terminal"
@@ -29,35 +33,62 @@ import { createProjectWindows, type WindowEvents, type WindowHandle } from "./wi
 /** Milliseconds between a project engine's polls of GitHub while its window is visible (brief §5). */
 const POLL_INTERVAL_MS = 20_000
 
-/** Forks the project's engine process (`src/engine`) and connects to it over its IPC adapter. */
-function spawnEngine(root: string, onExit: (code: number) => void): EngineProcess {
-  const child = utilityProcess.fork(join(import.meta.dirname, "engine.js"), toEngineArgs({ root, pollInterval: POLL_INTERVAL_MS }), {
-    serviceName: "Specwright engine"
-  })
+/**
+ * Forks the project's engine process (`src/engine`) with the GitHub token, read from the keychain
+ * as it opens, and connects to it over its IPC adapter. Messages posted while the token is read
+ * wait for the process.
+ */
+function spawnEngine(root: string, githubToken: () => Promise<string | undefined>, onExit: (code: number) => void): EngineProcess {
+  let child: Electron.UtilityProcess | undefined
+  let stopping = false
+  const queued: unknown[] = []
+  const listeners = new Set<(message: unknown) => void>()
   // The main side's UtilityProcess emits the message itself, not `{ data }` (see electronPortEndpoint).
   const endpoint: Endpoint = {
-    post: (message) => child.postMessage(message),
+    post: (message) => (child ? child.postMessage(message) : queued.push(message)),
     listen(onMessage) {
-      child.on("message", onMessage)
-      return () => child.off("message", onMessage)
+      listeners.add(onMessage)
+      return () => listeners.delete(onMessage)
     }
   }
   const engine = connectEngine(endpoint)
-  // A dead process answers nothing: closing rejects every pending call with the reason.
-  let stopping = false
-  child.once("exit", (code) => {
-    engine.close()
-    if (!stopping) onExit(code)
-  })
+  void githubToken()
+    .catch(() => undefined)
+    .then((token) => {
+      if (stopping) return
+      const forked = utilityProcess.fork(join(import.meta.dirname, "engine.js"), toEngineArgs({ root, pollInterval: POLL_INTERVAL_MS }), {
+        serviceName: "Specwright engine",
+        env: toEngineEnv(process.env, token)
+      })
+      child = forked
+      forked.on("message", (message) => {
+        for (const l of listeners) l(message)
+      })
+      for (const message of queued.splice(0)) forked.postMessage(message)
+      // A dead process answers nothing: closing rejects every pending call with the reason.
+      forked.once("exit", (code) => {
+        engine.close()
+        if (!stopping) onExit(code)
+      })
+    })
   return {
     engine,
     stop: () => {
       stopping = true
       engine.close()
-      child.kill()
+      child?.kill()
     }
   }
 }
+
+/** Runs a command on the login shell's PATH, as `gh auth token`; a missing command rejects with `ENOENT`. */
+const runCommand: CommandRunner = (command, args) =>
+  new Promise((resolve, reject) => {
+    execFile(command, [...args], { timeout: 30_000 }, (error, stdout, stderr) => {
+      if (error && typeof error.code !== "number") return reject(error)
+      resolve({ exitCode: typeof error?.code === "number" ? error.code : 0, stdout, stderr })
+    })
+  })
 
 /** The user's login shell: it runs `claude setup-token` and gives the PATH `claude` and `gh` are found on. */
 const SHELL = process.env.SHELL || "/bin/zsh"
@@ -145,7 +176,16 @@ void app.whenReady().then(async () => {
     if (path) process.env.PATH = path
   }
   const appState = openAppState()
-  const engines = createProjectEngines(spawnEngine)
+  const github = createGitHubAuth({ state: appState, cipher: keychain, run: runCommand })
+  /** The verification page of the code last requested; only that page is opened. */
+  let verification: { uri: string; code: string } | undefined
+  const tellWindows = () => windows.broadcast(eventChannel("credentialsChanged"), null)
+  const engines = createProjectEngines((root, onExit) => spawnEngine(root, () => readCredential(appState, keychain, "github"), onExit), {
+    // A 401 on any GitHub call marks the account once; every window then shows "Reconnect needed".
+    onUnauthorized: () => {
+      if (github.unauthorized()) tellWindows()
+    }
+  })
   const terminals = createSetupTokenTerminals({
     spawn: spawnSetupToken,
     store: (token) => storeClaudeCredential(appState, keychain, token),
@@ -178,6 +218,28 @@ void app.whenReady().then(async () => {
         saveClaude: (secret) => storeClaudeCredential(appState, keychain, secret),
         remove: (kind) => appState.removeCredential(kind),
         read: () => readCredentials(appState, keychain)
+      },
+      github: {
+        requestCode: async () => {
+          const result = await github.requestCode()
+          verification = result.ok ? { uri: result.code.verificationUri, code: result.code.userCode } : undefined
+          return result
+        },
+        open: async () => {
+          if (verification === undefined) return
+          await clipboard.writeText(verification.code)
+          await shell.openExternal(verification.uri)
+        },
+        awaitApproval: () => github.awaitApproval(),
+        cancel: () => github.cancel(),
+        ghAvailable: () => github.ghAvailable(),
+        importGh: () => github.importGh(),
+        clientId: () => github.clientId(),
+        setClientId: (id) => github.setClientId(id)
+      },
+      githubChanged: () => {
+        engines.reloadAll()
+        tellWindows()
       },
       engines,
       terminals,
