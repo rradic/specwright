@@ -433,7 +433,6 @@ export interface ArtifactView {
   readonly decision?: ArtifactDecision
 }
 
-/** A spec or ticket as the artifact panel edits it, with the hash to save against (the engine's `ItemView`). */
 /** What a problem's click opens (the engine's `ProblemTarget`): a project file, a spec or ticket, or a gate's output in a run. */
 export type ProblemTarget =
   | { readonly kind: "file"; readonly path: string }
@@ -446,14 +445,17 @@ export type Problem =
       readonly source: "tracker"
       readonly level: "error" | "warning"
       readonly kind: string
-      readonly message: string
       readonly target: ProblemTarget
     }
   | {
       readonly source: "touches"
       readonly level: "warning"
       readonly ticket: number
-      readonly message: string
+      readonly warning: {
+        readonly kind: "runs-alone" | "new-key" | "ignored-key"
+        readonly key: string | undefined
+        readonly suggestion: string | undefined
+      }
       readonly target: ProblemTarget
     }
   | { readonly source: "placeholder"; readonly level: "warning"; readonly name: string; readonly target: ProblemTarget }
@@ -474,6 +476,7 @@ export interface ProjectFile {
   readonly content: string
 }
 
+/** A spec or ticket as the artifact panel edits it, with the hash to save against (the engine's `ItemView`). */
 export interface ItemView {
   readonly number: number
   readonly title: string

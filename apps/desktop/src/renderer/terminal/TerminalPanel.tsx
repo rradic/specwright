@@ -8,6 +8,7 @@ import { type TerminalChip, useComposerInbox } from "../chat/composerInbox"
 import { useProject } from "../data/ProjectData"
 import { useProblems } from "../data/problems"
 import { t } from "../i18n/t"
+import { reasonOf } from "../reasonOf"
 import { secondaryButton } from "../settings/buttons"
 import { colors, fonts, radius, target } from "../theme/tokens"
 import { Problems } from "./Problems"
@@ -220,7 +221,7 @@ export function TerminalPanel({ layout, onLayout, session }: TerminalPanelProps)
         <div role="tabpanel" id={tabId("problems-panel")} aria-labelledby={tabId("problems")} style={{ padding: 16 }}>
           {problemsError ? (
             <p role="alert" style={note}>
-              {t("terminal.problems.notRead", { reason: problemsError instanceof Error ? problemsError.message : String(problemsError) })}
+              {t("terminal.problems.notRead", { reason: reasonOf(problemsError) })}
             </p>
           ) : (
             <Problems problems={problems} />

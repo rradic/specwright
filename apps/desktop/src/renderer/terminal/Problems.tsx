@@ -21,12 +21,26 @@ const gateName: Record<Extract<Problem, { source: "gate" }>["gate"], MessageKey>
   "lane-end": "terminal.problems.gate.laneEnd"
 }
 
+function touchesMessage({ kind, key, suggestion }: Extract<Problem, { source: "touches" }>["warning"]): string {
+  switch (kind) {
+    case "runs-alone":
+      return key === undefined ? t("terminal.problems.touches.noTouches") : t("terminal.problems.touches.runsAlone", { key: `\`${key}\`` })
+    case "ignored-key":
+      return t("terminal.problems.touches.ignoredKey", { key: key ?? "" })
+    case "new-key":
+      return suggestion === undefined
+        ? t("terminal.problems.touches.newKey", { key: key ?? "" })
+        : t("terminal.problems.touches.newKeySuggest", { key: key ?? "", suggestion })
+  }
+}
+
 /** What the problem says, in one line a person reads. */
 function message(problem: Problem): string {
   switch (problem.source) {
     case "tracker":
+      return t(`terminal.problems.tracker.${problem.kind}` as MessageKey)
     case "touches":
-      return problem.message
+      return touchesMessage(problem.warning)
     case "placeholder":
       return t("terminal.problems.placeholder", { name: `{{${problem.name}}}` })
     case "gate": {

@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query"
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { beforeEach, describe, expect, it } from "vitest"
 import type { OutputBlock, RoundPlan, RunEvent, RunHistory } from "../../shared/bridge"
 import { BridgeProvider } from "../bridge/BridgeProvider"
@@ -445,6 +445,14 @@ describe("The run log (#53)", () => {
     expect(within(log).getByRole("button", { name: "Tests" }).getAttribute("aria-pressed")).toBe("true")
     await waitFor(() => expect(messages(log)).toEqual(["Merge gate passed", "$ pnpm test", "Lane-end gate failed"]))
     expect(useUiStore.getState().buildFocus).toBeUndefined()
+  })
+
+  it("applies a red gate's click when the run is already on screen (#67)", async () => {
+    renderBuild({ liveRuns: async () => [], runHistory: async () => recorded })
+    const log = await screen.findByRole("region", { name: "Run log" })
+    act(() => useUiStore.getState().openGateOutput({ spec: 50, run, ticket: 52 }))
+    await waitFor(() => expect(within(log).getByRole("button", { name: "Tests" }).getAttribute("aria-pressed")).toBe("true"))
+    expect(await screen.findByRole("region", { name: "Worker #52" })).toBeTruthy()
   })
 
   it("marks a live run as live", async () => {

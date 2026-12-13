@@ -201,15 +201,14 @@ const PROBLEMS: readonly Problem[] = [
     source: "tracker",
     level: "error",
     kind: "malformed",
-    message: "Skipped: no title.",
     target: { kind: "file", path: "specs/1-chat/4-sidebar.md" }
   },
-  { source: "tracker", level: "warning", kind: "orphan", message: "No spec has it.", target: { kind: "file", path: "specs/9-stray.md" } },
+  { source: "tracker", level: "warning", kind: "orphan", target: { kind: "file", path: "specs/9-stray.md" } },
   {
     source: "touches",
     level: "warning",
     ticket: 7,
-    message: "`desktop:chatt` is new in this project; did you mean `desktop:chat`?",
+    warning: { kind: "new-key", key: "desktop:chatt", suggestion: "desktop:chat" },
     target: { kind: "item", number: 7 }
   },
   { source: "placeholder", level: "warning", name: "STYLE_GUIDE", target: { kind: "file", path: ".specwright/prompts/implementer.md" } },
@@ -240,7 +239,10 @@ describe("the Problems tab (#67)", () => {
     renderPanel([], { problems: async () => PROBLEMS })
     const list = await openProblems()
 
-    expect(group(list, "Tracker")).toEqual(["ErrorSkipped: no title.specs/1-chat/4-sidebar.md", "WarningNo spec has it.specs/9-stray.md"])
+    expect(group(list, "Tracker")).toEqual([
+      "ErrorSkipped: the file could not be parsed.specs/1-chat/4-sidebar.md",
+      "WarningNo spec has it.specs/9-stray.md"
+    ])
     expect(group(list, "Touches")).toEqual(["Warning`desktop:chatt` is new in this project; did you mean `desktop:chat`?#7"])
     expect(group(list, "Prompt placeholders")).toEqual([
       "Warning{{STYLE_GUIDE}} is not filled by anything.specwright/prompts/implementer.md"

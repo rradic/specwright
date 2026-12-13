@@ -1,5 +1,5 @@
 import { filterRunLog, type Gate, LOG_FILTERS, type LogFilter, type RunEvent, type RunLogLine, runLog, type Step } from "@specwright/core"
-import { type CSSProperties, useMemo, useState } from "react"
+import { type CSSProperties, useEffect, useMemo, useState } from "react"
 import type { OutputBlock } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
 import { useProject } from "../data/ProjectData"
@@ -21,7 +21,7 @@ export function RunLog({
   events,
   blocks,
   selected,
-  initialFilter = "all"
+  testsRequest = 0
 }: {
   spec: number
   run: string
@@ -30,10 +30,13 @@ export function RunLog({
   events: readonly RunEvent[]
   blocks: readonly OutputBlock[]
   selected: number | undefined
-  /** The filter the log opens on: Tests when Problems opened a gate's output (#67). */
-  initialFilter?: LogFilter
+  /** Counts the times Problems asked for a gate's output (#67): each one turns the Tests filter on. */
+  testsRequest?: number
 }) {
-  const [filter, setFilter] = useState<LogFilter>(initialFilter)
+  const [filter, setFilter] = useState<LogFilter>("all")
+  useEffect(() => {
+    if (testsRequest > 0) setFilter("tests")
+  }, [testsRequest])
   const [onlySelected, setOnlySelected] = useState(false)
   const lines = useMemo(() => runLog(events, blocks), [events, blocks])
   const shown = filterRunLog(lines, filter, onlySelected ? (selected ?? 0) : undefined)

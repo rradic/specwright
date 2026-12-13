@@ -7,8 +7,8 @@
  */
 import { readFile } from "node:fs/promises"
 import { isAbsolute, join, relative, resolve } from "node:path"
-import { checkTouches, type Gate, type RunEvent, type Ticket } from "@specwright/core"
-import { listRuns, readHistory, specLogDir } from "../build/run-log.js"
+import { checkTouches, type Gate, type RunEvent, type Ticket, type TouchesWarning } from "@specwright/core"
+import { listRuns, readBlocks, readEvents, specLogDir } from "../build/run-log.js"
 import type { AgentRole, ProjectConfig } from "../config.js"
 import { type PromptRun, renderPrompt } from "../prompts/render.js"
 import { type Diagnostic, type DiagnosticKind, Invalid, type Tracker } from "../tracker.js"
@@ -25,14 +25,14 @@ export type Problem =
       readonly source: "tracker"
       readonly level: Diagnostic["level"]
       readonly kind: DiagnosticKind
-      readonly message: string
       readonly target: ProblemTarget
     }
   | {
       readonly source: "touches"
       readonly level: "warning"
       readonly ticket: number
-      readonly message: string
+      /** Core's structured warning: screens word it themselves. */
+      readonly warning: Pick<TouchesWarning, "kind" | "key" | "suggestion">
       readonly target: ProblemTarget
     }
   | { readonly source: "placeholder"; readonly level: "warning"; readonly name: string; readonly target: ProblemTarget }
@@ -98,7 +98,7 @@ function diagnosticProblem(d: Diagnostic, source: ProjectConfig["source"]): Prob
   const issue = d.item ?? Number(ISSUE_REF.exec(d.file)?.[1] ?? Number.NaN)
   const target: ProblemTarget =
     source === "github" && Number.isInteger(issue) ? { kind: "item", number: issue } : { kind: "file", path: d.file }
-  return { source: "tracker", level: d.level, kind: d.kind, message: d.reason, target }
+  return { source: "tracker", level: d.level, kind: d.kind, target }
 }
 
 function touchesProblems(ticket: Ticket, all: readonly Ticket[]): Problem[] {
@@ -106,7 +106,7 @@ function touchesProblems(ticket: Ticket, all: readonly Ticket[]): Problem[] {
     source: "touches",
     level: "warning",
     ticket: ticket.number,
-    message: w.message,
+    warning: { kind: w.kind, key: w.key, suggestion: w.suggestion },
     target: { kind: "item", number: ticket.number }
   }))
 }
@@ -144,29 +144,31 @@ async function unfilledPlaceholders(root: string, config: ProjectConfig): Promis
 
 type GateEvent = Extract<RunEvent, { kind: "gate.result" }>
 
-/** The lane's last gate in its latest run that ran one, when it is red. */
+/**
+ * The lane's latest run's last gate, when it is red. Only the latest run: it is the one the Build screen shows,
+ * so the click can open its output. Blocks are read only for a red merge gate, to name its ticket.
+ */
 async function redGate(root: string, spec: number): Promise<Problem | undefined> {
-  for (const summary of await listRuns(root, spec)) {
-    const history = await readHistory(join(specLogDir(root, spec), summary.run))
-    const last = history.events.findLast((e): e is GateEvent => e.kind === "gate.result")
-    if (last === undefined) continue
-    if (last.passed) return undefined
-    // A merge gate's output is its worker's: the gate output written last before the result names the ticket.
-    const before = last.seq ?? Number.POSITIVE_INFINITY
-    const ticket = last.gate === "merge" ? history.blocks.findLast((b) => b.kind === "gate-output" && b.seq < before)?.ticket : undefined
-    const owner = ticket === undefined ? {} : { ticket }
-    return {
-      source: "gate",
-      level: "error",
-      spec,
-      lane: last.lane,
-      gate: last.gate,
-      at: last.at,
-      ...owner,
-      target: { kind: "gate", spec, run: summary.run, ...owner }
-    }
+  const [latest] = await listRuns(root, spec)
+  if (latest === undefined) return undefined
+  const dir = join(specLogDir(root, spec), latest.run)
+  const last = (await readEvents(dir)).findLast((e): e is GateEvent => e.kind === "gate.result")
+  if (last === undefined || last.passed) return undefined
+  // A merge gate's output is its worker's: the gate output written last before the result names the ticket.
+  const before = last.seq ?? Number.POSITIVE_INFINITY
+  const ticket =
+    last.gate === "merge" ? (await readBlocks(dir)).findLast((b) => b.kind === "gate-output" && b.seq < before)?.ticket : undefined
+  const owner = ticket === undefined ? {} : { ticket }
+  return {
+    source: "gate",
+    level: "error",
+    spec,
+    lane: last.lane,
+    gate: last.gate,
+    at: last.at,
+    ...owner,
+    target: { kind: "gate", spec, run: latest.run, ...owner }
   }
-  return undefined
 }
 
 /** A project file as the artifact panel previews it: its path relative to the root, and its text. */

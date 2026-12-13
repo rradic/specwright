@@ -78,14 +78,12 @@ describe("the Problems tab's list (#67)", () => {
         source: "tracker",
         level: "warning",
         kind: "orphan",
-        message: "No spec has it.",
         target: { kind: "file", path: "specs/9-stray.md" }
       },
       {
         source: "tracker",
         level: "error",
         kind: "malformed",
-        message: "Skipped: no title.",
         target: { kind: "file", path: "specs/1-chat/4-sidebar.md" }
       }
     ])
@@ -115,14 +113,14 @@ describe("the Problems tab's list (#67)", () => {
         source: "touches",
         level: "warning",
         ticket: 5,
-        message: "No Touches: this ticket runs alone, with nothing beside it in its round.",
+        warning: { kind: "runs-alone", key: undefined, suggestion: undefined },
         target: { kind: "item", number: 5 }
       },
       {
         source: "touches",
         level: "warning",
         ticket: 7,
-        message: "`desktop:chatt` is new in this project; did you mean `desktop:chat`?",
+        warning: { kind: "new-key", key: "desktop:chatt", suggestion: "desktop:chat" },
         target: { kind: "item", number: 7 }
       }
     ])
@@ -197,6 +195,24 @@ describe("the Problems tab's list (#67)", () => {
         target: { kind: "gate", spec: 1, run, ticket: 4 }
       }
     ])
+  })
+
+  it("lists nothing for a lane whose latest run ran no gate, even when an older run's was red", async () => {
+    const older = "2026-12-01T08-00-00Z"
+    await put(
+      `.specwright/logs/spec-2/${older}/events.jsonl`,
+      events([
+        { kind: "run.start", run: older, lane: "spec-2-terminal", at: at(0), seq: 1, spec: 2 },
+        { kind: "gate.result", run: older, lane: "spec-2-terminal", at: at(1), seq: 2, gate: "preflight", passed: false }
+      ])
+    )
+    const stopped = "2026-12-01T09-00-00Z"
+    await put(
+      `.specwright/logs/spec-2/${stopped}/events.jsonl`,
+      events([{ kind: "run.start", run: stopped, lane: "spec-2-terminal", at: at(0), seq: 1, spec: 2 }])
+    )
+    const problems = await collectProblems({ root, config: await loadProjectConfig(root), tracker: fakeTracker() })
+    expect(problems.filter((p) => p.source === "gate")).toEqual([])
   })
 
   it("lists a red lane-end gate with no ticket, and nothing for a project with no runs or problems", async () => {

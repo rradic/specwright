@@ -162,7 +162,7 @@ export interface RunHistory {
 const lines = (text: string) => text.split("\n").filter(Boolean)
 
 /** A run folder's events only, in the order written; undecodable lines skipped. */
-async function readEvents(dir: string): Promise<RunEvent[]> {
+export async function readEvents(dir: string): Promise<RunEvent[]> {
   return lines(await readFile(join(dir, "events.jsonl"), "utf8").catch(() => "")).flatMap((line) => {
     const decoded = decodeEventLine(line)
     return decoded.ok ? [decoded.event] : []
@@ -174,7 +174,11 @@ async function readEvents(dir: string): Promise<RunEvent[]> {
  * while the run goes on, and the live stream delivers it whole.
  */
 export async function readHistory(dir: string): Promise<RunHistory> {
-  const events = await readEvents(dir)
+  return { events: await readEvents(dir), blocks: await readBlocks(dir) }
+}
+
+/** A run folder's worker output blocks, in `seq` order. */
+export async function readBlocks(dir: string): Promise<OutputBlock[]> {
   const files = (await readdir(dir).catch(() => [] as string[])).filter((f) => f.endsWith(".jsonl") && f !== "events.jsonl")
   const blocks: OutputBlock[] = []
   for (const file of files) {
@@ -183,7 +187,7 @@ export async function readHistory(dir: string): Promise<RunHistory> {
       if (decoded.ok) blocks.push(decoded.block)
     }
   }
-  return { events, blocks: blocks.sort((a, b) => a.seq - b.seq) }
+  return blocks.sort((a, b) => a.seq - b.seq)
 }
 
 /** The folder of run `run` on the spec's lane; `undefined` when the lane has no such run. */
