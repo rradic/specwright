@@ -45,6 +45,18 @@ export interface RepoScan {
   readonly claude: boolean
 }
 
+/** What a lane needs from git that the folder lacks: a repository, an identity to commit under, a first commit. */
+export type Prerequisite = "git" | "identity" | "commits"
+
+/** The prerequisites `scan` found missing, in the order they are met: a repository first, a commit last (it needs the identity). */
+export function missingPrerequisites(scan: RepoScan): Prerequisite[] {
+  if (!scan.git) return ["git"]
+  const missing: Prerequisite[] = []
+  if (scan.identity.name === undefined || scan.identity.email === undefined) missing.push("identity")
+  if (!scan.hasCommits) missing.push("commits")
+  return missing
+}
+
 export interface ScanOptions {
   /** The PATH searched for `gh` and `claude`; `process.env.PATH` by default. */
   readonly path?: string

@@ -9,6 +9,7 @@ import { Document, isMap, parseDocument } from "yaml"
 import { type AgentRole, CONFIG_FILE, DEFAULT_AGENTS, DEFAULT_MAX_PARALLEL, DEFAULT_SPECS } from "../config.js"
 import {
   ACCOUNT_QUESTIONS,
+  GIT_QUESTIONS,
   type MachineAccounts,
   MODELS,
   type OnboardingAnswers,
@@ -211,8 +212,8 @@ function settingsView(scan: RepoScan, existing: string, answers: OnboardingAnswe
     string
   >
   return {
-    // The accounts are global to the user (Settings → Accounts), not project config.
-    questions: onboardingPlan(scan, config, answers, {}).filter((q) => !ACCOUNT_QUESTIONS.includes(q.id)),
+    // The accounts are global to the user (Settings → Accounts), and the git prerequisites the repo's own: neither is project config.
+    questions: onboardingPlan(scan, config, answers, {}).filter((q) => !ACCOUNT_QUESTIONS.includes(q.id) && !GIT_QUESTIONS.includes(q.id)),
     settled: { maxParallel: given.maxParallel ?? DEFAULT_MAX_PARALLEL, readyBy: given.readyBy ?? DEFAULT_READY_BY, models },
     models: [...new Set([...MODELS, ...Object.values(models)])],
     readyBy: READY_BY

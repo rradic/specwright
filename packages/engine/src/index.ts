@@ -94,7 +94,9 @@ export {
   saveProjectSettings,
   type YamlLine
 } from "./setup/apply.js"
+export { createInitialCommit, initializeGit, setGitIdentity } from "./setup/git.js"
 export {
+  type GitQuestionId,
   type MachineAccounts,
   type OnboardingAnswers,
   onboardingPlan,
@@ -117,7 +119,15 @@ export {
   sandboxStatus,
   startSandbox
 } from "./setup/sandbox.js"
-export { onPath, type Remote, type RepoScan, type ScanOptions, scanRepo } from "./setup/scan.js"
+export {
+  missingPrerequisites,
+  onPath,
+  type Prerequisite,
+  type Remote,
+  type RepoScan,
+  type ScanOptions,
+  scanRepo
+} from "./setup/scan.js"
 export {
   type Change,
   Conflict,

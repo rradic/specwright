@@ -190,4 +190,34 @@ describe("onboardingPlan", () => {
     expect(sandbox({ runtime: "docker", state: "running", image: { tag, state: "stale" } })?.answer).toBeUndefined()
     expect(sandbox({ runtime: "docker", state: "running", image: { tag, state: "built" } })?.answer).toBe("docker")
   })
+
+  it("asks first to initialize git in a folder that is no repository, recommending it, and nothing about the identity yet", () => {
+    const noGit: RepoScan = { ...bare, git: false, hasCommits: false, identity: {} }
+    const plan = onboardingPlan(noGit, {}, {}, {})
+    expect(plan.map((q) => q.id)).toEqual(["git", "source", "pr", "base", "claude", "adr", "glossary"])
+    expect(plan[0]).toEqual({ id: "git", options: [{ value: "init" }], recommended: "init", reason: { kind: "noGit" } })
+  })
+
+  it("asks first for the git identity while user.name or user.email is unset, with what is set", () => {
+    const noEmail: RepoScan = { ...bare, identity: { name: "Ada" } }
+    const plan = onboardingPlan(noEmail, {}, {}, {})
+    expect(plan.map((q) => q.id)).toEqual(["identity", "source", "pr", "base", "claude", "adr", "glossary"])
+    expect(plan[0]).toEqual({
+      id: "identity",
+      options: [{ value: "repo" }],
+      recommended: "repo",
+      reason: { kind: "identity", name: "Ada" }
+    })
+  })
+
+  it("asks nothing about git for a repository with an identity, commits or not", () => {
+    expect(onboardingPlan({ ...bare, hasCommits: false }, {}, {}, {}).map((q) => q.id)).toEqual([
+      "source",
+      "pr",
+      "base",
+      "claude",
+      "adr",
+      "glossary"
+    ])
+  })
 })
