@@ -185,6 +185,8 @@ export interface HandlerDeps {
   readonly agents: () => Promise<AgentAvailability>
   /** The browser (`shell.openExternal`). */
   readonly browser: { open(url: string): Promise<void> }
+  /** The run notifications (`createRunNotifier`): the Build tab a clicked one left for a window opening. */
+  readonly notifications: { takeBuildToOpen(project: string): number | null }
   /** The runs live now across every project (`createProjectEngines`'s `live`). */
   readonly liveRuns: () => readonly LiveRun[]
   /** The engine of each open project (`createProjectEngines`); `get` throws for a project with none. */
@@ -345,6 +347,7 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       await deps.engines.get(project).exportRun(spec, run, path)
       return undefined
     },
+    takeBuildToOpen: (project) => deps.notifications.takeBuildToOpen(project),
     openPullRequest: async (url) => {
       if (!isPullRequestUrl(url)) throw new Error(`${url} is not a GitHub pull request.`)
       await deps.browser.open(url)

@@ -11,6 +11,8 @@ export interface WindowHandle {
   /** Sends a bridge event to the window (`webContents.send`). */
   send(ipcName: string, payload: unknown): void
   bounds(): Bounds
+  /** Whether the window has the keyboard focus (`isFocused`). */
+  focused(): boolean
   focus(): void
   close(): void
 }
@@ -55,6 +57,8 @@ export interface ProjectWindows {
   any(): boolean
   /** Closes every window, Welcome included: "Keep in background" leaves only the tray (ticket #48). */
   closeAll(): void
+  /** The project's window: focused, open but not focused, or closed (#56). */
+  state(path: string): "focused" | "blurred" | "closed"
   /** Sends a bridge event to the project's window, if it has one open. */
   send(path: string, ipcName: string, payload: unknown): void
   /** Sends a bridge event to every window, Welcome included (accounts are global to the user). */
@@ -113,6 +117,10 @@ export function createProjectWindows({ appState, describeProject, factory, engin
     any: () => open.size > 0 || welcomeWindow !== undefined,
     closeAll() {
       for (const handle of [...open.values(), ...(welcomeWindow ? [welcomeWindow] : [])]) handle.close()
+    },
+    state(path) {
+      const handle = open.get(path)
+      return handle === undefined ? "closed" : handle.focused() ? "focused" : "blurred"
     },
     send: (path, ipcName, payload) => open.get(path)?.send(ipcName, payload),
     broadcast(ipcName, payload) {

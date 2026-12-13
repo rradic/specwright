@@ -32,8 +32,11 @@ export interface ProjectEnginesOptions {
   readonly onUnauthorized?: () => void
   /** The live runs changed: main shows or updates the tray (ticket #48). */
   readonly onRuns?: (live: readonly LiveRun[]) => void
-  /** A project's engine emitted a run event: main sends it to the project's window (#52). */
-  readonly onRunEvent?: (project: string, event: RunEvent) => void
+  /**
+   * A project's engine emitted a run event: main sends it to the project's window (#52) and maps it
+   * to a notification (#56). `run` is the event's run as it was live before the event, if it was.
+   */
+  readonly onRunEvent?: (project: string, event: RunEvent, run: LiveRun | undefined) => void
   /** A project's engine emitted a worker output block: main sends it to the project's window (#52). */
   readonly onOutput?: (project: string, block: OutputBlock) => void
 }
@@ -123,8 +126,9 @@ export function createProjectEngines(
       })
       started.engine.subscribe((event) => {
         if (running.get(path) !== started) return
+        const run = live.find((r) => r.project === path && r.run === event.run)
         follow({ kind: "event", project: path, event })
-        options.onRunEvent?.(path, event)
+        options.onRunEvent?.(path, event, run)
       })
       started.engine.subscribeOutput((block) => {
         if (running.get(path) === started) options.onOutput?.(path, block)
