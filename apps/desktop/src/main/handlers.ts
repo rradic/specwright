@@ -43,6 +43,7 @@ import {
   type SaveCredentialResult,
   type SaveItemResult,
   type SessionBlock,
+  type SessionDeleteResult,
   type SessionEvent,
   type SessionHistory,
   type SessionHistoryQuery,
@@ -115,6 +116,8 @@ export interface ChatSessions {
   sessions(project: string | null): readonly SessionRecord[]
   events(session: string): readonly SessionEvent[]
   history(query: SessionHistoryQuery): SessionHistory
+  remove(sessions: readonly string[]): Promise<SessionDeleteResult>
+  exportSession(session: string, path: string): Promise<void>
   status(session: string): SessionStatus
   send(session: string, text: string, chips?: readonly Chip[]): Promise<void>
   commands(session: string): Promise<readonly SlashCommand[]>
@@ -430,6 +433,11 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
       return undefined
     },
     sessionHistory: (query) => deps.chat.history(query),
+    deleteSessions: (sessions) => deps.chat.remove(sessions),
+    exportSession: async ({ session, path }) => {
+      await deps.chat.exportSession(session, path)
+      return undefined
+    },
     openSession: async (session) => {
       await deps.sessions.open(session)
       return undefined

@@ -712,6 +712,17 @@ export interface SessionSummary {
   readonly hit?: SearchHit
 }
 
+/** Why a session was not deleted (the engine's `DeleteRefusal`, #83): it is in a turn, or its take-over worktree for `ticket` exists. */
+export type SessionDeleteRefusal =
+  | { readonly session: string; readonly reason: "turn" }
+  | { readonly session: string; readonly reason: "takeover"; readonly ticket: number }
+
+/** The sessions deleted and those refused (the engine's `DeleteResult`, #83). */
+export interface SessionDeleteResult {
+  readonly deleted: readonly string[]
+  readonly refused: readonly SessionDeleteRefusal[]
+}
+
 /** The Sessions screen's list, newest first, and each facet's counts (the engine's `SessionHistory`). */
 export interface SessionHistory {
   readonly sessions: readonly SessionSummary[]
@@ -882,6 +893,13 @@ export const channels = {
   chatSessions: channel<string | null, readonly SessionListItem[]>(),
   /** The Sessions screen (#81): every session a filter and facets leave, newest first, and the facets' counts. */
   sessionHistory: channel<SessionHistoryQuery, SessionHistory>(),
+  /**
+   * Deletes sessions (#83): their history, the agent's transcript and a scratch session's folder,
+   * never files written into a project. One in a turn or with a take-over worktree is refused and kept.
+   */
+  deleteSessions: channel<readonly string[], SessionDeleteResult>(),
+  /** Writes a session as one Markdown file at `path`, chosen through `chooseSavePath` (#83). */
+  exportSession: channel<{ readonly session: string; readonly path: string }, undefined>(),
   /**
    * Opens a session in its own window (#81): its project's, opened or focused, or the window without
    * a project; the window opens it in a `session` tab (or its pane) as `openSession` or as it loads.

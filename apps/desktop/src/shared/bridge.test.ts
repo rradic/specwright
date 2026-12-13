@@ -216,6 +216,13 @@ function stubChat(): ChatSessions & { sent: string[] } {
     sessions: (project) => [...sessions.values()].filter((s) => s.project === project),
     events: (id) => events.filter((e) => e.session === id),
     history: () => ({ sessions: [], facets: { projects: [], specs: [], agents: [], skills: [] } }),
+    remove: async (ids) => {
+      sent.push(`remove ${ids.join(" ")}`)
+      return { deleted: ids.filter((id) => sessions.delete(id)), refused: [] }
+    },
+    exportSession: async (id, path) => {
+      sent.push(`export ${id} ${path}`)
+    },
     status: () => ({ working: false, queued: [] }),
     send: async (session, text, chips = []) => {
       sent.push(chips.length === 0 ? text : `${JSON.stringify(chips)} ${text}`)
@@ -359,6 +366,8 @@ describe("the typed bridge", () => {
       "specwright:start",
       "specwright:chatSessions",
       "specwright:sessionHistory",
+      "specwright:deleteSessions",
+      "specwright:exportSession",
       "specwright:openSession",
       "specwright:takeSessionToOpen",
       "specwright:chatSession",
@@ -690,6 +699,17 @@ describe("the typed bridge", () => {
     expect((await bridge.projectCommands(null)).map((c) => c.name)).toEqual(["scratch"])
     await bridge.markReady({ project: "/repos/app", ticket: 8 })
     expect(asked).toEqual([["/repos/app", 8]])
+  })
+
+  it("deletes sessions and exports one through the chat (#83)", async () => {
+    const chat = stubChat()
+    const { bridge } = wire(createHandlers(deps({ chat })))
+    const session = await bridge.chatCreate({ project: "/repos/app" })
+
+    await bridge.exportSession({ session: session.id, path: "/tmp/s.md" })
+    expect(await bridge.deleteSessions([session.id])).toEqual({ deleted: [session.id], refused: [] })
+
+    expect(chat.sent).toEqual([`export ${session.id} /tmp/s.md`, `remove ${session.id}`])
   })
 
   it("asks the project's engine for its problems and for a problem's file (#67)", async () => {

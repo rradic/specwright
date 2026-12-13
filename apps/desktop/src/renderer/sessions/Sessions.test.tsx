@@ -292,3 +292,142 @@ describe("searching the Sessions screen (#82)", () => {
     await waitFor(() => expect(opened).toEqual([{ session: "s-b" }]))
   })
 })
+
+describe("deleting and exporting sessions (#83)", () => {
+  const today = () => new Date().toISOString()
+  /** A history whose sessions go once deleted, with the calls the screen made. */
+  const withSessions = (sessions: SessionRecord[], overrides: FakeBridgeImpl = {}) => {
+    const live = new Map(sessions.map((s) => [s.id, s]))
+    const asked: unknown[] = []
+    const rendered = renderSessions(() => ({ sessions: [...live.values()].map((s) => summary(s)), facets: noFacets }), {
+      deleteSessions: async (ids) => {
+        asked.push(["deleteSessions", ids])
+        for (const id of ids) live.delete(id)
+        return { deleted: ids, refused: [] }
+      },
+      ...overrides
+    })
+    return { ...rendered, asked, live }
+  }
+
+  it("deletes the sessions selected after a confirmation, and they leave the list", async () => {
+    const { asked } = withSessions([
+      record("s-a", PROJECT, "Menus", today()),
+      record("s-b", PROJECT, "Search", today()),
+      record("s-c", null, "Scratch", today())
+    ])
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select Menus" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Scratch" }))
+    fireEvent.click(screen.getByRole("button", { name: "Delete 2 sessions" }))
+
+    const confirm = await screen.findByRole("alertdialog", { name: "Delete 2 sessions?" })
+    expect(within(confirm).getByText(/Files they wrote into a project stay/)).toBeTruthy()
+    fireEvent.click(within(confirm).getByRole("button", { name: "Delete" }))
+
+    await waitFor(() => expect(screen.queryByRole("article", { name: "Menus" })).toBeNull())
+    expect(asked).toEqual([["deleteSessions", ["s-a", "s-c"]]])
+    expect(screen.queryByRole("article", { name: "Scratch" })).toBeNull()
+    expect(screen.getByRole("article", { name: "Search" })).toBeTruthy()
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+  })
+
+  it("deletes nothing when the confirmation is cancelled", async () => {
+    const { asked } = withSessions([record("s-a", PROJECT, "Menus", today())])
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select Menus" }))
+    fireEvent.click(screen.getByRole("button", { name: "Delete 1 session" }))
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Cancel" }))
+
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    expect(asked).toEqual([])
+  })
+
+  it("shows a refusal with Hand back and Discard take-over for a session whose take-over worktree exists", async () => {
+    const takeOver = { ...record("s-t", PROJECT, "Take-over of #7", today()), takeoverTicket: 7 }
+    const asked: unknown[] = []
+    withSessions([takeOver, record("s-w", PROJECT, "Busy", today())], {
+      deleteSessions: async () => ({
+        deleted: [],
+        refused: [
+          { session: "s-t", reason: "takeover", ticket: 7 },
+          { session: "s-w", reason: "turn" }
+        ]
+      }),
+      chatSession: async (id) => ({
+        session: id === "s-t" ? takeOver : record(id, PROJECT, "Busy", today()),
+        events: [],
+        status: { working: false, queued: [] }
+      }),
+      chatProposeCommit: async (id) => {
+        asked.push(["chatProposeCommit", id])
+        return "Finish #7"
+      },
+      discardTakeOver: async (request) => {
+        asked.push(["discardTakeOver", request])
+        return undefined
+      },
+      chatEndTakeOver: async (id) => {
+        asked.push(["chatEndTakeOver", id])
+        return { ...takeOver, takeoverTicket: undefined }
+      }
+    })
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select Take-over of #7" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Busy" }))
+    fireEvent.click(screen.getByRole("button", { name: "Delete 2 sessions" }))
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }))
+
+    const refusal = await screen.findByRole("alertdialog", { name: "Not deleted" })
+    expect(within(refusal).getByText("“Busy” is in a turn; delete it once the turn ends.")).toBeTruthy()
+    expect(
+      within(refusal).getByText("“Take-over of #7” has a take-over of #7 in progress. Hand it back or discard it, then delete the session.")
+    ).toBeTruthy()
+
+    fireEvent.click(await within(refusal).findByRole("button", { name: "Hand back" }))
+    await waitFor(() => expect(asked).toEqual([["chatProposeCommit", "s-t"]]))
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "Hand #7 back" })).getByRole("button", { name: "Cancel" }))
+
+    fireEvent.click(within(refusal).getByRole("button", { name: "Discard take-over" }))
+    const discard = await screen.findByRole("alertdialog", { name: "Discard the take-over?" })
+    fireEvent.click(within(discard).getByRole("button", { name: "Discard take-over" }))
+    await waitFor(() =>
+      expect(asked.slice(1)).toEqual([
+        ["discardTakeOver", { project: PROJECT, ticket: 7 }],
+        ["chatEndTakeOver", "s-t"]
+      ])
+    )
+    expect(await within(refusal).findByText("The take-over has ended: the session can be deleted now.")).toBeTruthy()
+  })
+
+  it("exports a session as Markdown to the path the save dialog gives", async () => {
+    const asked: unknown[] = []
+    withSessions([record("s-a", PROJECT, "Menus: labels/ćirilica", today())], {
+      chooseSavePath: async ({ name }) => {
+        asked.push(["chooseSavePath", name])
+        return "/home/me/Downloads/menus.md"
+      },
+      exportSession: async (request) => {
+        asked.push(["exportSession", request])
+        return undefined
+      }
+    })
+    fireEvent.click(await screen.findByRole("button", { name: "Export Menus: labels/ćirilica as Markdown" }))
+
+    expect(await screen.findByText("Exported to /home/me/Downloads/menus.md")).toBeTruthy()
+    expect(asked).toEqual([
+      ["chooseSavePath", "Menus- labels-ćirilica.md"],
+      ["exportSession", { session: "s-a", path: "/home/me/Downloads/menus.md" }]
+    ])
+  })
+
+  it("exports nothing when the save dialog is cancelled", async () => {
+    const asked: unknown[] = []
+    withSessions([record("s-a", PROJECT, "", today())], {
+      chooseSavePath: async ({ name }) => {
+        asked.push(name)
+        return null
+      }
+    })
+    fireEvent.click(await screen.findByRole("button", { name: "Export Untitled session as Markdown" }))
+    await waitFor(() => expect(asked).toEqual(["session.md"]))
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+})
