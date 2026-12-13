@@ -155,6 +155,7 @@ function stubChat(): ChatSessions & { sent: string[] } {
     for (const l of listeners) l(u)
   }
   const sent: string[] = []
+  let defaultModel = "claude-opus-5-5"
   return {
     sent,
     create: ({ project }) => {
@@ -189,6 +190,16 @@ function stubChat(): ChatSessions & { sent: string[] } {
     },
     approve: async (session, id, answer) => {
       sent.push(`${session} ${id} ${answer}`)
+    },
+    defaultModel: () => defaultModel,
+    setDefaultModel: (model) => {
+      defaultModel = model
+      return model
+    },
+    setModel: async (id, model) => {
+      const session = { ...(sessions.get(id) as SessionRecord), model }
+      sessions.set(id, session)
+      return session
     },
     setMode: async (id, permissionMode) => {
       const session = { ...(sessions.get(id) as SessionRecord), permissionMode }
@@ -271,6 +282,9 @@ describe("the typed bridge", () => {
       "specwright:chatRename",
       "specwright:chatApprove",
       "specwright:chatSetMode",
+      "specwright:chatModel",
+      "specwright:chatSetDefaultModel",
+      "specwright:chatSetModel",
       "specwright:chatArtifact",
       "specwright:chatAccept",
       "specwright:chatDiscard",
@@ -462,6 +476,17 @@ describe("the typed bridge", () => {
 
     expect(chat.sent).toEqual([`${session.id} t1 session`])
     expect(await bridge.chatSetMode({ session: session.id, mode: "plan" })).toMatchObject({ permissionMode: "plan" })
+  })
+
+  it("reads and chooses the model for new sessions, and changes a session's own model, through the chat (#59)", async () => {
+    const chat = stubChat()
+    const { bridge } = wire(createHandlers(deps({ chat })))
+    const session = await bridge.chatCreate({ project: "/repos/app" })
+
+    expect(await bridge.chatModel()).toBe("claude-opus-5-5")
+    expect(await bridge.chatSetDefaultModel("claude-haiku-5-5")).toBe("claude-haiku-5-5")
+    expect(await bridge.chatModel()).toBe("claude-haiku-5-5")
+    expect(await bridge.chatSetModel({ session: session.id, model: "claude-sonnet-5-5" })).toMatchObject({ model: "claude-sonnet-5-5" })
   })
 
   it("reads and saves a project's tabs in app state, under that project (#47)", async () => {

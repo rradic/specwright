@@ -8,6 +8,8 @@ export interface FakeConnection {
   readonly sent: string[]
   /** Every permission mode the chat set on the live connection, in order. */
   readonly modes: PermissionMode[]
+  /** Every model the chat set on the live connection, in order. */
+  readonly models: string[]
   /** Plays an event from the agent. */
   emit(event: AgentEvent): void
   readonly interrupted: boolean
@@ -35,6 +37,7 @@ export function fakeChatAgent(): FakeChatAgent {
         options,
         sent: [],
         modes: [],
+        models: [],
         emit: onEvent,
         get interrupted() {
           return state.interrupted
@@ -55,6 +58,9 @@ export function fakeChatAgent(): FakeChatAgent {
         },
         setMode: async (mode) => {
           connection.modes.push(mode)
+        },
+        setModel: async (model) => {
+          connection.models.push(model)
         },
         close: () => {
           state.closed = true

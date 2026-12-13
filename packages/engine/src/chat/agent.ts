@@ -58,6 +58,8 @@ export interface AgentConnection {
   interrupt(): Promise<void>
   /** Changes the permission mode of the live agent (#58), from its next tool on. */
   setMode(mode: PermissionMode): Promise<void>
+  /** Changes the model of the live agent (#59), from its next response on. */
+  setModel(model: string): Promise<void>
   close(): void
 }
 

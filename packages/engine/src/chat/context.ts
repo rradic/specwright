@@ -5,7 +5,7 @@
  */
 import { readdir, readFile } from "node:fs/promises"
 import { basename, extname, isAbsolute, join, relative, resolve } from "node:path"
-import { type Ticket, ticketState } from "@specwright/core"
+import { type Ticket, type TicketState, ticketState } from "@specwright/core"
 import { parse } from "yaml"
 import { ADR_FOLDERS, firstExisting, GLOSSARIES } from "../setup/scan.js"
 import { Invalid, type Tracker } from "../tracker.js"
@@ -155,12 +155,15 @@ async function fileAttachment(chip: Chip, root: string, path: string): Promise<A
   return { chip, label: inside, content: `${inside}\n\n${content}` }
 }
 
-/** What the composer offers to attach. */
+/**
+ * What the composer offers to attach; the chat sidebar draws its spec tree from the same read (#59).
+ * A ticket's state is the lane's, as on a chip: never in progress or failed, which only a run knows.
+ */
 export interface ChipChoices {
   readonly specs: readonly {
     readonly number: number
     readonly title: string
-    readonly tickets: readonly { readonly number: number; readonly title: string }[]
+    readonly tickets: readonly { readonly number: number; readonly title: string; readonly state: TicketState }[]
   }[]
   /** The ADRs' paths in the project, in name order. */
   readonly adrs: readonly string[]
@@ -175,11 +178,14 @@ export async function chipChoices({ tracker, root }: ChipSource): Promise<ChipCh
     firstExisting(root, GLOSSARIES)
   ])
   const withTickets = await Promise.all(
-    specs.map(async (s) => ({
-      number: s.number,
-      title: s.title,
-      tickets: (await tracker.tickets(s.number)).value.map((t) => ({ number: t.number, title: t.title }))
-    }))
+    specs.map(async (s) => {
+      const [tickets, done] = await Promise.all([tracker.tickets(s.number), tracker.done(s.number)])
+      return {
+        number: s.number,
+        title: s.title,
+        tickets: tickets.value.map((t) => ({ number: t.number, title: t.title, state: stateOf(t, done) }))
+      }
+    })
   )
   const adrs =
     adrFolder === undefined
