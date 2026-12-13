@@ -4,7 +4,8 @@
  * (`target`). Tracker diagnostics (spec #11), the Touches warnings of every ticket not done, the
  * placeholders the project's prompts or rules leave unfilled (ADR 0004), each lane's last gate
  * when its latest run left it red, and inclusion's (#75): a global item `local.yaml` names that
- * this machine lacks, and a role whose Always items come to more than 20k tokens. Never the
+ * this machine lacks, a role whose Always items come to more than 20k tokens, and a roles map
+ * that differs from what the settings render (#79). Never the
  * project's compiler or lint errors.
  */
 import { readFile } from "node:fs/promises"
@@ -22,6 +23,7 @@ import {
 import { listRuns, readBlocks, readEvents, specLogDir } from "../build/run-log.js"
 import { type AgentRole, invalidSettingsFiles, LOCAL_FILE, type ProjectConfig } from "../config.js"
 import { listInclusion, missingGlobals } from "../library/inclusion.js"
+import { ROLES_MAP_FILE, rolesMap } from "../library/roles-map.js"
 import { missingGlobalSkills } from "../library/skill-inclusion.js"
 import { type PromptRun, renderPrompt } from "../prompts/render.js"
 import { type Diagnostic, type DiagnosticKind, Invalid, type Tracker } from "../tracker.js"
@@ -73,7 +75,8 @@ export type Problem =
   | {
       readonly source: "inclusion"
       readonly level: "warning"
-      readonly kind: "invalid-yaml"
+      /** `invalid-yaml`: a settings file can't be read; `roles-drift`: `.specwright/roles.md` differs from what the settings render (#79), fixed by Regenerate. */
+      readonly kind: "invalid-yaml" | "roles-drift"
       readonly target: ProblemTarget
     }
   | {
@@ -123,11 +126,12 @@ export async function collectProblems({ root, config, tracker, home = homedir() 
 
 async function inclusionProblems(root: string, home: string, config: ProjectConfig): Promise<Problem[]> {
   const source = { root, home, paths: config.paths }
-  const [missingItems, missingSkills, { estimate }, invalid] = await Promise.all([
+  const [missingItems, missingSkills, { estimate }, invalid, roles] = await Promise.all([
     missingGlobals(source),
     missingGlobalSkills(source),
     listInclusion(source),
-    invalidSettingsFiles(root)
+    invalidSettingsFiles(root),
+    rolesMap(source)
   ])
   const missing = [...missingItems, ...missingSkills]
   return [
@@ -148,6 +152,9 @@ async function inclusionProblems(root: string, home: string, config: ProjectConf
         target: { kind: "file", path: LOCAL_FILE.split(sep).join("/") }
       })
     ),
+    ...(roles.drifted
+      ? [{ source: "inclusion", level: "warning", kind: "roles-drift", target: { kind: "file", path: ROLES_MAP_FILE } } satisfies Problem]
+      : []),
     ...INCLUSION_ROLES.filter((role) => estimate[role].over).map(
       (role): Problem => ({
         source: "inclusion",

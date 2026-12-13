@@ -15,6 +15,7 @@ import { contentHash } from "./hash.js"
 import { listed } from "./inclusion.js"
 import { CLAUDE_CODE_LAYOUT } from "./layout.js"
 import { GLOBAL_KNOWLEDGE, type KnowledgeSource, type LibraryScope } from "./library.js"
+import { regenerateRolesMap } from "./roles-map.js"
 import { AGENT_RULES, listRules, listSkills, type RuleScope } from "./rules.js"
 
 /** The Library tabs whose items can be edited. */
@@ -72,6 +73,8 @@ export async function saveDocument(
   const current = contentHash(theirs)
   if (current !== hash) return { ok: false, theirs, hash: current }
   await writeFile(file, content)
+  // A title edited here changes the map; a map not yet generated stays so.
+  await regenerateRolesMap(source, { onlyIfPresent: true })
   return { ok: true, hash: contentHash(content) }
 }
 
@@ -122,6 +125,7 @@ export async function createDocument(source: KnowledgeSource, scope: LibraryScop
     if ((e as NodeJS.ErrnoException).code === "EEXIST") throw new Invalid(`${ref.path} already exists.`)
     throw e
   }
+  await regenerateRolesMap(source, { onlyIfPresent: true })
   return ref
 }
 
@@ -131,6 +135,7 @@ export async function deleteDocument(source: KnowledgeSource, tab: EditableTab, 
   if (!deletable) throw new Invalid(`${path} is a build prompt: revert it to the default instead.`)
   await rm(file)
   if (settingKey !== undefined && scope !== "engine") await deleteInclusionSetting(source.root, scope, settingKey)
+  await regenerateRolesMap(source, { onlyIfPresent: true })
 }
 
 /** A burst of events (an editor's save) within this window is one notification. */

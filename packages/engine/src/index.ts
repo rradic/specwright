@@ -183,6 +183,7 @@ export {
   listKnowledge,
   readKnowledge
 } from "./library/library.js"
+export { addRolesImport, ROLES_IMPORT, ROLES_MAP_FILE, type RolesMapStatus, regenerateRolesMap, rolesMap } from "./library/roles-map.js"
 export {
   AGENT_RULES,
   type BuildPrompt,

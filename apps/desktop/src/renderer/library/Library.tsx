@@ -34,6 +34,7 @@ import { DocumentEditor } from "./DocumentEditor"
 import { InclusionControl, InclusionFooter, inclusionSummary, SkillInclusionControl, skillSummary } from "./inclusion"
 import { NewDialog } from "./NewDialog"
 import { badge, groupHeading, ItemGroup, ItemRow, note } from "./parts"
+import { RolesImport } from "./RolesImport"
 import { RuleGroups, SkillGroups, SkillPreview, shownPath } from "./RulesAndSkills"
 
 type LibraryTab = "knowledge" | "rules" | "skills"
@@ -167,13 +168,16 @@ export function Library() {
             ) : tab === "rules" ? (
               <Loaded query={rules}>
                 {(data) => (
-                  <RuleGroups
-                    rules={data}
-                    query={query}
-                    selected={shown?.tab === "rules" ? shown.item : undefined}
-                    onSelect={(item) => setSelected({ tab: "rules", item })}
-                    summaryOf={(rule) => (rule.group === "agent" ? summaryOf("rules", rule.scope, rule.path) : undefined)}
-                  />
+                  <>
+                    <RolesImport project={project} />
+                    <RuleGroups
+                      rules={data}
+                      query={query}
+                      selected={shown?.tab === "rules" ? shown.item : undefined}
+                      onSelect={(item) => setSelected({ tab: "rules", item })}
+                      summaryOf={(rule) => (rule.group === "agent" ? summaryOf("rules", rule.scope, rule.path) : undefined)}
+                    />
+                  </>
                 )}
               </Loaded>
             ) : (

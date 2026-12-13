@@ -201,6 +201,9 @@ function scriptedEngine() {
       return { items: [], estimate: {} as Awaited<ReturnType<Engine["inclusion"]>>["estimate"] }
     },
     async setInclusion() {},
+    rolesMap: async () => ({ drifted: false, imported: false }),
+    async regenerateRolesMap() {},
+    async addRolesImport() {},
     async includedItems() {
       return []
     },

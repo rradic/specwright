@@ -40,6 +40,7 @@ import {
   type Proposal,
   type PublishResult,
   type RecentProject,
+  type RolesMapStatus,
   type RoundPlan,
   type RuleItem,
   type RuleScope,
@@ -107,6 +108,9 @@ export interface ProjectEngine {
   skillDocument(scope: SkillScope, path: string): Promise<{ readonly content: string }>
   inclusion(): Promise<InclusionView>
   setInclusion(tab: InclusionTab, scope: LibraryScope, path: string, inclusion: Inclusion): Promise<void>
+  rolesMap(): Promise<RolesMapStatus>
+  regenerateRolesMap(): Promise<void>
+  addRolesImport(): Promise<void>
   /** Every document and agent rule with its inclusion and content (the engine's `includedItems`), for chat sessions (#77). */
   includedItems(): Promise<readonly IncludedItem[]>
   skillInclusion(): Promise<readonly SkillInclusionEntry[]>
@@ -532,6 +536,15 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     inclusion: (project) => deps.engines.get(project).inclusion(),
     async setInclusion({ project, tab, scope, path, inclusion }) {
       await deps.engines.get(project).setInclusion(tab, scope, path, inclusion)
+      return undefined
+    },
+    rolesMap: (project) => deps.engines.get(project).rolesMap(),
+    async regenerateRolesMap(project) {
+      await deps.engines.get(project).regenerateRolesMap()
+      return undefined
+    },
+    async addRolesImport(project) {
+      await deps.engines.get(project).addRolesImport()
       return undefined
     },
     skillInclusion: (project) => deps.engines.get(project).skillInclusion(),

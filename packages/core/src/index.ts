@@ -28,8 +28,11 @@ export {
   type InclusionMode,
   type InclusionRole,
   mentions,
+  ROLES_MAP_HEADER,
   type RoleEstimate,
+  renderRolesMap,
   resolveInclusion,
+  rolesMapDrifted,
   type SkillScope,
   skillIncluded,
   TOKEN_WARNING

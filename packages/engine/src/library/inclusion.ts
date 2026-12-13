@@ -93,7 +93,7 @@ export async function listed(source: KnowledgeSource): Promise<Listed[]> {
 }
 
 /** Every listed item with its inclusion, the default where none is set, read from the working tree now. */
-async function withInclusion(source: KnowledgeSource): Promise<(Listed & { readonly inclusion: Inclusion })[]> {
+export async function withInclusion(source: KnowledgeSource): Promise<(Listed & { readonly inclusion: Inclusion })[]> {
   const [items, settings] = await Promise.all([listed(source), readInclusionSettings(source.root)])
   return items.map((i) => ({
     ...i,

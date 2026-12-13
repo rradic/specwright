@@ -224,7 +224,7 @@ export function TerminalPanel({ layout, onLayout, session }: TerminalPanelProps)
               {t("terminal.problems.notRead", { reason: reasonOf(problemsError) })}
             </p>
           ) : (
-            <Problems problems={problems} />
+            <Problems project={project} problems={problems} />
           )}
         </div>
       )}

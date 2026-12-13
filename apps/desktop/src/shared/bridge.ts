@@ -510,7 +510,8 @@ export type Problem =
   | {
       readonly source: "inclusion"
       readonly level: "warning"
-      readonly kind: "invalid-yaml"
+      /** `roles-drift`: `.specwright/roles.md` differs from what the settings render (#79), fixed by Regenerate. */
+      readonly kind: "invalid-yaml" | "roles-drift"
       readonly target: ProblemTarget
     }
   | {
@@ -620,6 +621,12 @@ export interface SkillInclusionEntry {
 export interface InclusionView {
   readonly items: readonly InclusionEntry[]
   readonly estimate: Readonly<Record<InclusionRole, RoleEstimate>>
+}
+
+/** The roles map's state (the engine's `RolesMapStatus`, #79): drifted from the settings, and imported from `CLAUDE.md`. */
+export interface RolesMapStatus {
+  readonly drifted: boolean
+  readonly imported: boolean
 }
 
 /** A spec or ticket citing an ADR (core's `Citation`). */
@@ -1048,6 +1055,12 @@ export const channels = {
     },
     undefined
   >(),
+  /** Whether `.specwright/roles.md` drifted from the settings and whether `CLAUDE.md` imports it (#79). */
+  rolesMap: channel<string, RolesMapStatus>(),
+  /** "Regenerate" (#79): writes `.specwright/roles.md` from the project's settings. */
+  regenerateRolesMap: channel<string, undefined>(),
+  /** "Add to CLAUDE.md" (#79): appends `@.specwright/roles.md` to the project's `CLAUDE.md`, once. */
+  addRolesImport: channel<string, undefined>(),
   /** Every skill's inclusion, the default where none is set (#78). */
   skillInclusion: channel<string, readonly SkillInclusionEntry[]>(),
   /** Includes a skill or not, and for which roles, in `local.yaml` (#78); the skill is never changed. */

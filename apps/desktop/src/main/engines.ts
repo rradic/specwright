@@ -135,6 +135,9 @@ export function createProjectEngines(
       setInclusion: watch((tab: InclusionTab, scope: LibraryScope, path: string, inclusion: Inclusion) =>
         engine.setInclusion(tab, scope, path, inclusion)
       ),
+      rolesMap: watch(() => engine.rolesMap()),
+      regenerateRolesMap: watch(() => engine.regenerateRolesMap()),
+      addRolesImport: watch(() => engine.addRolesImport()),
       includedItems: watch(() => engine.includedItems()),
       skillInclusion: watch(() => engine.skillInclusion()),
       setSkillInclusion: watch((scope: SkillScope, path: string, inclusion: Inclusion) => engine.setSkillInclusion(scope, path, inclusion)),
@@ -250,6 +253,9 @@ function exitedEngine(code: number): EngineProcess["engine"] {
     skillDocument: fail,
     inclusion: fail,
     setInclusion: fail,
+    rolesMap: fail,
+    regenerateRolesMap: fail,
+    addRolesImport: fail,
     includedItems: fail,
     skillInclusion: fail,
     setSkillInclusion: fail,

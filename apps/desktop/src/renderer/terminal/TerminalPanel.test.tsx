@@ -339,3 +339,45 @@ describe("inclusion problems in the Problems tab (#75)", () => {
     expect(useUiStore.getState().screens[""]).toBe("library")
   })
 })
+
+describe("the roles map's drift in the Problems tab (#79)", () => {
+  it("says the map differs from the settings and Regenerate rewrites it, then reads Problems again", async () => {
+    let drifted = true
+    const regenerated: string[] = []
+    renderPanel([], {
+      problems: async () =>
+        drifted
+          ? [{ source: "inclusion", level: "warning", kind: "roles-drift", target: { kind: "file", path: ".specwright/roles.md" } }]
+          : [],
+      regenerateRolesMap: async (project) => {
+        regenerated.push(project)
+        drifted = false
+        return undefined
+      }
+    })
+    fireEvent.click(await within(panel()).findByRole("tab", { name: "Problems 1" }))
+    const list = within(panel()).getByRole("tabpanel", { name: "Problems 1" })
+    expect(within(list).getByRole("button", { name: /\.specwright\/roles\.md differs from the inclusion settings/ }).textContent).toBe(
+      "Warning.specwright/roles.md differs from the inclusion settings (edited by hand, or project.yaml changed).specwright/roles.md"
+    )
+
+    fireEvent.click(within(list).getByRole("button", { name: "Regenerate" }))
+
+    await waitFor(() => expect(within(panel()).getByRole("tab", { name: "Problems" })).toBeTruthy())
+    expect(regenerated).toEqual([PROJECT])
+  })
+
+  it("reads Problems again when a file changes outside the app, with the Library closed", async () => {
+    let drifted = false
+    const { bridge } = renderPanel([], {
+      problems: async () =>
+        drifted
+          ? [{ source: "inclusion", level: "warning", kind: "roles-drift", target: { kind: "file", path: ".specwright/roles.md" } }]
+          : []
+    })
+    await within(panel()).findByRole("tab", { name: "Problems" })
+    drifted = true
+    act(() => bridge.emit("libraryChanged", null))
+    expect(await within(panel()).findByRole("tab", { name: "Problems 1" })).toBeTruthy()
+  })
+})

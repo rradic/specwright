@@ -155,3 +155,7 @@ _Avoid_: agent config, folder map
 **Inclusion**:
 How a knowledge document, rule or skill reaches a project's agents: a mode (always, when mentioned, never) and the roles it goes to (`chat` and the build roles). A project's own items are set for the whole team; global items are set per person. A skill has no mode: it is included or not, for its roles, set per person (the project's on for every role by default, global ones for `chat` only).
 _Avoid_: context setting, attach (that is a chip)
+
+**Roles map**:
+`.specwright/roles.md`, generated from the project's own inclusion settings (never global items): for each build role, the project documents it always reads and those it reads when mentioned, with what mentions them. The Library rewrites it after each change it makes; a map that differs from the settings is a Problem with Regenerate. `CLAUDE.md` imports it with one line, `@.specwright/roles.md`, only when the user clicks "Add to CLAUDE.md" (ADR 0008).
+_Avoid_: editing it by hand
