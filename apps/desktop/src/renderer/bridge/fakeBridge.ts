@@ -23,7 +23,9 @@ const defaults: FakeBridgeImpl = {
   appVersion: async () => "0.0.0-fake",
   // A project window with no saved tabs, whose changes save.
   tabs: async () => ({ tabs: [] }),
-  saveTabs: async () => undefined
+  saveTabs: async () => undefined,
+  // A project with no chat sessions yet.
+  chatSessions: async () => []
 }
 
 /**

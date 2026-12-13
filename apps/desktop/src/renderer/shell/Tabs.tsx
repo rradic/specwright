@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState } from "react"
-import type { OverviewUpdate, SpecSummary, Tab } from "../../shared/bridge"
+import type { OverviewUpdate, SessionListItem, SpecSummary, Tab } from "../../shared/bridge"
 import { useBridge } from "../bridge/BridgeProvider"
+import { useChatSessions } from "../data/chat"
 import { useOverview } from "../data/overview"
 import { t } from "../i18n/t"
 import { colors, fonts, radius, target } from "../theme/tokens"
 import { savedTabs, tabKey, type UiState, useUiStore } from "../ui/store"
 
 /** A tab's context state, each with its own dot shape and text label, in neutral colours: never a chosen colour, never a status colour. */
-type TabState = "open" | "closed" | "settingUp" | "unknown"
+type TabState = "open" | "closed" | "settingUp" | "working" | "idle" | "unknown"
 
 const stateLabel = {
   open: "shell.tab.state.open",
+  working: "shell.tab.state.working",
+  idle: "shell.tab.state.idle",
   closed: "shell.tab.state.closed",
   settingUp: "shell.tab.state.settingUp",
   unknown: "shell.tab.state.unknown"
@@ -18,9 +21,18 @@ const stateLabel = {
 
 const specsOf = (read: OverviewUpdate | undefined): readonly SpecSummary[] | undefined => (read?.ok ? read.overview.specs : undefined)
 
-/** What a tab shows as its title and dot, from the project's specs as the engine last read them. */
-function describeTab(tab: Tab, specs: readonly SpecSummary[] | undefined): { title: string; state: TabState } {
+/** What a tab shows as its title and dot, from the project's specs as the engine last read them and its sessions. */
+function describeTab(
+  tab: Tab,
+  specs: readonly SpecSummary[] | undefined,
+  sessions?: readonly SessionListItem[]
+): { title: string; state: TabState } {
   if (tab.kind === "onboarding") return { title: t("shell.tab.onboarding"), state: "settingUp" }
+  if (tab.kind === "session") {
+    const item = sessions?.find((s) => s.session.id === tab.ref)
+    if (item === undefined) return { title: t("chat.untitled"), state: "unknown" }
+    return { title: item.session.title === "" ? t("chat.untitled") : item.session.title, state: item.status.working ? "working" : "idle" }
+  }
   if (tab.kind === "run") return { title: t("shell.tab.run", { run: tab.ref }), state: "unknown" }
   const spec = specs?.find((s) => String(s.number) === tab.ref)
   if (spec === undefined) return { title: t("shell.tab.specNumber", { number: tab.ref }), state: "unknown" }
@@ -36,6 +48,7 @@ function ProjectTabs({ project }: { project: string }) {
   const bridge = useBridge()
   const { data: read } = useOverview(project)
   const specs = specsOf(read)
+  const { data: sessions } = useChatSessions(project)
   const tabs = useUiStore((s) => s.tabs)
   const activeTab = useUiStore((s) => s.activeTab)
   const restoreTabs = useUiStore((s) => s.restoreTabs)
@@ -80,7 +93,7 @@ function ProjectTabs({ project }: { project: string }) {
         {tabs.map((tab) => (
           <TabItem
             key={tabKey(tab)}
-            {...describeTab(tab, specs)}
+            {...describeTab(tab, specs, sessions)}
             selected={tabKey(tab) === tabKey(activeTab)}
             onSelect={() => change((s) => s.openTab(tab))}
             onClose={() => change((s) => s.closeTab(tab))}
@@ -223,6 +236,8 @@ function StateDot({ state }: { state: TabState }) {
     open: { border: `1.5px solid ${colors.text}` },
     closed: { background: colors.textSubtle },
     settingUp: { border: `1.5px solid ${colors.text}`, background: `linear-gradient(90deg, ${colors.text} 50%, transparent 50%)` },
+    working: { border: `1.5px solid ${colors.text}`, background: `radial-gradient(${colors.text} 35%, transparent 40%)` },
+    idle: { border: `1.5px solid ${colors.textSubtle}` },
     unknown: { border: `1.5px dashed ${colors.textSubtle}` }
   }[state]
   return <span aria-hidden="true" title={t(stateLabel[state])} style={{ ...base, ...shape }} />

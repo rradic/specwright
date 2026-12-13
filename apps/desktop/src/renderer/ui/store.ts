@@ -51,5 +51,6 @@ export const useUiStore = create<UiState>()((set) => ({
     set({ tabs, activeTab: active !== undefined && tabs.some((t) => sameTab(t, active)) ? active : undefined })
 }))
 
-/** The screen the active tab shows, if the user chose one. */
-export const activeScreenOf = (s: UiState): ActiveScreen | undefined => s.screens[tabKey(s.activeTab)]
+/** The screen the active tab shows: the one the user chose, else Chat for a session's tab. */
+export const activeScreenOf = (s: UiState): ActiveScreen | undefined =>
+  s.screens[tabKey(s.activeTab)] ?? (s.activeTab?.kind === "session" ? "chat" : undefined)
