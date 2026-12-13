@@ -1,0 +1,99 @@
+import { describe, expect, test } from "vitest"
+import { DEFAULT_INCLUSION, estimateTokens, type InclusionItem, resolveInclusion, TOKEN_WARNING } from "./index.js"
+
+const item = (over: Partial<InclusionItem> & Pick<InclusionItem, "path" | "title">): InclusionItem => ({
+  scope: "project",
+  kind: "doc",
+  inclusion: DEFAULT_INCLUSION,
+  ...over
+})
+
+const adr = item({ kind: "adr", path: "docs/adr/0014-use-sqlite.md", title: "Use SQLite" })
+const ui = item({ kind: "rule", path: ".specwright/agent-rules/ui.md", title: "How we build UI", inclusion: { include: "always", roles: ["implementer", "reviewer"] } })
+const billing = item({ scope: "global", path: "knowledge/billing.md", title: "Billing domain", inclusion: { include: "never", roles: ["chat"] } })
+
+const paths = (items: readonly { item: InclusionItem }[]) => items.map((r) => r.item.path)
+
+describe("resolveInclusion", () => {
+  test("defaults to When mentioned for every role", () => {
+    expect(DEFAULT_INCLUSION).toEqual({ include: "mentioned", roles: ["chat", "implementer", "reviewer", "fixer"] })
+  })
+
+  test("gives an Always item to its roles only, whatever the text", () => {
+    expect(paths(resolveInclusion([ui], "implementer", ""))).toEqual([".specwright/agent-rules/ui.md"])
+    expect(paths(resolveInclusion([ui], "reviewer", "nothing relevant"))).toEqual([".specwright/agent-rules/ui.md"])
+    expect(resolveInclusion([ui], "chat", "")).toEqual([])
+    expect(resolveInclusion([ui], "fixer", "")).toEqual([])
+  })
+
+  test("never gives a Never item, even when the text names it", () => {
+    expect(resolveInclusion([billing], "chat", "See Billing domain and billing.md")).toEqual([])
+  })
+
+  test("gives a mentioned item when the text names an ADR by its number, either spelling, any case", () => {
+    expect(resolveInclusion([adr], "reviewer", "Follow ADR 0014 here.")).toEqual([{ item: adr, reason: "mentioned" }])
+    expect(paths(resolveInclusion([adr], "reviewer", "per ADR-0014"))).toEqual([adr.path])
+    expect(paths(resolveInclusion([adr], "reviewer", "per adr 0014."))).toEqual([adr.path])
+    expect(resolveInclusion([adr], "reviewer", "ADR 00145 and ADR 0013")).toEqual([])
+  })
+
+  test("only an ADR has a number: a doc whose name starts with digits is not matched by 'ADR <n>'", () => {
+    const notes = item({ path: "docs/0014-notes.md", title: "Notes" })
+    expect(resolveInclusion([notes], "chat", "ADR 0014")).toEqual([])
+  })
+
+  test("gives a mentioned item when the text names its file, with or without .md, any case", () => {
+    expect(paths(resolveInclusion([adr], "chat", "read 0014-use-sqlite.md first"))).toEqual([adr.path])
+    expect(paths(resolveInclusion([adr], "chat", "read 0014-Use-SQLite first"))).toEqual([adr.path])
+    const rule = item({ kind: "rule", path: ".specwright/agent-rules/ui.md", title: "How we build UI" })
+    expect(paths(resolveInclusion([rule], "chat", "Mind the UI rules."))).toEqual([rule.path])
+    expect(resolveInclusion([rule], "chat", "Build it quickly.")).toEqual([])
+  })
+
+  test("gives a mentioned item when the text names its title, any case, as whole words", () => {
+    expect(paths(resolveInclusion([adr], "fixer", "We decided to use sqlite."))).toEqual([adr.path])
+    expect(resolveInclusion([adr], "fixer", "We decided to use sqlite3.")).toEqual([])
+  })
+
+  test("a mentioned item goes only to its roles", () => {
+    const chatOnly = item({ path: "docs/brief.md", title: "The brief", inclusion: { include: "mentioned", roles: ["chat"] } })
+    expect(paths(resolveInclusion([chatOnly], "chat", "see the brief"))).toEqual(["docs/brief.md"])
+    expect(resolveInclusion([chatOnly], "implementer", "see the brief")).toEqual([])
+  })
+
+  test("gives an item that is Always and mentioned once, as Always", () => {
+    const always = item({ kind: "adr", path: "docs/adr/0014-use-sqlite.md", title: "Use SQLite", inclusion: { include: "always", roles: ["chat"] } })
+    expect(resolveInclusion([always, always], "chat", "ADR 0014, use SQLite")).toEqual([{ item: always, reason: "always" }])
+  })
+
+  test("keeps a project and a global item with the same path apart", () => {
+    const project = item({ path: "billing.md", title: "Billing" })
+    const global = item({ scope: "global", path: "billing.md", title: "Billing" })
+    expect(resolveInclusion([project, global], "chat", "billing")).toHaveLength(2)
+  })
+})
+
+describe("estimateTokens", () => {
+  const sized = (chars: number, inclusion: InclusionItem["inclusion"]) => ({ inclusion, content: "x".repeat(chars) })
+
+  test("counts each role's Always items at four characters a token", () => {
+    const estimate = estimateTokens([
+      sized(400, { include: "always", roles: ["implementer", "reviewer"] }),
+      sized(40, { include: "always", roles: ["implementer"] }),
+      sized(4000, { include: "mentioned", roles: ["implementer"] }),
+      sized(4000, { include: "never", roles: ["chat"] })
+    ])
+    expect(estimate).toEqual({
+      chat: { tokens: 0, over: false },
+      implementer: { tokens: 110, over: false },
+      reviewer: { tokens: 100, over: false },
+      fixer: { tokens: 0, over: false }
+    })
+  })
+
+  test("flags a role over 20k tokens, not one at exactly 20k", () => {
+    expect(TOKEN_WARNING).toBe(20_000)
+    expect(estimateTokens([sized(80_000, { include: "always", roles: ["chat"] })]).chat).toEqual({ tokens: 20_000, over: false })
+    expect(estimateTokens([sized(80_004, { include: "always", roles: ["chat"] })]).chat).toEqual({ tokens: 20_001, over: true })
+  })
+})
