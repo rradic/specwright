@@ -1,0 +1,55 @@
+import { type QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query"
+import { createContext, type ReactNode, useContext, useEffect } from "react"
+import { useBridge } from "../bridge/BridgeProvider"
+import { overviewKey } from "./overview"
+
+const ProjectContext = createContext<string | null>(null)
+
+/** The folder of the project this window shows. */
+export function useProject(): string {
+  const project = useContext(ProjectContext)
+  if (project === null) throw new Error("useProject needs a ProjectData above it")
+  return project
+}
+
+/**
+ * A project window's data layer (spec #35, ticket #38): TanStack Query holds the tracker data, the
+ * engine's pushed changes are patched straight into its cache, window focus asks the engine to
+ * refresh, and a hidden window pauses its polling.
+ */
+export function ProjectData({ project, client, children }: { project: string; client: QueryClient; children: ReactNode }) {
+  return (
+    <QueryClientProvider client={client}>
+      <ProjectContext.Provider value={project}>
+        <EngineSync project={project} />
+        {children}
+      </ProjectContext.Provider>
+    </QueryClientProvider>
+  )
+}
+
+/** Mounted with the window, not a screen, so no change the engine pushes is missed. */
+function EngineSync({ project }: { project: string }) {
+  const bridge = useBridge()
+  const client = useQueryClient()
+
+  useEffect(() => bridge.on("overviewUpdated", (update) => client.setQueryData(overviewKey(project), update)), [bridge, client, project])
+
+  useEffect(() => {
+    // A failed refresh or pause leaves the last overview showing; the engine's next read reports its reason.
+    const ignore = () => {}
+    const onFocus = () => void bridge.refresh(project).catch(ignore)
+    const onVisibility = () =>
+      void (document.visibilityState === "hidden" ? bridge.pausePolling(project) : bridge.resumePolling(project)).catch(ignore)
+    // A window that is already hidden when it mounts (restored minimised) must not poll.
+    if (document.visibilityState === "hidden") void bridge.pausePolling(project).catch(ignore)
+    window.addEventListener("focus", onFocus)
+    document.addEventListener("visibilitychange", onVisibility)
+    return () => {
+      window.removeEventListener("focus", onFocus)
+      document.removeEventListener("visibilitychange", onVisibility)
+    }
+  }, [bridge, project])
+
+  return null
+}

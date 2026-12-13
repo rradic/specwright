@@ -34,14 +34,8 @@ export interface GitHubTrackerOptions {
   readonly clock?: Clock
 }
 
-/** The GitHub tracker, with the poll controls a host needs (brief §5). */
-export interface GitHubTracker extends Tracker {
-  /** Polls at once, even while paused (window focus); rejects as the poll does. */
-  refresh(): Promise<void>
-  /** Stops the interval's polls until `resume`. */
-  pause(): void
-  resume(): void
-}
+/** The GitHub tracker; its poll controls are the `Tracker`'s own (brief §5). */
+export type GitHubTracker = Tracker
 
 const POLL_INTERVAL_MS = 20_000
 
@@ -339,6 +333,21 @@ export function githubTracker(options: GitHubTrackerOptions): GitHubTracker {
       if (!found) throw noIssue(number)
       if (found.updatedAt !== hash) throw new Conflict(`#${number} changed since it was read.`, body, found.body)
       await written(number, api.send("PATCH", `${path}/issues/${number}`, { body }))
+    },
+    /** Spec issues by label (https://docs.github.com/en/rest/issues/issues#list-repository-issues), each counted by its sub-issues. */
+    async specs() {
+      const found = ((await api.list(`${path}/issues?labels=${SPEC_LABEL}&state=all`)) ?? [])
+        .map(toIssue)
+        .filter((i) => !i.pullRequest && isSpec(i))
+        .sort((a, b) => a.number - b.number)
+      const value = await Promise.all(
+        found.map(async (s) => {
+          const subs = ((await api.list(`${path}/issues/${s.number}/sub_issues`)) ?? []).map(toIssue)
+          const tickets = subs.filter((i) => i.repo === here && !i.pullRequest).length
+          return { number: s.number, title: s.title, open: s.state === "open", tickets }
+        })
+      )
+      return { value, diagnostics: [] }
     },
     me: login,
     async claim(number) {

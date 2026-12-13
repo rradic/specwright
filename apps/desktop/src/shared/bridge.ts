@@ -5,6 +5,11 @@
  * exposes it as `window.specwright` and main registers its handlers from the same map, so adding a
  * channel means adding one line here and one handler in `main/handlers.ts`; the preload, the
  * renderer and the fake bridge pick it up from the types.
+ *
+ * A handler's failure crosses as a value and is thrown again on the renderer's side as a
+ * `BridgeError` carrying the original message and tag, so a screen shows the reason as written
+ * (Electron's own rejection would prefix it with the IPC plumbing). Events go the other way, from
+ * main to a window, each declared once in `events`.
  */
 
 /** A channel's payload and result types; the value carries no data at runtime. */
@@ -93,6 +98,31 @@ export interface OnboardingRequest {
   readonly answers: OnboardingAnswers
 }
 
+/** A spec as the Overview lists it (the engine's `SpecSummary`). */
+export interface SpecSummary {
+  readonly number: number
+  readonly title: string
+  readonly open: boolean
+  /** How many tickets the spec has, open or closed. */
+  readonly tickets: number
+}
+
+/** What a project's Overview shows (the engine's `Overview`). */
+export interface ProjectOverview {
+  readonly source: "local" | "github"
+  readonly base: string
+  readonly specs: readonly SpecSummary[]
+}
+
+/**
+ * A fresh overview the engine pushed after its tracker changed, or why it couldn't read one: the
+ * engine's own reason, or that its process exited (main sends the code, the renderer words it).
+ */
+export type OverviewUpdate =
+  | { readonly ok: true; readonly overview: ProjectOverview }
+  | { readonly ok: false; readonly reason: string }
+  | { readonly ok: false; readonly kind: "engineExited"; readonly code: number }
+
 export const channels = {
   /** The running app's version, as packaged. */
   appVersion: channel<undefined, string>(),
@@ -107,8 +137,32 @@ export const channels = {
   /** Scans the project and returns onboarding's questions and the `project.yaml` the answers would write. */
   onboarding: channel<OnboardingRequest, OnboardingView>(),
   /** Writes the project's setup from complete answers; nothing is committed. */
-  applyOnboarding: channel<OnboardingRequest, undefined>()
+  applyOnboarding: channel<OnboardingRequest, undefined>(),
+  /** The source, base and specs of the project at a folder, read by its engine. */
+  overview: channel<string, ProjectOverview>(),
+  /** Asks the project's engine to check its tracker for changes now (window focus). */
+  refresh: channel<string, undefined>(),
+  /** Pauses the project engine's polling (its window is hidden) until `resumePolling`. */
+  pausePolling: channel<string, undefined>(),
+  resumePolling: channel<string, undefined>()
 }
+
+/** An event's payload type; the value carries no data at runtime. */
+export interface BridgeEvent<Payload> {
+  readonly payload?: Payload
+}
+
+const event = <Payload>(): BridgeEvent<Payload> => ({})
+
+/** What main sends a window; a project window hears only its own project's. */
+export const events = {
+  /** The window's project engine read the overview again after its tracker changed. */
+  overviewUpdated: event<OverviewUpdate>()
+}
+
+export type Events = typeof events
+export type EventName = keyof Events
+export type EventPayloadOf<Name extends EventName> = Events[Name] extends BridgeEvent<infer P> ? P : never
 
 export type Channels = typeof channels
 export type ChannelName = keyof Channels
@@ -117,8 +171,11 @@ export type ResultOf<Name extends ChannelName> = Channels[Name] extends Channel<
 
 type Call<P, R> = [P] extends [undefined] ? () => Promise<R> : (payload: P) => Promise<R>
 
-/** What the renderer sees as `window.specwright`: one method per channel. */
-export type Bridge = { readonly [Name in ChannelName]: Call<PayloadOf<Name>, ResultOf<Name>> }
+/** What the renderer sees as `window.specwright`: one method per channel, and `on` for events. */
+export type Bridge = { readonly [Name in ChannelName]: Call<PayloadOf<Name>, ResultOf<Name>> } & {
+  /** Listens for an event from main; returns a function that stops listening. */
+  readonly on: <Name extends EventName>(name: Name, listener: (payload: EventPayloadOf<Name>) => void) => () => void
+}
 
 /** What main registers: one handler per channel, taking the payload and returning the result. */
 export type BridgeHandlers = {
@@ -132,12 +189,54 @@ export const channelNames = Object.keys(channels) as ChannelName[]
 /** The IPC channel a bridge channel travels on, shared by the preload and main. */
 export const ipcChannel = (name: ChannelName): string => `specwright:${name}`
 
+/** The IPC channel an event travels on, shared by main's send and the preload's listener. */
+export const eventChannel = (name: EventName): string => `specwright:event:${name}`
+
+/** The tag of the failure main answers with once a project's engine process has exited; its message is the exit code. */
+export const ENGINE_EXITED = "engineExited"
+
+/** A handler's answer as it crosses IPC: its result, or the message and tag it failed with. */
+type Outcome = { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly message: string; readonly tag?: string }
+
+/** A main-side failure as the renderer sees it: the handler's message, and the engine's tag if it had one. */
+export class BridgeError extends Error {
+  override readonly name = "BridgeError"
+  constructor(
+    message: string,
+    readonly tag: string | undefined
+  ) {
+    super(message)
+  }
+}
+
 /** The key the preload exposes the bridge under, as `window[bridgeKey]`. */
 export const bridgeKey = "specwright"
 
-/** Builds a bridge whose every method forwards its channel name and payload to `invoke`. */
-export function createBridge(invoke: (name: ChannelName, payload: unknown) => Promise<unknown>): Bridge {
-  return Object.fromEntries(channelNames.map((name) => [name, (payload?: unknown) => invoke(name, payload)])) as Bridge
+/**
+ * Builds a bridge whose every method forwards its channel name and payload to `invoke`, and whose
+ * `on` listens on an event's IPC channel through `listen` (`ipcRenderer.on` in the preload).
+ */
+export function createBridge(
+  invoke: (name: ChannelName, payload: unknown) => Promise<unknown>,
+  listen: (ipcName: string, listener: (payload: unknown) => void) => () => void
+): Bridge {
+  const call = async (name: ChannelName, payload: unknown) => {
+    const outcome = (await invoke(name, payload)) as Outcome
+    if (!outcome.ok) throw new BridgeError(outcome.message, outcome.tag)
+    return outcome.value
+  }
+  const methods = Object.fromEntries(channelNames.map((name) => [name, (payload?: unknown) => call(name, payload)]))
+  const on: Bridge["on"] = (name, listener) => listen(eventChannel(name), listener as (payload: unknown) => void)
+  return { ...(methods as Omit<Bridge, "on">), on }
+}
+
+/** Sends an event to a window; `send` is the window's `webContents.send`. */
+export function sendEvent<Name extends EventName>(
+  send: (ipcName: string, payload: unknown) => void,
+  name: Name,
+  payload: EventPayloadOf<Name>
+): void {
+  send(eventChannel(name), payload)
 }
 
 /** Registers every handler under its IPC channel; `handle` is `ipcMain.handle` in the app. */
@@ -147,6 +246,14 @@ export function registerHandlers(
 ): void {
   for (const name of channelNames) {
     const handler = handlers[name] as (payload: unknown) => unknown
-    handle(ipcChannel(name), (payload) => handler(payload))
+    handle(ipcChannel(name), async (payload): Promise<Outcome> => {
+      try {
+        return { ok: true, value: await handler(payload) }
+      } catch (e) {
+        const tag = (e as { _tag?: unknown })._tag
+        const message = e instanceof Error ? e.message : String(e)
+        return typeof tag === "string" ? { ok: false, message, tag } : { ok: false, message }
+      }
+    })
   }
 }

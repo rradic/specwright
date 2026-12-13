@@ -1,4 +1,5 @@
 import type { AppState, Bounds, ProjectSummary } from "@specwright/engine"
+import { type OverviewUpdate, sendEvent } from "../shared/bridge"
 
 /** What a window tells the registry; main calls these from BrowserWindow's events. */
 export interface WindowEvents {
@@ -7,6 +8,8 @@ export interface WindowEvents {
 }
 
 export interface WindowHandle {
+  /** Sends a bridge event to the window (`webContents.send`). */
+  send(ipcName: string, payload: unknown): void
   bounds(): Bounds
   focus(): void
   close(): void
@@ -19,6 +22,13 @@ export interface WindowFactory {
   welcome(events: WindowEvents): WindowHandle
 }
 
+/** Starts and stops each project's engine process (`createProjectEngines`). */
+export interface ProjectEngineHost {
+  /** Starts the project's engine; its overview updates go to `onUpdate`. */
+  start(path: string, onUpdate: (update: OverviewUpdate) => void): void
+  stop(path: string): void
+}
+
 export interface ProjectWindowsDeps {
   readonly appState: Pick<
     AppState,
@@ -26,6 +36,8 @@ export interface ProjectWindowsDeps {
   >
   readonly describeProject: (path: string) => Promise<ProjectSummary>
   readonly factory: WindowFactory
+  /** Each open project's engine lives while its window is open (spec #35, ticket #38). */
+  readonly engines: ProjectEngineHost
 }
 
 export interface ProjectWindows {
@@ -42,7 +54,7 @@ export interface ProjectWindows {
 }
 
 /** One window per project, remembered in the engine's app state (spec #35, ticket #37). */
-export function createProjectWindows({ appState, describeProject, factory }: ProjectWindowsDeps): ProjectWindows {
+export function createProjectWindows({ appState, describeProject, factory, engines }: ProjectWindowsDeps): ProjectWindows {
   const open = new Map<string, WindowHandle>()
   let welcomeWindow: WindowHandle | undefined
 
@@ -55,10 +67,12 @@ export function createProjectWindows({ appState, describeProject, factory }: Pro
         moved: (b) => appState.windowMoved(project.path, b),
         closed: () => {
           open.delete(project.path)
+          engines.stop(project.path)
           appState.windowClosed(project.path)
         }
       })
       open.set(project.path, handle)
+      engines.start(project.path, (update) => sendEvent(handle.send, "overviewUpdated", update))
       appState.windowOpened(project.path, handle.bounds())
     }
     welcomeWindow?.close()

@@ -46,6 +46,15 @@ export interface Item {
   readonly hash: string
 }
 
+/** A spec as a project's overview lists it. */
+export interface SpecSummary {
+  readonly number: number
+  readonly title: string
+  readonly open: boolean
+  /** How many tickets the spec has, open or closed. */
+  readonly tickets: number
+}
+
 /** Where an engine write lands: committed in this worktree (the lane's), not in the user's tree. */
 export interface WriteTarget {
   readonly worktree: string
@@ -68,6 +77,8 @@ export interface Tracker {
   spec(spec: number): Promise<Read<Item>>
   /** A spec's tickets in number order; `NotFound` when no spec has this number. */
   tickets(spec: number): Promise<Read<readonly Ticket[]>>
+  /** Every spec in number order, each with its ticket count. */
+  specs(): Promise<Read<readonly SpecSummary[]>>
   /** One spec or ticket; `NotFound` when nothing has this number. */
   item(number: number): Promise<Read<Item>>
   /**
@@ -98,6 +109,15 @@ export interface Tracker {
   renumber(number: number, file?: string): Promise<number>
   /** Reports changes made outside the IDE; resolves to a function that stops the reports. */
   subscribe(onChange: (change: Change) => void): Promise<() => void>
+  /**
+   * The poll controls a host needs (brief §5). GitHub polls on an interval: `refresh` polls at once,
+   * even while paused (window focus), and rejects as the poll does; `pause` stops the interval's
+   * polls until `resume` (a hidden window). The local source watches its files live, so for it
+   * these do nothing.
+   */
+  refresh(): Promise<void>
+  pause(): void
+  resume(): void
 }
 
 abstract class TaggedError<T extends string> extends Error {

@@ -18,6 +18,8 @@ export {
   type Engine,
   type EngineOptions,
   type ImageBuilt,
+  type Overview,
+  type OverviewUpdate,
   type Started,
   type WorkerOutput
 } from "./build/engine.js"
@@ -44,6 +46,7 @@ export {
   portEndpoint,
   serveEngine
 } from "./host/ipc.js"
+export { openProjectEngine, type ProjectHostOptions, serveProject } from "./host/project.js"
 export { type LocalTrackerOptions, localTracker } from "./local/tracker.js"
 export { type Prompt, type PromptRun, renderPrompt, type UnknownPlaceholder } from "./prompts/render.js"
 export { applyOnboarding, LOGS_IGNORE, type OnboardingView, onboardingView, onboardingYaml, type YamlLine } from "./setup/apply.js"
@@ -66,6 +69,7 @@ export {
   NotFound,
   RateLimited,
   type Read,
+  type SpecSummary,
   type Tracker,
   type TrackerError,
   Unavailable,

@@ -17,6 +17,7 @@ import {
   githubTracker,
   loadProjectConfig,
   localTracker,
+  type OverviewUpdate,
   type Sandbox,
   type SandcastleRun,
   sandcastleSandbox,
@@ -1348,5 +1349,57 @@ describe("publishing the lane", () => {
     )
     expect(fake.requests.filter((r) => r.path.includes("/pulls"))).toEqual([])
     expect(fake.issue(3).comments).toEqual([])
+  })
+})
+
+describe("the project's overview (#38)", () => {
+  test("source, base and every spec with its ticket count", async () => {
+    const { engine } = await host(await project())
+    expect(await engine.overview()).toEqual({
+      source: "local",
+      base: "main",
+      specs: [{ number: 1, title: "Ticket graph", open: true, tickets: 1 }]
+    })
+  })
+
+  test("a spec edited on disk reaches overview subscribers as the fresh list", async () => {
+    const root = await project()
+    const { engine } = await host(root)
+    const updates: OverviewUpdate[] = []
+    const off = engine.subscribeOverview((u) => updates.push(u))
+    try {
+      // Rewritten on each attempt, so an edit made before the watcher is up is not the only one.
+      await vi.waitFor(
+        async () => {
+          await writeFile(join(root, "specs/0001-ticket-graph/spec.md"), SPEC.replace('"Ticket graph"', '"Ticket DAG"'))
+          expect(updates.at(-1)).toEqual({
+            ok: true,
+            overview: { source: "local", base: "main", specs: [{ number: 1, title: "Ticket DAG", open: true, tickets: 1 }] }
+          })
+        },
+        { timeout: 5000, interval: 200 }
+      )
+    } finally {
+      off()
+    }
+  })
+
+  test("a source that can't be read reaches subscribers as its reason", async () => {
+    const root = await project()
+    const config = await loadProjectConfig(root)
+    const engine = createEngine({
+      root,
+      config,
+      tracker: localTracker({ root, specsDir: "nowhere", base: "main" }),
+      sandbox: fakeSandbox({}),
+      images: fakeImages([])
+    })
+    const updates: OverviewUpdate[] = []
+    const off = engine.subscribeOverview((u) => updates.push(u))
+    try {
+      await vi.waitFor(() => expect(updates[0]).toMatchObject({ ok: false, reason: expect.stringContaining("nowhere") }))
+    } finally {
+      off()
+    }
   })
 })
