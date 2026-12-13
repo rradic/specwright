@@ -40,10 +40,15 @@ export const MODELS: readonly string[] = ["claude-opus-5-5", "claude-sonnet-5-5"
 /** The credentials this machine already has, by what may be shown of them; global to the user, not the project. */
 export interface MachineAccounts {
   readonly claude?: ClaudeCredentialLabel
+  /** The connected GitHub account's login; absent when none is, or its token needs reconnecting. */
+  readonly github?: string
 }
 
-/** A question answered in `project.yaml`, or Claude for builds, answered by a credential stored for the user. */
-export type QuestionId = keyof QuestionAnswers | "claude"
+/** A question answered in `project.yaml`, or an account (GitHub, Claude for builds), answered by a credential stored for the user. */
+export type QuestionId = keyof QuestionAnswers | "github" | "claude"
+
+/** The questions answered by the user's accounts rather than by `project.yaml`. */
+export const ACCOUNT_QUESTIONS: readonly QuestionId[] = ["github", "claude"]
 
 /** Why an option is recommended or disabled, as data; the renderer words it. */
 export type Reason =
@@ -56,6 +61,8 @@ export type Reason =
   | { readonly kind: "createdLater" }
   | { readonly kind: "skeleton" }
   | { readonly kind: "subscription" }
+  | { readonly kind: "deviceFlow" }
+  | { readonly kind: "ghInstalled" }
 
 export interface QuestionOption {
   readonly value: string
@@ -76,10 +83,11 @@ export const DEFAULT_BASE = "main"
 export { DEFAULT_ADR, DEFAULT_GLOSSARY }
 
 /**
- * The questions in order: Source, PR, base, Claude for builds, ADR folder, glossary. A question the
- * existing `config` already settles counts as answered; `answers` (this session's) override it.
- * Claude for builds is answered by the credential in `accounts`, never by the config, so a
- * configured repo on a fresh machine asks only for that.
+ * The questions in order: Source, PR, base, GitHub account (when the source or PR is GitHub),
+ * Claude for builds, ADR folder, glossary. A question the existing `config` already settles counts
+ * as answered; `answers` (this session's) override it. The accounts are answered by the
+ * credentials in `accounts`, never by the config, so a configured repo on a fresh machine asks
+ * only for those.
  */
 export function onboardingPlan(scan: RepoScan, config: QuestionAnswers, answers: QuestionAnswers, accounts: MachineAccounts): Question[] {
   const github: Reason = scan.github === undefined ? { kind: "noGithubRemote" } : { kind: "githubRemote", repo: scan.github }
@@ -116,8 +124,20 @@ export function onboardingPlan(scan: RepoScan, config: QuestionAnswers, answers:
     reason: { kind: "subscription" },
     ...(accounts.claude === undefined ? {} : { answer: accounts.claude })
   }
+  const onGitHub = asked.some((q) => (q.id === "source" || q.id === "pr") && q.answer === "github")
   const afterBase = asked.findIndex((q) => q.id === "base") + 1
-  return [...asked.slice(0, afterBase), claude, ...asked.slice(afterBase)]
+  return [...asked.slice(0, afterBase), ...(onGitHub ? [githubAccount(scan, accounts)] : []), claude, ...asked.slice(afterBase)]
+}
+
+/** The GitHub account: the device flow always, and importing `gh`'s login when `gh` is installed, which is then recommended. */
+function githubAccount(scan: RepoScan, accounts: MachineAccounts): Question {
+  return {
+    id: "github",
+    options: scan.gh ? [{ value: "deviceFlow" }, { value: "gh" }] : [{ value: "deviceFlow" }],
+    recommended: scan.gh ? "gh" : "deviceFlow",
+    reason: scan.gh ? { kind: "ghInstalled" } : { kind: "deviceFlow" },
+    ...(accounts.github === undefined ? {} : { answer: accounts.github })
+  }
 }
 
 /** Base and paths accept any value (Settings may set one the scan did not propose); Source and PR only their options. */

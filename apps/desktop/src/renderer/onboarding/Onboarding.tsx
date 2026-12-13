@@ -5,12 +5,16 @@ import { t } from "../i18n/t"
 import { colors, fonts, radius, target } from "../theme/tokens"
 import { ClaudeQuestion } from "./ClaudeQuestion"
 import { FoundInRepo } from "./FoundInRepo"
+import { GitHubQuestion } from "./GitHubQuestion"
 import { QuestionCard } from "./QuestionCard"
 
-/** Every open question of `project.yaml` answered with its recommendation, as "Skip, use defaults" does; a credential has no default. */
+/** The questions an account answers, not `project.yaml`. */
+const isAccount = (q: Question) => q.id === "claude" || q.id === "github"
+
+/** Every open question of `project.yaml` answered with its recommendation, as "Skip, use defaults" does; an account has no default. */
 function withDefaults(questions: readonly Question[], answers: OnboardingAnswers): OnboardingAnswers {
   return Object.fromEntries([
-    ...questions.filter((q) => q.id !== "claude").map((q) => [q.id, q.answer ?? q.recommended] as const),
+    ...questions.filter((q) => !isAccount(q)).map((q) => [q.id, q.answer ?? q.recommended] as const),
     ...Object.entries(answers).filter(([, value]) => value !== undefined)
   ]) as OnboardingAnswers
 }
@@ -83,6 +87,8 @@ export function Onboarding({ project, onCreated }: { project: string; onCreated:
         {view.questions.map((q) =>
           q.id === "claude" ? (
             <ClaudeQuestion key={q.id} project={project} question={q} onSaved={credentialSaved} />
+          ) : q.id === "github" ? (
+            <GitHubQuestion key={q.id} question={q} onConnected={credentialSaved} />
           ) : (
             <QuestionCard key={q.id} question={q} onAnswer={(value) => setAnswers((a) => ({ ...a, [q.id]: value }))} />
           )

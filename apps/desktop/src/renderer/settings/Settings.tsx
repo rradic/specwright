@@ -1,10 +1,13 @@
-import { type ReactNode, useState } from "react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { type ReactNode, useId, useState } from "react"
 import type { CredentialSummary } from "../../shared/bridge"
+import { useBridge } from "../bridge/BridgeProvider"
 import { useCredentials, useRemoveCredential } from "../data/credentials"
 import { t } from "../i18n/t"
-import { colors, radius } from "../theme/tokens"
+import { colors, fonts, radius, target } from "../theme/tokens"
 import { secondaryButton } from "./buttons"
 import { ClaudeCredentialField } from "./ClaudeCredentialField"
+import { GitHubConnect } from "./GitHubConnect"
 import { ProjectSettings } from "./ProjectSettings"
 
 /** Settings, opened from the activity bar (spec #35): Accounts, and Project once `project` is set up. */
@@ -28,14 +31,11 @@ function Accounts() {
         <p style={{ margin: 0, fontSize: 13, color: colors.textMuted }}>{t("settings.accounts.lead")}</p>
       </header>
       <StoredAccounts />
-      <Account title={t("settings.accounts.github")}>
-        <p style={{ margin: 0, fontSize: 13, color: colors.textMuted }}>{t("settings.accounts.github.later")}</p>
-      </Account>
     </section>
   )
 }
 
-/** The accounts app state holds; GitHub joins them in a later ticket. */
+/** The accounts app state holds: GitHub and Claude for builds. */
 function StoredAccounts() {
   const credentials = useCredentials()
   if (credentials.isPending) {
@@ -48,7 +48,119 @@ function StoredAccounts() {
       </p>
     )
   }
-  return <ClaudeAccount credential={credentials.data.find((c) => c.kind === "claude")} />
+  return (
+    <>
+      <GitHubAccount credential={credentials.data.find((c) => c.kind === "github")} />
+      <ClaudeAccount credential={credentials.data.find((c) => c.kind === "claude")} />
+    </>
+  )
+}
+
+/** The GitHub account: login and avatar with Replace and Remove, "Reconnect needed" once GitHub refused it, and the OAuth App's client id. */
+function GitHubAccount({ credential }: { credential: CredentialSummary | undefined }) {
+  const [replacing, setReplacing] = useState(false)
+  const remove = useRemoveCredential()
+  const connect = credential === undefined || credential.reconnect === true || replacing
+
+  return (
+    <Account title={t("settings.accounts.github")}>
+      {credential === undefined ? (
+        <p style={{ margin: 0, fontSize: 13, color: colors.textMuted }}>{t("settings.accounts.notConnected")}</p>
+      ) : (
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {credential.avatar ? <img src={credential.avatar} alt="" width={24} height={24} style={{ borderRadius: "50%" }} /> : null}
+          <span style={{ fontSize: 13, flex: 1 }}>{t("settings.accounts.github.login", { login: credential.label })}</span>
+          {credential.reconnect ? null : (
+            <button type="button" aria-expanded={replacing} onClick={() => setReplacing((r) => !r)} style={secondaryButton()}>
+              {t(replacing ? "settings.accounts.cancel" : "settings.accounts.replace")}
+            </button>
+          )}
+          <button type="button" onClick={() => remove.mutate("github")} style={secondaryButton()}>
+            {t("settings.accounts.remove")}
+          </button>
+        </div>
+      )}
+      {credential?.reconnect ? (
+        <p role="alert" style={{ margin: 0, fontSize: 12 }}>
+          {t("settings.accounts.github.reconnect")}
+        </p>
+      ) : null}
+      {connect ? <GitHubConnect onConnected={() => setReplacing(false)} /> : null}
+      {remove.isError ? (
+        <p role="alert" style={{ margin: 0, fontSize: 12 }}>
+          {t("settings.accounts.removeFailed", { reason: remove.error.message })}
+        </p>
+      ) : null}
+      <ClientIdField />
+    </Account>
+  )
+}
+
+/** The GitHub OAuth App client id the device flow asks with: Specwright's own until the user sets another. */
+function ClientIdField() {
+  const bridge = useBridge()
+  const client = useQueryClient()
+  const id = useId()
+  const current = useQuery({ queryKey: ["githubClientId"], queryFn: () => bridge.githubClientId() })
+  const [value, setValue] = useState<string>()
+  const save = useMutation({
+    mutationFn: (next: string) => bridge.saveGithubClientId(next),
+    onSuccess: (saved) => {
+      client.setQueryData(["githubClientId"], saved)
+      setValue(undefined)
+    }
+  })
+  if (!current.data) return null
+  const shown = value ?? (current.data.custom ? current.data.value : "")
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        save.mutate(shown)
+      }}
+      style={{ display: "flex", flexDirection: "column", gap: 6 }}
+    >
+      <label htmlFor={`${id}-input`} style={{ fontSize: 12, color: colors.textMuted }}>
+        {t("settings.accounts.github.clientId")}
+      </label>
+      <div style={{ display: "flex", gap: 8 }}>
+        <input
+          id={`${id}-input`}
+          spellCheck={false}
+          autoComplete="off"
+          aria-describedby={`${id}-hint`}
+          placeholder={current.data.custom ? undefined : current.data.value}
+          value={shown}
+          onChange={(e) => setValue(e.target.value)}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            minHeight: target,
+            boxSizing: "border-box",
+            padding: "0 10px",
+            borderRadius: radius.control,
+            border: `1px solid ${colors.border}`,
+            background: colors.canvas,
+            color: colors.text,
+            fontFamily: fonts.mono,
+            fontSize: 12
+          }}
+        />
+        <button type="submit" disabled={save.isPending} style={secondaryButton(save.isPending)}>
+          {t("settings.accounts.github.clientId.save")}
+        </button>
+      </div>
+      <span id={`${id}-hint`} style={{ fontSize: 12, color: colors.textMuted }}>
+        {t("settings.accounts.github.clientId.hint")}
+      </span>
+      {save.isError ? (
+        <p role="alert" style={{ margin: 0, fontSize: 12 }}>
+          {t("settings.accounts.github.clientId.saveFailed", { reason: save.error.message })}
+        </p>
+      ) : null}
+    </form>
+  )
 }
 
 function ClaudeAccount({ credential }: { credential: CredentialSummary | undefined }) {

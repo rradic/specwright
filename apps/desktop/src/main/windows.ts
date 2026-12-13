@@ -55,6 +55,8 @@ export interface ProjectWindows {
   any(): boolean
   /** Sends a bridge event to the project's window, if it has one open. */
   send(path: string, ipcName: string, payload: unknown): void
+  /** Sends a bridge event to every window, Welcome included (accounts are global to the user). */
+  broadcast(ipcName: string, payload: unknown): void
 }
 
 /** One window per project, remembered in the engine's app state (spec #35, ticket #37). */
@@ -107,7 +109,10 @@ export function createProjectWindows({ appState, describeProject, factory, engin
     },
     quitting: () => appState.quitting(),
     any: () => open.size > 0 || welcomeWindow !== undefined,
-    send: (path, ipcName, payload) => open.get(path)?.send(ipcName, payload)
+    send: (path, ipcName, payload) => open.get(path)?.send(ipcName, payload),
+    broadcast(ipcName, payload) {
+      for (const handle of [...open.values(), ...(welcomeWindow ? [welcomeWindow] : [])]) handle.send(ipcName, payload)
+    }
   }
   return self
 }

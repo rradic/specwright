@@ -15,7 +15,10 @@ function fakeSpawn() {
     exits.set(path, onExit)
     return {
       engine: {
-        overview: async () => overview(path),
+        overview: async () => {
+          if (path === "/revoked") throw Object.assign(new Error("GitHub refused the token (401)."), { _tag: "Unauthorized" })
+          return overview(path)
+        },
         refresh: async () => {},
         pause: async () => {},
         resume: async () => {},
@@ -77,5 +80,36 @@ describe("project engines (#38)", () => {
     expect(fake.spawned).toEqual(["/a", "/a"])
     expect(fake.stopped).toEqual(["/a"])
     expect(got).toEqual([{ ok: false, reason: "gone" }])
+  })
+
+  it("reports GitHub's 401, from an update or a call, so main marks the account, and passes it on (#42)", async () => {
+    const fake = fakeSpawn()
+    let unauthorized = 0
+    const engines = createProjectEngines(fake.spawn, { onUnauthorized: () => unauthorized++ })
+    const got: OverviewUpdate[] = []
+    engines.start("/a", (u) => got.push(u))
+    engines.start("/revoked", () => {})
+
+    const refused: OverviewUpdate = { ok: false, reason: "GitHub refused the token (401).", tag: "Unauthorized" }
+    fake.listeners.get("/a")?.(refused)
+    fake.listeners.get("/a")?.({ ok: false, reason: "offline" })
+    expect(got).toEqual([refused, { ok: false, reason: "offline" }])
+    expect(unauthorized).toBe(1)
+
+    await expect(engines.get("/revoked").overview()).rejects.toMatchObject({ _tag: "Unauthorized" })
+    await expect(engines.get("/a").overview()).resolves.toEqual(overview("/a"))
+    expect(unauthorized).toBe(2)
+  })
+
+  it("reloadAll gives every open project a fresh engine, so a newly connected account reaches its tracker (#42)", () => {
+    const fake = fakeSpawn()
+    const engines = createProjectEngines(fake.spawn)
+    engines.start("/a", () => {})
+    engines.start("/b", () => {})
+
+    engines.reloadAll()
+
+    expect(fake.spawned).toEqual(["/a", "/b", "/a", "/b"])
+    expect(fake.stopped).toEqual(["/a", "/b"])
   })
 })

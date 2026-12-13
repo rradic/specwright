@@ -13,9 +13,12 @@ function components(dir: string): string[] {
   })
 }
 
-/** JSX text with a letter in it, or a read-aloud attribute set to a string literal. */
+/** JSX text with a letter in it, or a read-aloud attribute set to a non-empty string literal (`alt=""` marks an image decorative). */
 const literalText = />\s*([^<>{}]*\p{L}[^<>{}]*?)\s*</gu
-const literalAttribute = /\b(aria-label|title|placeholder|alt|label)="([^"]*)"/g
+const literalAttribute = /\b(aria-label|title|placeholder|alt|label)="([^"]+)"/g
+
+/** Code the text pattern catches between two elements: a comparison in a ternary, or `const x =` before the next element. */
+const isCode = (text: string) => /===|^(const|let)\s+\w+\s*=$/.test(text)
 
 describe("renderer strings", () => {
   it("has no literal UI text in a component", () => {
@@ -25,7 +28,7 @@ describe("renderer strings", () => {
         .replace(/=>/g, "  ")
         .replace(/<\w+(\s*\|\s*\w+)*>/g, (m) => " ".repeat(m.length))
       return [
-        ...[...source.matchAll(literalText)].map((m) => `${relative(rendererDir, file)}: ${m[1]}`),
+        ...[...source.matchAll(literalText)].filter((m) => !isCode(m[1] ?? "")).map((m) => `${relative(rendererDir, file)}: ${m[1]}`),
         ...[...source.matchAll(literalAttribute)].map((m) => `${relative(rendererDir, file)}: ${m[0]}`)
       ]
     })

@@ -40,6 +40,40 @@ describe("onboardingPlan", () => {
     expect(onboardingPlan(bare, {}, {}, { claude: "apiKey" }).find((q) => q.id === "claude")?.answer).toBe("apiKey")
   })
 
+  it("asks for a GitHub account after base when the source or PR is GitHub, answered by this machine's account", () => {
+    const ids = (config: object, accounts = {}) =>
+      onboardingPlan(onGitHub, config, {}, accounts)
+        .filter((q) => q.answer === undefined)
+        .map((q) => q.id)
+    expect(ids({ source: "local", pr: "none" })).not.toContain("github")
+    expect(ids({ source: "local", pr: "github", base: "develop" })).toEqual(["github", "claude", "adr", "glossary"])
+    expect(onboardingPlan(onGitHub, {}, { source: "github" }, {}).map((q) => q.id)).toEqual([
+      "source",
+      "pr",
+      "base",
+      "github",
+      "claude",
+      "adr",
+      "glossary"
+    ])
+    expect(ids({ source: "github" }, { github: "octocat" })).not.toContain("github")
+  })
+
+  it("offers the device flow, and the existing gh login, recommended, only when gh is installed", () => {
+    const github = (scan: RepoScan) => onboardingPlan(scan, {}, { source: "github" }, {}).find((q) => q.id === "github")
+    expect(github(onGitHub)).toEqual({
+      id: "github",
+      options: [{ value: "deviceFlow" }],
+      recommended: "deviceFlow",
+      reason: { kind: "deviceFlow" }
+    })
+    expect(github({ ...onGitHub, gh: true })).toMatchObject({
+      options: [{ value: "deviceFlow" }, { value: "gh" }],
+      recommended: "gh",
+      reason: { kind: "ghInstalled" }
+    })
+  })
+
   it("on a configured repo, asks a fresh machine only for its Claude credential", () => {
     const config = { source: "local", pr: "none", base: "main", adr: "docs/adr/", glossary: "GLOSSARY.md" } as const
     const open = onboardingPlan(bare, config, {}, {}).filter((q) => q.answer === undefined)

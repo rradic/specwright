@@ -60,8 +60,8 @@ export interface SettledAnswers {
 /** Everything onboarding and Settings → Project write to `project.yaml` (the engine's `OnboardingAnswers`). */
 export interface OnboardingAnswers extends QuestionAnswers, SettledAnswers {}
 
-/** A question `project.yaml` answers, or Claude for builds, which the user's stored credential answers. */
-export type QuestionId = keyof QuestionAnswers | "claude"
+/** A question `project.yaml` answers, or an account (GitHub, Claude for builds), which the user's stored credentials answer. */
+export type QuestionId = keyof QuestionAnswers | "github" | "claude"
 
 /** Why an option is recommended or disabled, as data; the renderer words it from the locale. */
 export type Reason =
@@ -74,6 +74,8 @@ export type Reason =
   | { readonly kind: "createdLater" }
   | { readonly kind: "skeleton" }
   | { readonly kind: "subscription" }
+  | { readonly kind: "deviceFlow" }
+  | { readonly kind: "ghInstalled" }
 
 export interface Question {
   readonly id: QuestionId
@@ -164,10 +166,10 @@ export interface ProjectOverview {
  */
 export type OverviewUpdate =
   | { readonly ok: true; readonly overview: ProjectOverview }
-  | { readonly ok: false; readonly reason: string }
+  | { readonly ok: false; readonly reason: string; readonly tag?: string }
   | { readonly ok: false; readonly kind: "engineExited"; readonly code: number }
 
-/** Whose credential: the Claude build credential, or the GitHub account (a later ticket). */
+/** Whose credential: the Claude build credential, or the GitHub account. */
 export type CredentialKind = "claude" | "github"
 
 /**
@@ -179,6 +181,10 @@ export interface CredentialSummary {
   /** For Claude, `oauthToken` or `apiKey`; for GitHub, the login. */
   readonly label: string
   readonly lastFour: string
+  /** For GitHub, the account's avatar URL. */
+  readonly avatar?: string
+  /** GitHub answered 401 to the token: the account shows "Reconnect needed" until it is replaced. */
+  readonly reconnect?: true
 }
 
 /** Why a pasted credential was not stored; the renderer words it from its locale file. */
@@ -187,6 +193,37 @@ export type CredentialRefusal = "empty" | "spaces" | "keychain" | "storage"
 export type SaveCredentialResult =
   | { readonly ok: true; readonly summary: CredentialSummary }
   | { readonly ok: false; readonly refusal: CredentialRefusal }
+
+/** Why GitHub was not connected (the engine's `GitHubRefusal`); the renderer words it from its locale file. */
+export type GitHubRefusal =
+  | { readonly kind: "expired" }
+  | { readonly kind: "denied" }
+  | { readonly kind: "noGh" }
+  | { readonly kind: "ghNotLoggedIn" }
+  | { readonly kind: "missingScope"; readonly scopes: readonly string[] }
+  | { readonly kind: "unauthorized" }
+  | { readonly kind: "keychain" }
+  | { readonly kind: "failed"; readonly reason: string }
+
+/** The device flow's code to show, typed by the user at `verificationUri` within `expiresIn` seconds. */
+export interface DeviceCode {
+  readonly userCode: string
+  readonly verificationUri: string
+  readonly expiresIn: number
+}
+
+export type DeviceCodeResult = { readonly ok: true; readonly code: DeviceCode } | { readonly ok: false; readonly refusal: GitHubRefusal }
+
+/** The GitHub account connected, or why not. */
+export type ConnectGitHubResult =
+  | { readonly ok: true; readonly summary: CredentialSummary }
+  | { readonly ok: false; readonly refusal: GitHubRefusal }
+
+/** The GitHub OAuth App client id the device flow uses, and whether the user replaced the shipped one. */
+export interface GitHubClientId {
+  readonly value: string
+  readonly custom: boolean
+}
 
 /** A run that started, or why the engine refused to start one (the engine's `Started`). */
 export type Started = { readonly ok: true; readonly run: string } | { readonly ok: false; readonly reason: string }
@@ -242,6 +279,21 @@ export const channels = {
   /** Stores a pasted Claude token or API key, sealed by the keychain, replacing the one before. */
   saveClaudeCredential: channel<string, SaveCredentialResult>(),
   removeCredential: channel<CredentialKind, undefined>(),
+  /** Starts GitHub's device flow, ending one in progress: the code to show. */
+  githubDeviceCode: channel<undefined, DeviceCodeResult>(),
+  /** Copies the requested code to the clipboard and opens GitHub's verification page in the browser. */
+  githubDeviceOpen: channel<undefined, undefined>(),
+  /** Waits until the user approves the requested code, then stores the account; or why not. */
+  githubDeviceWait: channel<undefined, ConnectGitHubResult>(),
+  /** Stops waiting for the requested code. */
+  githubDeviceCancel: channel<undefined, undefined>(),
+  /** Whether `gh` is installed, so "Use existing gh login" is offered. */
+  githubGhAvailable: channel<undefined, boolean>(),
+  /** Stores `gh auth token` as the GitHub account, once verified to carry the `repo` scope. */
+  githubImportGh: channel<undefined, ConnectGitHubResult>(),
+  githubClientId: channel<undefined, GitHubClientId>(),
+  /** Replaces the OAuth App client id; blank puts back the shipped one. */
+  saveGithubClientId: channel<string, GitHubClientId>(),
   /**
    * Runs `claude setup-token` in the project window's terminal, ending the one before. Its output
    * comes back as `terminalOutput`; a token in it is stored by main and reported as `claudeCaptured`.
@@ -271,7 +323,9 @@ export const events = {
   /** The terminal's command ended, with its exit code. */
   terminalExit: event<number>(),
   /** A token was captured from `claude setup-token`'s output: what was stored, or why not. */
-  claudeCaptured: event<SaveCredentialResult>()
+  claudeCaptured: event<SaveCredentialResult>(),
+  /** The stored credentials changed outside this window: an account was connected, or GitHub answered 401 and marked it. */
+  credentialsChanged: event<null>()
 }
 
 export type Events = typeof events

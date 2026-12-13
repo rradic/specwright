@@ -18,7 +18,7 @@ afterEach(async () => {
 describe("appState", () => {
   it("migrates an empty database to the latest schema version", () => {
     const state = openAppState(dbFile())
-    expect(state.schemaVersion()).toBe(2)
+    expect(state.schemaVersion()).toBe(3)
     expect(state.recentProjects()).toEqual([])
     expect(state.windowsOpenAtQuit()).toEqual([])
     state.close()
@@ -26,7 +26,7 @@ describe("appState", () => {
     const raw = new DatabaseSync(dbFile())
     const versions = raw.prepare("SELECT version FROM schema_version ORDER BY version").all()
     raw.close()
-    expect(versions).toEqual([{ version: 1 }, { version: 2 }])
+    expect(versions).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }])
   })
 
   it("reopens an existing database without migrating again or losing rows", () => {
@@ -35,14 +35,14 @@ describe("appState", () => {
     first.close()
 
     const second = openAppState(dbFile())
-    expect(second.schemaVersion()).toBe(2)
+    expect(second.schemaVersion()).toBe(3)
     expect(second.recentProjects().map((p) => p.path)).toEqual(["/repos/app"])
     second.close()
 
     const raw = new DatabaseSync(dbFile())
     const versions = raw.prepare("SELECT version FROM schema_version").all()
     raw.close()
-    expect(versions).toHaveLength(2)
+    expect(versions).toHaveLength(3)
   })
 
   it("lists recent projects by last opened, newest first, one row per path", () => {
@@ -132,10 +132,63 @@ describe("appState credentials", () => {
     raw.close()
 
     const state = openAppState(join(dir, "v1.db"))
-    expect(state.schemaVersion()).toBe(2)
+    expect(state.schemaVersion()).toBe(3)
     expect(state.recentProjects().map((p) => p.path)).toEqual(["/repos/a"])
     expect(state.credentials()).toEqual([])
     state.close()
+  })
+
+  it("keeps a GitHub account's avatar, marks it as needing reconnection, and clears the mark when it is replaced", () => {
+    const state = openAppState(dbFile())
+    const github = {
+      kind: "github",
+      blob: blob("sealed-gh"),
+      label: "ada",
+      lastFour: "9z9z",
+      avatar: "https://avatars.example/ada"
+    } as const
+    state.saveCredential(github)
+    state.markReconnect("github")
+
+    expect(state.credentials()).toEqual([
+      { kind: "github", label: "ada", lastFour: "9z9z", avatar: "https://avatars.example/ada", reconnect: true }
+    ])
+    state.saveCredential({ ...github, blob: blob("sealed-gh-2") })
+    expect(state.credentials()).toEqual([{ kind: "github", label: "ada", lastFour: "9z9z", avatar: "https://avatars.example/ada" }])
+    state.close()
+  })
+
+  it("migrates a version 2 database, keeping its credentials", () => {
+    const raw = new DatabaseSync(join(dir, "v2.db"))
+    raw.exec("CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
+    raw.exec("CREATE TABLE recent_projects (path TEXT PRIMARY KEY, name TEXT NOT NULL, source TEXT NOT NULL, last_opened TEXT NOT NULL)")
+    raw.exec(
+      "CREATE TABLE windows (project TEXT PRIMARY KEY, x INTEGER NOT NULL, y INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, open_at_quit INTEGER NOT NULL DEFAULT 0)"
+    )
+    raw.exec("CREATE TABLE credentials (kind TEXT PRIMARY KEY, blob BLOB NOT NULL, label TEXT NOT NULL, last_four TEXT NOT NULL)")
+    raw.exec("INSERT INTO schema_version VALUES (1, '2026-12-01T00:00:00Z'), (2, '2026-12-02T00:00:00Z')")
+    raw.exec("INSERT INTO credentials VALUES ('claude', x'00', 'apiKey', 'c3d4')")
+    raw.close()
+
+    const state = openAppState(join(dir, "v2.db"))
+    expect(state.schemaVersion()).toBe(3)
+    expect(state.credentials()).toEqual([{ kind: "claude", label: "apiKey", lastFour: "c3d4" }])
+    state.close()
+  })
+})
+
+describe("appState settings", () => {
+  it("round-trips a setting across a reopen, and forgets a removed one", () => {
+    const state = openAppState(dbFile())
+    expect(state.setting("githubClientId")).toBeUndefined()
+    state.saveSetting("githubClientId", "Iv1.custom")
+    state.close()
+
+    const reopened = openAppState(dbFile())
+    expect(reopened.setting("githubClientId")).toBe("Iv1.custom")
+    reopened.saveSetting("githubClientId", undefined)
+    expect(reopened.setting("githubClientId")).toBeUndefined()
+    reopened.close()
   })
 })
 

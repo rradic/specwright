@@ -101,8 +101,10 @@ export interface Overview {
   readonly specs: readonly SpecSummary[]
 }
 
-/** A fresh overview after the tracker reported a change, or the reason it couldn't be read. */
-export type OverviewUpdate = { readonly ok: true; readonly overview: Overview } | { readonly ok: false; readonly reason: string }
+/** A fresh overview after the tracker reported a change, or the reason it couldn't be read, with the error's tag (e.g. `Unauthorized`). */
+export type OverviewUpdate =
+  | { readonly ok: true; readonly overview: Overview }
+  | { readonly ok: false; readonly reason: string; readonly tag?: string }
 
 export interface Engine {
   /** The dry-run: the next round's plan for the spec. Writes nothing. */
@@ -212,7 +214,10 @@ export function createEngine(options: EngineOptions): Engine {
     overviewReads = overviewReads.then(async () => {
       const update: OverviewUpdate = await read().then(
         (overview) => ({ ok: true, overview }),
-        (e: unknown) => ({ ok: false, reason: e instanceof Error ? e.message : String(e) })
+        (e: unknown) => {
+          const tag = (e as { _tag?: unknown } | undefined)?._tag
+          return { ok: false, reason: e instanceof Error ? e.message : String(e), ...(typeof tag === "string" ? { tag } : {}) }
+        }
       )
       for (const l of overviewListeners) l(update)
     })

@@ -22,6 +22,7 @@ export {
   claudeCredentialLabel,
   KeychainUnavailableError,
   machineAccounts,
+  readCredential,
   readCredentials,
   type StoreResult,
   storeClaudeCredential
@@ -52,6 +53,19 @@ export {
   type ProjectConfig
 } from "./config.js"
 export { type GitHubTracker, type GitHubTrackerOptions, githubTracker } from "./github/tracker.js"
+export {
+  CLIENT_ID_SETTING,
+  type CommandRunner,
+  type ConnectResult,
+  createGitHubAuth,
+  DEFAULT_GITHUB_CLIENT_ID,
+  type DeviceCode,
+  type DeviceCodeResult,
+  GITHUB_SCOPES,
+  type GitHubAuth,
+  type GitHubAuthOptions,
+  type GitHubRefusal
+} from "./github-auth/github-auth.js"
 export {
   type Closeable,
   connectEngine,
@@ -105,6 +119,7 @@ export {
   type SpecSummary,
   type Tracker,
   type TrackerError,
+  Unauthorized,
   Unavailable,
   type WriteTarget
 } from "./tracker.js"

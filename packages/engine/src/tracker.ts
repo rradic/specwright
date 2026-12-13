@@ -160,4 +160,9 @@ export class RateLimited extends Unavailable {
   }
 }
 
-export type TrackerError = NotFound | Conflict | Invalid | Unavailable
+/** GitHub answered 401: the token was revoked or expired, and the account must be connected again. */
+export class Unauthorized extends TaggedError<"Unauthorized"> {
+  readonly _tag = "Unauthorized"
+}
+
+export type TrackerError = NotFound | Conflict | Invalid | Unavailable | Unauthorized

@@ -1,8 +1,11 @@
 import type {
   AgentAvailability,
   BridgeHandlers,
+  ConnectGitHubResult,
   CredentialKind,
   CredentialSummary,
+  DeviceCodeResult,
+  GitHubClientId,
   OnboardingAnswers,
   OnboardingView,
   ProjectOverview,
@@ -53,6 +56,20 @@ export interface HandlerDeps {
     /** Decrypts every stored credential; called only as a run starts. */
     read(): Promise<Credentials>
   }
+  /** The GitHub account (the engine's `createGitHubAuth`), and the browser and clipboard for the device flow's code. */
+  readonly github: {
+    requestCode(): Promise<DeviceCodeResult>
+    /** Copies the requested code and opens its verification page; nothing without a requested code. */
+    open(): Promise<void>
+    awaitApproval(): Promise<ConnectGitHubResult>
+    cancel(): void
+    ghAvailable(): Promise<boolean>
+    importGh(): Promise<ConnectGitHubResult>
+    clientId(): GitHubClientId
+    setClientId(id: string): void
+  }
+  /** The GitHub account was connected, replaced or removed: every engine reads it again and every window is told. */
+  readonly githubChanged: () => void
   /** The setup-token terminal of each project window (`createSetupTokenTerminals`). */
   readonly terminals: {
     start(project: string, size: TerminalSize): void
@@ -70,6 +87,12 @@ export interface HandlerDeps {
 
 /** One handler per bridge channel; a channel without a handler fails typecheck. */
 export function createHandlers(deps: HandlerDeps): BridgeHandlers {
+  /** A connected account reaches every engine and window before the result goes back. */
+  const connected = async (attempt: Promise<ConnectGitHubResult>): Promise<ConnectGitHubResult> => {
+    const result = await attempt
+    if (result.ok) deps.githubChanged()
+    return result
+  }
   return {
     appVersion: () => deps.version,
     recentProjects: () => deps.appState.recentProjects(),
@@ -111,7 +134,25 @@ export function createHandlers(deps: HandlerDeps): BridgeHandlers {
     saveClaudeCredential: (secret) => deps.credentials.saveClaude(secret),
     removeCredential: (kind) => {
       deps.credentials.remove(kind)
+      if (kind === "github") deps.githubChanged()
       return undefined
+    },
+    githubDeviceCode: () => deps.github.requestCode(),
+    githubDeviceOpen: async () => {
+      await deps.github.open()
+      return undefined
+    },
+    githubDeviceWait: () => connected(deps.github.awaitApproval()),
+    githubDeviceCancel: () => {
+      deps.github.cancel()
+      return undefined
+    },
+    githubGhAvailable: () => deps.github.ghAvailable(),
+    githubImportGh: () => connected(deps.github.importGh()),
+    githubClientId: () => deps.github.clientId(),
+    saveGithubClientId: (id) => {
+      deps.github.setClientId(id)
+      return deps.github.clientId()
     },
     setupTokenStart: ({ project, size }) => {
       deps.terminals.start(project, size)
