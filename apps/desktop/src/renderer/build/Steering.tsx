@@ -344,7 +344,8 @@ function WhyTheRestWait({ spec, failed }: { spec: number; failed: readonly RunWo
   )
 }
 
-const reasonLabel: Record<FinishReason, MessageKey> = {
+/** A finish reason in a word or two: past runs and the run log (#53). */
+export const reasonLabel: Record<FinishReason, MessageKey> = {
   done: "build.reason.done",
   "nothing-ready": "build.reason.nothingReady",
   "round-cap": "build.reason.roundCap",

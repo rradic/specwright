@@ -618,6 +618,10 @@ export const channels = {
   stopWorker: channel<RunRequest & { readonly ticket: number }, undefined>(),
   /** Queues an instruction for a worker; the run tells `instruction.delivered` or `instruction.dropped`. */
   instruct: channel<RunRequest & { readonly ticket: number; readonly text: string }, undefined>(),
+  /** Asks where to save a file, offering `name` in the user's downloads; `null` when the dialog is cancelled (#53). */
+  chooseSavePath: channel<{ readonly name: string }, string | null>(),
+  /** Writes a run's events and worker output, in `seq` order, as one text file at `path` (the engine's `exportRun`, #53). */
+  exportRun: channel<LaneRequest & { readonly run: string; readonly path: string }, undefined>(),
   /** Opens a lane's pull request on GitHub in the browser; refuses any other URL. */
   openPullRequest: channel<string, undefined>()
 }

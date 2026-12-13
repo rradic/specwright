@@ -384,3 +384,97 @@ describe("Steering a run and how it ends (#55)", () => {
     expect(within(list).getByText("#43, Failed")).toBeTruthy()
   })
 })
+
+describe("The run log (#53)", () => {
+  const recorded = {
+    events: [
+      ...started,
+      ev(7, { kind: "lock.takeover", previous: "2026-12-12T09-00-00Z", pid: 4242 }),
+      ev(9, { kind: "gate.result", gate: "merge", passed: true }),
+      ev(10, { kind: "worker.merged", ticket: 51, commit: "abc1234def" }),
+      ev(12, { kind: "worker.failed", ticket: 52, reason: "gate red" }),
+      ev(13, { kind: "gate.result", gate: "lane-end", passed: false }),
+      ev(14, { kind: "run.finish", reason: "error", message: "The sandbox died" })
+    ],
+    blocks: [
+      text(8, 51, "Writing the failing test"),
+      { ...text(11, 52, ""), kind: "gate-output", role: "gate", chunk: "$ pnpm test\n1 failed" } as OutputBlock,
+      { ...text(15, 52, ""), kind: "tool-call", name: "Bash", input: "git status" } as OutputBlock
+    ]
+  }
+
+  const messages = (log: HTMLElement) =>
+    within(log)
+      .queryAllByRole("listitem")
+      .map((li) => li.getAttribute("data-message"))
+
+  it("shows each filter's lines for a recorded run, and Only selected worker narrows them", async () => {
+    renderBuild({ liveRuns: async () => [], runHistory: async () => recorded })
+    const log = await screen.findByRole("region", { name: "Run log" })
+    await waitFor(() => expect(messages(log)).toHaveLength(recorded.events.length + recorded.blocks.length))
+    const first = within(log).getAllByRole("listitem")[0]
+    expect(first?.textContent).toContain("Run")
+    expect(within(log).queryByText("Live")).toBeNull()
+
+    const pick = (name: string) => fireEvent.click(within(log).getByRole("button", { name }))
+    pick("Agent")
+    expect(messages(log)).toEqual(["Writing the failing test", "Bash git status"])
+    pick("Git")
+    expect(messages(log)).toEqual(["Took over the lane from run 2026-12-12T09-00-00Z, whose process 4242 had died", "Merged abc1234"])
+    pick("Tests")
+    expect(messages(log)).toEqual(["Merge gate passed", "$ pnpm test", "Lane-end gate failed"])
+    pick("Errors")
+    expect(messages(log)).toEqual(["Failed: gate red", "Lane-end gate failed", "Run ended: Error. The sandbox died"])
+    expect(within(log).getByRole("button", { name: "Errors" }).getAttribute("aria-pressed")).toBe("true")
+
+    // None runs, so the last round's first worker, #51, is selected; then #52.
+    fireEvent.click(within(log).getByRole("checkbox", { name: "Only selected worker" }))
+    expect(messages(log)).toEqual([])
+    pick("All")
+    expect(messages(log)).toEqual(["Worker started", "Implement started", "Writing the failing test", "Merged abc1234"])
+    const workers = screen.getByRole("navigation", { name: "Workers" })
+    fireEvent.click(within(workers).getByRole("button", { name: /#52/ }))
+    expect(messages(log)).toEqual(["Worker started", "Implement started", "$ pnpm test", "Failed: gate red", "Bash git status"])
+  })
+
+  it("marks a live run as live", async () => {
+    renderBuild()
+    const log = await screen.findByRole("region", { name: "Run log" })
+    expect(within(log).getByText("Live")).toBeTruthy()
+  })
+
+  it("Export .log asks where to save, then exports the run to the chosen path", async () => {
+    const asked: unknown[] = []
+    renderBuild({
+      runHistory: async () => recorded,
+      chooseSavePath: async (request) => {
+        asked.push(["chooseSavePath", request])
+        return "/home/me/run.log"
+      },
+      exportRun: async (request) => {
+        asked.push(["exportRun", request])
+      }
+    })
+    const log = await screen.findByRole("region", { name: "Run log" })
+    fireEvent.click(within(log).getByRole("button", { name: "Export .log" }))
+    expect(await within(log).findByText("Saved to /home/me/run.log")).toBeTruthy()
+    expect(asked).toEqual([
+      ["chooseSavePath", { name: `${lane}-${run}.log` }],
+      ["exportRun", { project: PROJECT, spec: 50, run, path: "/home/me/run.log" }]
+    ])
+  })
+
+  it("exports nothing when the save dialog is cancelled", async () => {
+    const exported: unknown[] = []
+    renderBuild({
+      chooseSavePath: async () => null,
+      exportRun: async (request) => {
+        exported.push(request)
+      }
+    })
+    const log = await screen.findByRole("region", { name: "Run log" })
+    fireEvent.click(within(log).getByRole("button", { name: "Export .log" }))
+    await waitFor(() => expect(within(log).getByRole("button", { name: "Export .log" })).toBeTruthy())
+    expect(exported).toEqual([])
+  })
+})
