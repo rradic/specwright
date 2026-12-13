@@ -2,9 +2,9 @@
  * The engine's IPC adapter (#33): the engine runs in an Electron `utilityProcess` (ADR 0003) and
  * `serveEngine` carries its whole API over one message endpoint; `connectEngine` gives the other
  * side an `Engine` again. The adapter only translates messages: a call goes as its method name and
- * arguments, its result comes back as is, and an error crosses as its tag and message. Run events
- * and worker output each go on their own channel (a message kind), every message in the order the
- * engine produced it.
+ * arguments, its result comes back as is, and an error crosses as its tag and message. Run events,
+ * worker output and overview updates (#38) each go on their own channel (a message kind), every
+ * message in the order the engine produced it.
  *
  * Nothing here imports Electron: an `Endpoint` is any pair of "post" and "listen", so a test serves
  * the engine over a Node `MessageChannel` and the app over the utility process's parent port.
@@ -12,7 +12,7 @@
 
 import type { MessagePort } from "node:worker_threads"
 import type { RunEvent } from "@specwright/core"
-import type { Engine, WorkerOutput } from "../build/engine.js"
+import type { Engine, OverviewUpdate, WorkerOutput } from "../build/engine.js"
 
 /** One side of a message channel. `listen` returns a function that stops listening. */
 export interface Endpoint {
@@ -40,7 +40,7 @@ export class EngineError extends Error {
   }
 }
 
-type Streams = "subscribe" | "subscribeOutput" | "buildImage"
+type Streams = "subscribe" | "subscribeOutput" | "subscribeOverview" | "buildImage"
 
 type Request =
   | { readonly kind: "call"; readonly id: number; readonly method: string; readonly args: readonly unknown[] }
@@ -52,8 +52,9 @@ type Reply =
   | { readonly kind: "image.output"; readonly id: number; readonly chunk: string }
   | { readonly kind: "run.event"; readonly event: RunEvent }
   | { readonly kind: "worker.output"; readonly output: WorkerOutput }
+  | { readonly kind: "overview.update"; readonly update: OverviewUpdate }
 
-const STREAMS: ReadonlySet<string> = new Set<Streams>(["subscribe", "subscribeOutput", "buildImage"])
+const STREAMS: ReadonlySet<string> = new Set<Streams>(["subscribe", "subscribeOutput", "subscribeOverview", "buildImage"])
 
 /** Serves `engine` on `endpoint`: answers every call and forwards every run event and worker output. */
 export function serveEngine(engine: Engine, endpoint: Endpoint): Closeable {
@@ -63,6 +64,7 @@ export function serveEngine(engine: Engine, endpoint: Endpoint): Closeable {
   }
   const offEvents = engine.subscribe((event) => post({ kind: "run.event", event }))
   const offOutput = engine.subscribeOutput((output) => post({ kind: "worker.output", output }))
+  const offOverview = engine.subscribeOverview((update) => post({ kind: "overview.update", update }))
 
   const answer = async (id: number, run: () => Promise<unknown>) => {
     try {
@@ -96,6 +98,7 @@ export function serveEngine(engine: Engine, endpoint: Endpoint): Closeable {
       offRequests()
       offEvents()
       offOutput()
+      offOverview()
     }
   }
 }
@@ -106,6 +109,7 @@ export function connectEngine(endpoint: Endpoint): Engine & Closeable {
   const pending = new Map<number, { resolve: (value: unknown) => void; reject: (e: Error) => void; onOutput?: (chunk: string) => void }>()
   const eventListeners = new Set<(event: RunEvent) => void>()
   const outputListeners = new Set<(output: WorkerOutput) => void>()
+  const overviewListeners = new Set<(update: OverviewUpdate) => void>()
 
   const off = endpoint.listen((message) => {
     const reply = message as Reply
@@ -115,6 +119,9 @@ export function connectEngine(endpoint: Endpoint): Engine & Closeable {
         return
       case "worker.output":
         for (const l of outputListeners) l(reply.output)
+        return
+      case "overview.update":
+        for (const l of overviewListeners) l(reply.update)
         return
       case "image.output":
         pending.get(reply.id)?.onOutput?.(reply.chunk)
@@ -146,6 +153,10 @@ export function connectEngine(endpoint: Endpoint): Engine & Closeable {
     subscribeOutput(onOutput) {
       outputListeners.add(onOutput)
       return () => outputListeners.delete(onOutput)
+    },
+    subscribeOverview(onUpdate) {
+      overviewListeners.add(onUpdate)
+      return () => overviewListeners.delete(onUpdate)
     },
     close() {
       off()

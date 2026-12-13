@@ -8,6 +8,8 @@ import {
   type Engine,
   electronPortEndpoint,
   NotFound,
+  type Overview,
+  type OverviewUpdate,
   portEndpoint,
   serveEngine,
   type WorkerOutput
@@ -15,6 +17,8 @@ import {
 
 const LANE = "spec-7-ipc"
 const RUN = "2026-12-12T10-30-00Z"
+
+const OVERVIEW: Overview = { source: "local", base: "main", specs: [{ number: 7, title: "IPC", open: true, tickets: 2 }] }
 
 const PLAN: RoundPlan = {
   goes: [],
@@ -27,6 +31,7 @@ function scriptedEngine() {
   const calls: unknown[][] = []
   const events = new Set<(e: RunEvent) => void>()
   const outputs = new Set<(o: WorkerOutput) => void>()
+  const overviews = new Set<(u: OverviewUpdate) => void>()
   const engine: Engine = {
     async plan(spec) {
       calls.push(["plan", spec])
@@ -73,6 +78,23 @@ function scriptedEngine() {
     subscribeOutput(onOutput) {
       outputs.add(onOutput)
       return () => outputs.delete(onOutput)
+    },
+    async overview() {
+      calls.push(["overview"])
+      return OVERVIEW
+    },
+    subscribeOverview(onUpdate) {
+      overviews.add(onUpdate)
+      return () => overviews.delete(onUpdate)
+    },
+    async refresh() {
+      calls.push(["refresh"])
+    },
+    async pause() {
+      calls.push(["pause"])
+    },
+    async resume() {
+      calls.push(["resume"])
     }
   }
   return {
@@ -83,6 +105,9 @@ function scriptedEngine() {
     },
     write: (o: WorkerOutput) => {
       for (const l of outputs) l(o)
+    },
+    update: (u: OverviewUpdate) => {
+      for (const l of overviews) l(u)
     }
   }
 }
@@ -164,6 +189,26 @@ describe("the IPC adapter", () => {
     expect(outputs).toEqual([
       { run: RUN, role: "gate", chunk: "pnpm check\n" },
       { run: RUN, ticket: 3, role: "implementer", chunk: "writing a.ts\n" }
+    ])
+  })
+
+  test("the overview and the poll controls round-trip; overview updates arrive on their own channel (#38)", async () => {
+    const { client, calls, update } = host()
+    const updates: OverviewUpdate[] = []
+    client.subscribeOverview((u) => updates.push(u))
+
+    expect(await client.overview()).toEqual(OVERVIEW)
+    await client.refresh()
+    await client.pause()
+    await client.resume()
+    update({ ok: true, overview: OVERVIEW })
+    update({ ok: false, reason: "Can't read specs: gone" })
+
+    expect(calls).toEqual([["overview"], ["refresh"], ["pause"], ["resume"]])
+    await expect.poll(() => updates.length).toBe(2)
+    expect(updates).toEqual([
+      { ok: true, overview: OVERVIEW },
+      { ok: false, reason: "Can't read specs: gone" }
     ])
   })
 

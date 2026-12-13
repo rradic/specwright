@@ -54,7 +54,7 @@ import { type AgentRole, NO_GATES, type ProjectConfig } from "../config.js"
 import { githubPulls, type PullRequests } from "../github/pulls.js"
 import { findLane } from "../local/lane.js"
 import { renderPrompt } from "../prompts/render.js"
-import { Invalid, NotFound, type Tracker } from "../tracker.js"
+import { Invalid, NotFound, type SpecSummary, type Tracker } from "../tracker.js"
 import { readDecisions, updateDecisions } from "./decisions.js"
 import { addWorktree, commitWip, conflictBranch, Git, gitIdentity, isAncestor, laneName, removeWorktree, unmergedFiles } from "./git.js"
 import { effectiveImage, type Images } from "./image.js"
@@ -94,6 +94,16 @@ export type ImageBuilt = { readonly ok: true; readonly image: string } | { reado
 
 export type Started = { readonly ok: true; readonly run: string } | { readonly ok: false; readonly reason: string }
 
+/** What a project's Overview shows (spec #35, ticket #38): source and base, and every spec. */
+export interface Overview {
+  readonly source: ProjectConfig["source"]
+  readonly base: string
+  readonly specs: readonly SpecSummary[]
+}
+
+/** A fresh overview after the tracker reported a change, or the reason it couldn't be read. */
+export type OverviewUpdate = { readonly ok: true; readonly overview: Overview } | { readonly ok: false; readonly reason: string }
+
 export interface Engine {
   /** The dry-run: the next round's plan for the spec. Writes nothing. */
   plan(spec: number): Promise<RoundPlan>
@@ -124,6 +134,18 @@ export interface Engine {
   closeDecision(spec: number, id: number, answer: string): Promise<Decision>
   subscribe(onEvent: (event: RunEvent) => void): () => void
   subscribeOutput(onOutput: (output: WorkerOutput) => void): () => void
+  /** The project's source, base and specs, read from the tracker now. */
+  overview(): Promise<Overview>
+  /**
+   * Watches the tracker while anyone is subscribed: each change it reports (a file edited, an issue
+   * updated on GitHub) reaches subscribers as the overview read again, in the order they were read.
+   */
+  subscribeOverview(onUpdate: (update: OverviewUpdate) => void): () => void
+  /** Asks the tracker for changes now (window focus); see `Tracker.refresh`. */
+  refresh(): Promise<void>
+  /** Stops the tracker's polling until `resume` (a hidden window). */
+  pause(): Promise<void>
+  resume(): Promise<void>
 }
 
 export interface EngineOptions {
@@ -174,6 +196,27 @@ export function createEngine(options: EngineOptions): Engine {
   const clock = options.clock ?? (() => new Date())
   const eventListeners = new Set<(event: RunEvent) => void>()
   const outputListeners = new Set<(output: WorkerOutput) => void>()
+
+  const overviewListeners = new Set<(update: OverviewUpdate) => void>()
+  /** The tracker's subscription while anyone listens for overviews. */
+  let watching: Promise<() => void> | undefined
+  /** Reads run one after another, so an older read never lands after a newer one. */
+  let overviewReads: Promise<void> = Promise.resolve()
+
+  async function readOverview(): Promise<Overview> {
+    const { value: specs } = await tracker.specs()
+    return { source: config.source, base: config.base, specs }
+  }
+
+  function pushOverview(read: () => Promise<Overview>): void {
+    overviewReads = overviewReads.then(async () => {
+      const update: OverviewUpdate = await read().then(
+        (overview) => ({ ok: true, overview }),
+        (e: unknown) => ({ ok: false, reason: e instanceof Error ? e.message : String(e) })
+      )
+      for (const l of overviewListeners) l(update)
+    })
+  }
 
   /** The live runs, for `retry`, `startOver`, the stops and `instruct`. */
   const live = new Map<string, Run>()
@@ -1086,6 +1129,31 @@ export function createEngine(options: EngineOptions): Engine {
     subscribeOutput(onOutput) {
       outputListeners.add(onOutput)
       return () => outputListeners.delete(onOutput)
-    }
+    },
+    overview: readOverview,
+    subscribeOverview(onUpdate) {
+      overviewListeners.add(onUpdate)
+      if (!watching) {
+        const started = tracker.subscribe(() => pushOverview(readOverview))
+        watching = started
+        started.catch((e: unknown) => {
+          if (watching === started) watching = undefined
+          pushOverview(() => Promise.reject(e))
+        })
+      }
+      return () => {
+        overviewListeners.delete(onUpdate)
+        if (overviewListeners.size > 0 || !watching) return
+        const stopping = watching
+        watching = undefined
+        stopping.then(
+          (stop) => stop(),
+          () => {}
+        )
+      }
+    },
+    refresh: () => tracker.refresh(),
+    pause: async () => tracker.pause(),
+    resume: async () => tracker.resume()
   }
 }
