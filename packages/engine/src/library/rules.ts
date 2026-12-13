@@ -9,8 +9,7 @@
 import { readdir, readFile, stat } from "node:fs/promises"
 import { dirname, isAbsolute, join, relative, sep } from "node:path"
 import { parse } from "yaml"
-import { PROJECT_DIR } from "../config.js"
-import { DEFAULT_PROMPTS } from "../prompts/render.js"
+import { DEFAULT_PROMPTS, overridePath } from "../prompts/render.js"
 import { Invalid } from "../tracker.js"
 import { type AgentLayout, CLAUDE_CODE_LAYOUT } from "./layout.js"
 import { type LibraryScope, markdownUnder, titleOf } from "./library.js"
@@ -89,9 +88,9 @@ async function filesNamed(folder: string, name: string): Promise<string[]> {
 /** Every `@path` a file imports, absolute: outside code spans and blocks, relative to the file, `~/` to home. */
 function importsOf(text: string, file: string, home: string): string[] {
   const prose = text.replace(/```[\s\S]*?```/g, "").replace(/`[^`\n]*`/g, "")
-  return [...prose.matchAll(/(?:^|\s)@(\S+)/g)].flatMap(([, target]) => {
+  return [...prose.matchAll(/(?:^|[\s(["'])@([^\s)\]"']+)/g)].flatMap(([, target]) => {
     if (target === undefined) return []
-    const path = target.replace(/[.,;:)]+$/, "")
+    const path = target.replace(/[.,;:]+$/, "")
     if (path.startsWith("~/")) return [join(home, path.slice(2))]
     return [isAbsolute(path) ? path : join(dirname(file), path)]
   })
@@ -143,24 +142,27 @@ const byScopeThenPath = <T extends { scope: string; path: string }>(a: T, b: T) 
 /** The three rule groups: what the agent always loads, the agent rules, the build prompts. */
 export async function listRules(source: AgentFilesSource): Promise<RuleItem[]> {
   const { root, home } = source
+  const loaded = await claudeLoaded(source)
   const claude = await Promise.all(
-    [...(await claudeLoaded(source))].flatMap((file) => {
+    [...loaded].flatMap((file) => {
       const place = placeOf(file, root, home)
       return place === undefined ? [] : [titleOf(file, place.path).then((title): RuleItem => ({ group: "claude", ...place, title }))]
     })
   )
   const agentRules = (base: string, scope: LibraryScope) =>
-    markdownUnder(join(base, AGENT_RULES)).then((paths) =>
+    markdownUnder(join(base, AGENT_RULES)).then((all) =>
       Promise.all(
-        paths.map(async (p): Promise<RuleItem> => {
-          const path = `${AGENT_RULES}/${p}`
-          return { group: "agent", scope, path, title: await titleOf(join(base, path), path) }
-        })
+        all
+          .filter((p) => !loaded.has(join(base, AGENT_RULES, p)))
+          .map(async (p): Promise<RuleItem> => {
+            const path = `${AGENT_RULES}/${p}`
+            return { group: "agent", scope, path, title: await titleOf(join(base, path), path) }
+          })
       )
     )
   const build = await Promise.all(
     BUILD_PROMPTS.map(async (prompt): Promise<RuleItem> => {
-      const path = prompt === "rules" ? `${PROJECT_DIR}/rules.md` : `${PROJECT_DIR}/prompts/${prompt}.md`
+      const path = toPosix(overridePath(prompt))
       return (await isFile(join(root, path)))
         ? { group: "build", prompt, state: "customized", scope: "project", path }
         : { group: "build", prompt, state: "default", scope: "engine", path: `${prompt}.md` }
@@ -209,6 +211,27 @@ async function skillAt(
   }
 }
 
+/** The skills under `folder` of `base`: each a folder holding the layout's skill file. */
+async function skillsIn(
+  base: string,
+  folder: string,
+  skillFile: string,
+  item: Pick<SkillItem, "scope"> & { plugin?: string }
+): Promise<SkillItem[]> {
+  const skillEntries = await readdir(join(base, folder), { withFileTypes: true }).catch(() => [])
+  const skills = await Promise.all(
+    skillEntries
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name)
+      .sort()
+      .map(async (name) => {
+        const path = `${folder}/${name}/${skillFile}`
+        return (await isFile(join(base, path))) ? [await skillAt(base, path, name, { ...item, kind: "skill" })] : []
+      })
+  )
+  return skills.flat()
+}
+
 /** The skills (each a folder holding the layout's skill file) and commands under one base folder. */
 async function skillsAndCommands(
   base: string,
@@ -216,43 +239,36 @@ async function skillsAndCommands(
   skillFile: string,
   scope: LibraryScope
 ): Promise<SkillItem[]> {
-  const skillEntries = await readdir(join(base, folders.skills), { withFileTypes: true }).catch(() => [])
-  const skills = await Promise.all(
-    skillEntries
-      .filter((e) => e.isDirectory())
-      .map((e) => e.name)
-      .sort()
-      .map(async (name) => {
-        const path = `${folders.skills}/${name}/${skillFile}`
-        return (await isFile(join(base, path))) ? [await skillAt(base, path, name, { scope, kind: "skill" })] : []
-      })
-  )
+  const skills = await skillsIn(base, folders.skills, skillFile, { scope })
   const commands = await Promise.all(
     (await markdownUnder(join(base, folders.commands))).map((p) =>
       skillAt(base, `${folders.commands}/${p}`, p.replace(/\.md$/i, "").replaceAll("/", ":"), { scope, kind: "command" })
     )
   )
-  return [...skills.flat(), ...commands]
+  return [...skills, ...commands]
 }
 
-/** Plugin skills: a `skills/<name>/<skillFile>` anywhere under the plugins folder, the plugin named by its manifest. */
+/** A JSON file's value, or `undefined` when it is missing or doesn't parse. */
+const readJson = (path: string): Promise<unknown> =>
+  readFile(path, "utf8").then(
+    (t) => JSON.parse(t) as unknown,
+    () => undefined
+  )
+const asRecord = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
+
+/** Plugin skills of the plugins the agent records as installed and enabled, from the installed version's folder. */
 async function pluginSkills(home: string, layout: AgentLayout): Promise<SkillItem[]> {
-  const plugins = join(home, layout.global.plugins)
-  const found = (await filesNamed(plugins, layout.skillFile)).filter((p) => p.split("/").at(-3) === "skills")
-  const seen = new Set<string>()
+  const installed = asRecord(asRecord(await readJson(join(home, layout.global.installedPlugins))).plugins)
+  const enabled = asRecord(asRecord(await readJson(join(home, layout.global.settings))).enabledPlugins)
   const items: SkillItem[] = []
-  for (const file of found) {
-    const parts = file.split("/")
-    const pluginDir = join(plugins, ...parts.slice(0, -3))
-    const manifest: { name?: unknown } = await readFile(join(pluginDir, layout.global.pluginManifest), "utf8")
-      .then((t) => JSON.parse(t) as { name?: unknown })
-      .catch(() => ({}))
-    const plugin = text(manifest.name) ?? parts.at(-4) ?? "plugin"
-    const item = await skillAt(home, `${layout.global.plugins}/${file}`, parts.at(-2) ?? file, { scope: "plugin", kind: "skill", plugin })
-    const key = `${plugin}:${item.name}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    items.push(item)
+  for (const [id, installs] of Object.entries(installed).sort(([a], [b]) => (a < b ? -1 : 1))) {
+    if (enabled[id] !== true || !Array.isArray(installs)) continue
+    const plugin = id.split("@")[0] ?? id
+    const installPath = text(asRecord(installs.at(-1)).installPath)
+    const base = installPath === undefined ? undefined : placeOf(installPath, home, home)
+    if (base === undefined) continue
+    items.push(...(await skillsIn(home, `${base.path}/${layout.global.pluginSkills}`, layout.skillFile, { scope: "plugin", plugin })))
   }
   return items
 }

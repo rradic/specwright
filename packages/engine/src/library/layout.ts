@@ -22,10 +22,12 @@ export interface AgentLayout {
     readonly rules: string
     readonly skills: string
     readonly commands: string
-    /** The folder installed plugins live under; their skills are listed read-only. */
-    readonly plugins: string
-    /** A plugin's manifest, relative to the plugin's folder (the one holding `skills/`); its `name` names the plugin. */
-    readonly pluginManifest: string
+    /** The agent's record of installed plugins: JSON `{ plugins: { "<name>@<marketplace>": [{ installPath }] } }`. */
+    readonly installedPlugins: string
+    /** The agent's settings file; its `enabledPlugins` maps `<name>@<marketplace>` to whether the plugin is on. */
+    readonly settings: string
+    /** The folder inside an installed plugin holding its skills, one folder each. */
+    readonly pluginSkills: string
   }
   /** The file naming a skill inside its folder. */
   readonly skillFile: string
@@ -40,8 +42,9 @@ export const CLAUDE_CODE_LAYOUT: AgentLayout = {
     rules: ".claude/rules",
     skills: ".claude/skills",
     commands: ".claude/commands",
-    plugins: ".claude/plugins",
-    pluginManifest: ".claude-plugin/plugin.json"
+    installedPlugins: ".claude/plugins/installed_plugins.json",
+    settings: ".claude/settings.json",
+    pluginSkills: "skills"
   },
   skillFile: "SKILL.md"
 }

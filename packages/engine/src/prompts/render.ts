@@ -124,6 +124,10 @@ function runValues(run: PromptRun): Record<string, string> {
 }
 
 /** `<root>/.specwright/<path>` when it exists, else the engine's default of the same name. */
+/** A build prompt's override path under the project root: `rules` is the build rules, else a role's prompt. */
+export const overridePath = (prompt: string): string =>
+  prompt === "rules" ? join(PROJECT_DIR, "rules.md") : join(PROJECT_DIR, "prompts", `${prompt}.md`)
+
 async function resolveFile(root: string, path: string): Promise<{ text: string; from: Prompt["from"]; file: string }> {
   const file = join(root, PROJECT_DIR, path)
   try {

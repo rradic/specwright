@@ -91,6 +91,21 @@ describe("listRules", () => {
   })
 })
 
+describe("imports in punctuation", () => {
+  it("follows a parenthesised or quoted @ import, and lists an imported agent rule once, as always loaded", async () => {
+    await put(root, "CLAUDE.md", 'See (@docs/x.md) and "@.specwright/agent-rules/ui.md".\n')
+    await put(root, "docs/x.md", "# X\n")
+    await put(root, ".specwright/agent-rules/ui.md", "# UI\n")
+
+    const rules = await listRules({ root, home })
+
+    expect(rules.filter((r) => r.path !== "CLAUDE.md" && r.group !== "build").map((r) => `${r.group}:${r.path}`)).toEqual([
+      "claude:.specwright/agent-rules/ui.md",
+      "claude:docs/x.md"
+    ])
+  })
+})
+
 describe("listSkills", () => {
   it("lists skills and commands by scope with their frontmatter description, plugin skills read-only", async () => {
     await put(
@@ -102,8 +117,24 @@ describe("listSkills", () => {
     await put(root, ".claude/commands/git/sync.md", "No frontmatter here.\n")
     await put(home, ".claude/skills/tdd/SKILL.md", "---\ndescription: 'Red, green, refactor'\n---\n")
     await put(home, ".claude/commands/standup.md", "---\ndescription: Write my standup\n---\n")
-    await put(home, ".claude/plugins/cache/market/review-kit/1.0.0/.claude-plugin/plugin.json", '{ "name": "review-kit" }')
-    await put(home, ".claude/plugins/cache/market/review-kit/1.0.0/skills/deep-review/SKILL.md", "---\ndescription: Review deeply\n---\n")
+    const install = (name: string, version: string) => ({
+      scope: "user",
+      version,
+      installPath: join(home, `.claude/plugins/cache/market/${name}/${version}`)
+    })
+    await put(
+      home,
+      ".claude/plugins/installed_plugins.json",
+      JSON.stringify({
+        version: 2,
+        plugins: { "review-kit@market": [install("review-kit", "1.10.0")], "off-kit@market": [install("off-kit", "1.0.0")] }
+      })
+    )
+    await put(home, ".claude/settings.json", JSON.stringify({ enabledPlugins: { "review-kit@market": true, "off-kit@market": false } }))
+    await put(home, ".claude/plugins/cache/market/review-kit/1.10.0/skills/deep-review/SKILL.md", "---\ndescription: Review deeply\n---\n")
+    await put(home, ".claude/plugins/cache/market/review-kit/1.0.0/skills/deep-review/SKILL.md", "---\ndescription: Old\n---\n")
+    await put(home, ".claude/plugins/cache/market/off-kit/1.0.0/skills/hidden/SKILL.md", "---\ndescription: Disabled\n---\n")
+    await put(home, ".claude/plugins/marketplaces/market/plugins/other/skills/never/SKILL.md", "---\ndescription: Not installed\n---\n")
 
     const skills = await listSkills({ root, home })
 
@@ -146,11 +177,16 @@ describe("listSkills", () => {
         kind: "skill",
         name: "deep-review",
         plugin: "review-kit",
-        path: ".claude/plugins/cache/market/review-kit/1.0.0/skills/deep-review/SKILL.md",
+        path: ".claude/plugins/cache/market/review-kit/1.10.0/skills/deep-review/SKILL.md",
         description: "Review deeply",
         readOnly: true
       }
     ])
+  })
+
+  it("lists no plugin skills when the agent has no record of installed plugins", async () => {
+    await put(home, ".claude/plugins/marketplaces/m/plugins/p/skills/x/SKILL.md", "---\ndescription: X\n---\n")
+    expect(await listSkills({ root, home })).toEqual([])
   })
 
   it("reads a listed skill and refuses anything unlisted", async () => {
@@ -172,8 +208,9 @@ describe("a layout is data", () => {
       rules: ".agent/rules",
       skills: ".agent/skills",
       commands: ".agent/prompts",
-      plugins: ".agent/plugins",
-      pluginManifest: "plugin.json"
+      installedPlugins: ".agent/plugins.json",
+      settings: ".agent/settings.json",
+      pluginSkills: "skills"
     },
     skillFile: "SKILL.md"
   }
